@@ -26,6 +26,7 @@ Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-d
 | arena_throw21 | 76 | 투척·휘두르기 |
 | arena_rock22 | 11 | 바위 집기·투척 |
 | growth27 | 31 | 영구 성장: 재료 태그·누적·저장, 노드 개방, 능력 효과, F 내려찍기 |
+| prologue28 | 22 | 추락 프롤로그: 추락·무리 습격·작으면 무시·성장 단계·우두머리 복수 |
 
 ## 새 테스트 규칙
 

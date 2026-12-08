@@ -7,6 +7,7 @@ signal pin_escape_requested
 signal grip_practice_requested
 signal restart_requested
 signal growth_unlock_requested(id: String)
+signal prologue_requested
 
 const CREAM = Color("#f9eed5")
 const INK = Color("#182c29ed")
@@ -829,6 +830,10 @@ func build_modal() -> void:
 	growth_btn=button_for("성장 노드")
 	actions.add_child(growth_btn)
 	growth_btn.pressed.connect(func(): show_growth(not growth_view.visible))
+	var prologue_btn:=button_for("추락 프롤로그")
+	prologue_btn.tooltip_text="외계에서 떨어진 거인 · 작은 공룡 무리에게 당한 뒤 다시 커져 복수하기"
+	actions.add_child(prologue_btn)
+	prologue_btn.pressed.connect(func(): prologue_requested.emit())
 	quick_duel=button_for("공룡 시대 바로 시작")
 	quick_duel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(quick_duel)
@@ -1144,8 +1149,12 @@ func refresh_growth() -> void:
 		line.add_child(button)
 	if growth_line!=null: growth_line.text=growth_totals_text()
 
-func hunt_readout(player,hunt) -> void:
+func hunt_readout(player,hunt,story_goal:="") -> void:
 	if not valley_map.bodies.is_empty(): valley_map.queue_redraw()
+	if hunt.story:
+		hunt_goal.text=story_goal
+		growth_line.text=growth_totals_text()
+		return
 	var ready:bool=player.mass>=Hunt.CHALLENGE_MASS
 	var goal:String=("티라노 교전 중" if hunt.boss_alert else "티라노 도전 가능") if ready else "성장   %s / 65 kg" % mass_units(player.mass)
 	hunt_goal.text=goal+"   ·   사냥 %d" % hunt.hunts

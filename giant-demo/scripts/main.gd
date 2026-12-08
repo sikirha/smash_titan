@@ -12,6 +12,8 @@ const Hunt := preload("res://scripts/dino_hunt.gd")
 const DinoModel := preload("res://scripts/dino_visual.gd")
 const Valley := preload("res://scripts/prehistoric_world.gd")
 const Growth := preload("res://scripts/growth.gd")
+const Prologue := preload("res://scripts/prologue.gd")
+var prologue := Prologue.new()
 # Ground slam skill unlocked through the persistent growth tree.
 const QUAKE_COOLDOWN := 6.0
 const QUAKE_RADIUS := 3.4
@@ -611,6 +613,7 @@ func _ready() -> void:
 	hud.grip_practice_requested.connect(start_grip_practice)
 	hud.growth=growth
 	hud.growth_unlock_requested.connect(unlock_growth_node)
+	hud.prologue_requested.connect(start_prologue)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
 		add_child(audio)
@@ -792,7 +795,7 @@ func build_round() -> void:
 	field.player_collects_rubble=trial==Hunt.MODE
 	if trial==Hunt.MODE:
 		hunt.reset()
-		field.refill_supply(0.,Hunt.SUPPLY_CENTER,true)
+		if not hunt.story: field.refill_supply(0.,Hunt.SUPPLY_CENTER,true)
 		field.rock.position=Vector3(-3.4,field.ROCK_RADIUS,2.7)
 	for f in fighters:
 		remove_child(f)
@@ -807,7 +810,7 @@ func build_round() -> void:
 	drops.clear()
 	last_pose.clear()
 	next_skid.clear()
-	var count:=Hunt.STARTS.size() if trial==Hunt.MODE else (4 if trial==5 else (3 if trial==0 else 2))
+	var count:=hunt.roster.size() if trial==Hunt.MODE else (4 if trial==5 else (3 if trial==0 else 2))
 	opposition.clear()
 	for i in count:
 		var brain:=DuelistAI.new()
@@ -845,7 +848,7 @@ func spawn_fighter(i:int) -> void:
 	add_child(f)
 	var animal:=trial==Hunt.MODE and i>0
 	if trial==Hunt.MODE:
-		var entry:Dictionary=Hunt.STARTS[i]
+		var entry:Dictionary=hunt.roster[i]
 		f.position=Vector3(entry.home.x,0,entry.home.y)
 		f.configure(entry.mass,Vector2(1,-.24) if i==0 else Vector2.LEFT.rotated(i*.72))
 		hunt.prepare(f,i)
@@ -861,7 +864,7 @@ func spawn_fighter(i:int) -> void:
 	if i==0 and trial==Hunt.MODE: growth.apply_to(f)
 	var visual=DinoModel.new() if animal else Model.new()
 	f.add_child(visual)
-	if animal: visual.setup_species(Hunt.STARTS[i].species)
+	if animal: visual.setup_species(hunt.roster[i].species)
 	else: visual.setup(i==0,trial==0 and i==2)
 	f.set_meta("joint_rig",visual)
 	f.swallowed_food.connect(swallowed_food.bind(f))
@@ -903,7 +906,12 @@ func replenish_hunt() -> void:
 		spawn_fighter(i)
 		last_pose[i]="idle"
 
-func start_game(idx: int) -> void:
+func start_prologue() -> void:
+	start_game(Hunt.MODE,true)
+
+func start_game(idx: int, story:=false) -> void:
+	hunt.story=story and idx==Hunt.MODE
+	if hunt.story: prologue.start()
 	tail_practice_waiting=false
 	pin_practice_mass=0.
 	pin_practice_rear=false
@@ -912,7 +920,7 @@ func start_game(idx: int) -> void:
 	build_round()
 	resume_game()
 	if trial==Hunt.MODE:
-		hud.say("미니맵 왼쪽 금빛 지점에 질량 조각이 계속 생겨. 티라노는 쓰러뜨려도 살아남아.",5.0)
+		if not hunt.story: hud.say("미니맵 왼쪽 금빛 지점에 질량 조각이 계속 생겨. 티라노는 쓰러뜨려도 살아남아.",5.0)
 		return
 	if trial==6:
 		tutorial.start(self,hud.lesson_select.selected)
@@ -1122,6 +1130,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 		if e.pressed and code==KEY_T:
 			if trial==6: tutorial.restart_current()
+			elif hunt.story: start_prologue()
 			else: start_game(trial)
 			get_viewport().set_input_as_handled()
 			return
@@ -1256,7 +1265,7 @@ func _process(dt: float) -> void:
 		if pin_practice_mass>0.:
 			hud.form.text+="   ·   1–3 탑승자 %.0f kg   ·   F6 정면 / Shift+F6 뒤" % pin_practice_mass
 		if trial==Hunt.MODE:
-			hud.hunt_readout(fighters[0],hunt)
+			hud.hunt_readout(fighters[0],hunt,prologue.goal)
 		var info:String=arena.hover_info(camera,aim_screen,fighters[0]) if has_pointer_aim else ""
 		if hovered==null and arena.hover_target!=null and available_prop(player,arena.hover_target):
 			info+="   ·   R 집기"
@@ -1956,8 +1965,9 @@ func _physics_process(dt: float) -> void:
 				arena.strike_props(f)
 				strike_loose_rock(f)
 		if trial==Hunt.MODE:
-			hunt.keep_in_territory(fighters.back())
-			field.refill_supply(dt,Hunt.SUPPLY_CENTER)
+			if fighters.back().get_meta("rex",false): hunt.keep_in_territory(fighters.back())
+			if hunt.story: prologue.step(self,dt)
+			else: field.refill_supply(dt,Hunt.SUPPLY_CENTER)
 		field.tick(dt,fighters,duel,carried_items.values().has(field.rock))
 		arena.step_structures(dt)
 		for i in fighters.size():
@@ -2087,6 +2097,9 @@ func _on_defeat(loser: Node) -> void:
 		return
 	if trial==Hunt.MODE and loser!=fighters[0]:
 		hunt.defeated(loser,elapsed)
+		if hunt.story and loser.get_meta("story_boss",false):
+			finish_prologue(true)
+			return
 		if not loser.get_meta("rex",false):
 			loser.hide()
 			hud.say("%s 사냥 성공 · 몸에서 떨어진 질량을 흡수해." % loser.get_meta("opponent_name"),3)
@@ -2094,6 +2107,9 @@ func _on_defeat(loser: Node) -> void:
 	if trial!=Hunt.MODE and loser!=fighters[0] and live_enemies()>0:
 		loser.visible=false
 		hud.say("%s 격파 · 남은 적 %d" % [loser.get_meta("opponent_name","적"),live_enemies()])
+		return
+	if hunt.story and trial==Hunt.MODE:
+		finish_prologue(false)
 		return
 	playing = false
 	ended = true
@@ -2306,3 +2322,20 @@ func release_quake(player:Fighter, center:Vector3) -> Dictionary:
 	play_sound(rumble,-3,.62)
 	hud.say("지면 내려찍기!",1.0)
 	return result
+
+
+# --- Crash prologue ------------------------------------------------------------
+
+func finish_prologue(won:bool) -> void:
+	playing=false
+	ended=true
+	growth.save()
+	clear_input()
+	cursor.hide()
+	arena.clear_hover()
+	for i in fighters.size(): models[i].sync(0.016,fighters[i])
+	hud.select.select(Hunt.MODE)
+	if won:
+		hud.open_menu("복수 완료","작은 무리에게 부서졌던 거인이 우두머리를 쓰러뜨렸어. 이제 공룡 시대에서 더 크게 자라 봐.",true)
+	else:
+		hud.open_menu("추락 프롤로그 실패","다시 추락 프롤로그를 시작하거나 공룡 시대로 넘어갈 수 있어. T로 바로 재시작.",true)
