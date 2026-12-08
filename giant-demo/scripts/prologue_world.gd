@@ -1,11 +1,13 @@
 extends "res://scripts/prehistoric_world.gd"
-# 추락 프롤로그 전용 숲. 일반 공룡 시대 계곡보다 가로·세로 약 2.6배 넓다.
-# 서쪽 추락 지점에서 시작해 열매 숲, 개울, 동쪽 볏공룡 영역으로 갈수록 큰 동물이 산다.
-# 식물이 주는 질량은 일반 계곡보다 훨씬 적어서 천천히 자란다.
+# 추락 프롤로그 전용 숲. 일반 공룡 시대 계곡보다 가로·세로 약 3.5배 넓다.
+# 거인은 10cm 남짓에서 시작한다. 서쪽 추락 지점에는 작은 열매만 있고,
+# 동쪽으로 갈수록 솔방울·통나무·소철·바위가 커지며 더 큰 동물이 산다.
+# 한 단계 위 먹이는 다음 상대를 넘볼 만큼만 키워 준다.
 
-const HALF := Vector2(44.,30.)
-const REWARD_SCALE := .22
-const CRASH_SITE := Vector3(-34.,0.,9.)
+const HALF := Vector2(60.,42.)
+const CRASH_SITE := Vector3(-52.,0.,14.)
+# Rough world length of one unit, used for on-screen heights (10 cm giant = .215 size).
+const METRES_PER_UNIT := .166
 
 func _init() -> void:
 	half_extent=HALF
@@ -25,11 +27,6 @@ func floor_color(x:float,z:float) -> Color:
 	turf=turf.lerp(dirt,maxf(dry,trail*.65))
 	return turf.lerp(Color("aaa273"),(1.0-smoothstep(.9,2.8,absf(x-river_x(z))))*.70)
 
-func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
-	super.place(kind,x,z,s,visual)
-	var prop=structures.back()
-	prop.reward*=REWARD_SCALE
-
 func _ready() -> void:
 	rng.seed=72213
 	big_ground()
@@ -37,9 +34,13 @@ func _ready() -> void:
 	borders()
 	var kept:=rng.state
 	rng.seed=90418
-	volcano(Vector3(10.,-.5,-HALF.y-22.),1.5)
-	for i in 26: tree_fern(edge_point(3.),rng.randf_range(.9,1.4))
-	for i in 12: ginkgo(edge_point(6.),rng.randf_range(1.,1.4))
+	volcano(Vector3(20.,-.5,-HALF.y-30.),2.4)
+	for i in 30:
+		var at:=edge_point(4.)
+		tree_fern(at,rng.randf_range(.8,1.2)*scenery_scale(at.x))
+	for i in 14:
+		var at:=edge_point(8.)
+		ginkgo(at,rng.randf_range(.9,1.2)*scenery_scale(at.x))
 	for i in 60:
 		var z:=rng.randf_range(-HALF.y+2.,HALF.y-2.)
 		var side:=-1. if i%2==0 else 1.
@@ -48,6 +49,7 @@ func _ready() -> void:
 		horsetail(Vector3(x,0,z),rng.randf_range(.8,1.3))
 	rng.state=kept
 	scatter_floor()
+	glade_litter()
 	var terrain:=MeshInstance3D.new()
 	terrain.mesh=geometry.finish()
 	add_child(terrain)
@@ -103,7 +105,9 @@ func borders() -> void:
 		var p:=edge_point(5.)
 		p.y=-.6
 		geometry.bulb(p,Vector3(rng.randf_range(2.,5.),rng.randf_range(1.4,4.6),rng.randf_range(1.8,3.4)),Color("768375").lerp(Color("8e8c79"),rng.randf()),7,3,rng.randf())
-	for i in 90: conifer(edge_point(4.),rng.randf_range(.75,1.4))
+	for i in 110:
+		var at:=edge_point(6.)
+		conifer(at,rng.randf_range(.75,1.2)*scenery_scale(at.x))
 
 func scatter_floor() -> void:
 	for i in 700:
@@ -115,6 +119,28 @@ func scatter_floor() -> void:
 			var u:=Vector3(cos(angle),0,sin(angle))
 			var dist:=rng.randf_range(.055,.17)
 			geometry.leaf(p+u*.035,p+u*dist+Vector3.UP*dist,.022,.021,tint)
+
+# At 10 cm the floor needs detail at the giant's scale: grass blades,
+# pebbles and fallen needles around the crash glade, thinning out eastward.
+func glade_litter() -> void:
+	var centre:=Vector2(CRASH_SITE.x,CRASH_SITE.z)
+	for i in 2400:
+		var p:=centre+Vector2.from_angle(rng.randf_range(0,TAU))*(3.+pow(rng.randf(),.8)*27.)
+		if absf(river_x(p.y)-p.x)<river_width(p.y)*1.2: continue
+		var at:=Vector3(p.x,.004,p.y)
+		var tint:=floor_color(p.x,p.y)
+		match i%4:
+			0:
+				geometry.bulb(at,Vector3(.05,.03,.04)*rng.randf_range(.6,1.6),Color("8b8676").lerp(Color("a49c84"),rng.randf()),5,2,rng.randf())
+			1:
+				var angle:=rng.randf_range(0,TAU)
+				var u:=Vector3(cos(angle),0,sin(angle))
+				geometry.tube(at,at+u*rng.randf_range(.12,.3),.008,.006,Color("6b5a3c"),3)
+			_:
+				for j in 4:
+					var lean:=Vector3(rng.randf_range(-.4,.4),1.,rng.randf_range(-.4,.4)).normalized()
+					var base:=at+Vector3(rng.randf_range(-.03,.03),0,rng.randf_range(-.03,.03))
+					geometry.leaf(base,base+lean*rng.randf_range(.07,.16),.01,.008,tint.darkened(rng.randf_range(.12,.3)))
 
 func walls() -> void:
 	for bounds in [[Vector3(0,-.54,0),Vector3(HALF.x*2.+12.,1,HALF.y*2.+12.)],
@@ -140,30 +166,57 @@ func free_spot(center:Vector2,spread:Vector2) -> Vector2:
 		if clear_of_water(p.x,p.y) and p.distance_to(Vector2(CRASH_SITE.x,CRASH_SITE.z))>3.: return p
 	return center
 
+const HEFT_RATIO := 1.2
+
+func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
+	super.place(kind,x,z,s,visual)
+	structures.back().heft_ratio=HEFT_RATIO
+
+# Scenery grows with the animals of each band: small near the crash, huge in the east.
+func scenery_scale(x:float) -> float:
+	return lerpf(.9,5.,smoothstep(-HALF.x,HALF.x,x))
+
+func cluster(kind:String,center:Vector2,spread:Vector2,count:int,size_min:float,size_max:float) -> void:
+	for i in count:
+		var p:=free_spot(center,spread)
+		var size:=rng.randf_range(size_min,size_max)
+		match kind:
+			"fern":
+				var terrain_builder:=geometry
+				geometry=Geometry.new()
+				fern(Vector3.ZERO,size,plant_colors[rng.randi_range(0,3)])
+				var mesh:=geometry.finish()
+				geometry=terrain_builder
+				place("fern",p.x,p.y,size,mesh)
+			"cycad":
+				var crown:=Geometry.new()
+				cycad(Vector3.ZERO,size,crown)
+				place("cycad",p.x,p.y,size,crown.finish())
+			_: place(kind,p.x,p.y,size)
+
 func stock_forest() -> void:
-	# Fruit groves near the crash, then thinner, larger food further east.
-	for grove in [[Vector2(-30,2),7],[Vector2(-27,15),6],[Vector2(-38,-4),5],[Vector2(-20,-10),6],[Vector2(-14,12),5],[Vector2(-6,-18),5],[Vector2(12,14),4],[Vector2(24,-14),3]]:
-		for i in int(grove[1]):
-			var p:=free_spot(grove[0],Vector2(2.6,2.2))
-			place("fruit" if i%3!=2 else "cone",p.x,p.y,rng.randf_range(.8,1.05))
-	for i in 36:
-		var p:=free_spot(Vector2(rng.randf_range(-40,38),rng.randf_range(-26,26)),Vector2(1,1))
-		var terrain_builder:=geometry
-		geometry=Geometry.new()
-		var plant_size:=rng.randf_range(.3,.7)
-		fern(Vector3.ZERO,plant_size,plant_colors[rng.randi_range(0,3)])
-		var mesh:=geometry.finish()
-		geometry=terrain_builder
-		place("fern",p.x,p.y,plant_size,mesh)
-	for i in 24:
-		var p:=free_spot(Vector2(rng.randf_range(-42,40),rng.randf_range(-27,27)),Vector2(1,1))
-		var size:=rng.randf_range(.8,1.5)
-		var crown:=Geometry.new()
-		cycad(Vector3.ZERO,size,crown)
-		place("cycad",p.x,p.y,size,crown.finish())
-	for spec in [[-24,-3],[-10,4],[6,-6],[18,9],[30,-2],[-36,-18]]:
-		place("log",spec[0],spec[1],rng.randf_range(.9,1.2))
-	for spec in [[-18,20],[8,22],[26,16],[34,-20],[-2,-24]]:
-		place("stone",spec[0],spec[1],rng.randf_range(.8,1.1))
-	place("amber",20.,-22.)
-	place("amber",-12.,25.)
+	# Band 1, the crash glade: berries a little smaller than the giant.
+	cluster("fruit",Vector2(-50,10),Vector2(3,3),10,.2,.3)
+	cluster("fruit",Vector2(-46,18),Vector2(3,2),7,.2,.3)
+	cluster("fern",Vector2(-48,6),Vector2(4,3),8,.12,.2)
+	cluster("cone",Vector2(-44,13),Vector2(3,3),5,.28,.36)
+	# Band 2, toward the compsognathus: full fruit, cones and fallen sticks.
+	cluster("fruit",Vector2(-38,2),Vector2(4,4),8,.55,.8)
+	cluster("cone",Vector2(-34,-6),Vector2(4,4),8,.75,1.)
+	cluster("log",Vector2(-30,6),Vector2(5,4),4,.45,.6)
+	cluster("fern",Vector2(-34,0),Vector2(6,6),8,.4,.7)
+	# Band 3, raptor country: logs, cycads and boulders.
+	cluster("log",Vector2(-14,10),Vector2(6,6),5,1.,1.3)
+	cluster("cycad",Vector2(-10,-8),Vector2(7,6),6,1.,1.3)
+	cluster("stone",Vector2(-6,28),Vector2(6,4),4,.9,1.1)
+	cluster("cone",Vector2(-18,-2),Vector2(5,5),5,1.2,1.5)
+	# Band 4, the young dilophosaurus: big cycads, rocks and amber.
+	cluster("cycad",Vector2(14,14),Vector2(6,8),5,1.9,2.3)
+	cluster("stone",Vector2(18,-12),Vector2(6,6),4,1.7,2.)
+	cluster("log",Vector2(8,-24),Vector2(6,5),3,2.,2.4)
+	place("amber",28.,22.,2.)
+	# Band 5, the leader's ground: tree-sized cycads and house-sized boulders.
+	cluster("cycad",Vector2(42,8),Vector2(8,10),5,3.4,4.2)
+	cluster("stone",Vector2(50,-30),Vector2(5,5),3,3.5,4.3)
+	cluster("log",Vector2(36,-6),Vector2(6,6),2,3.6,4.2)
+	place("amber",54.,20.,3.4)
