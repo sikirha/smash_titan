@@ -18,6 +18,8 @@ const DEFINITIONS := {
 # Growth material left behind when the prop shatters. Amber is mineral with a richer special-ore chance.
 const MATERIALS := {"bones":"mineral","stone":"mineral","amber":"amber","fern":"wood","fruit":"wood","cone":"wood","log":"wood","cycad":"wood"}
 var material:="wood"
+# Prologue: a body can only break things up to this many times its own mass (0 = no limit).
+var heft_ratio:=0.
 var spawn_point:Vector3
 var display_name: String
 var size_box: Vector3
@@ -60,6 +62,8 @@ func setup(kind:String, at:Vector3, yaw:float, s:=1.0, visual:Mesh=null) -> void
 	add_child(collision)
 	add_child(body_mesh)
 	body_mesh.mesh=visual if visual!=null else make_mesh(kind)
+	# Built-in meshes are drawn at unit size; stones and amber already use size_box.
+	if visual==null and kind in ["fruit","cone","log"]: body_mesh.scale=Vector3.ONE*s
 	if kind=="cycad":
 		# The canopy is selectable by the cursor while feet collide with the trunk.
 		collision_layer=1
@@ -126,6 +130,12 @@ func make_mesh(kind:String) -> Mesh:
 				geo.tri(top,Vector3(.55,.45,.20),Vector3(.33,.62,.36),Color("ffc668"),Vector3(1,.3,1))
 	return geo.finish()
 
+func too_heavy_for(f) -> bool:
+	return heft_ratio>0. and is_instance_valid(f) and reward>f.mass*heft_ratio
+
+func band_against(f) -> int:
+	return 2 if too_heavy_for(f) else band_for(f.combat_power())
+
 func band_for(power:float) -> int:
 	if power>=resistance*1.45: return 0
 	return 2 if power<resistance*.63 else 1
@@ -134,7 +144,7 @@ func touch(power:float,point:Vector3,dir:Vector2,owner_fighter:Node,kind:String)
 	if broken: return false
 	if not is_instance_valid(owner_fighter): return false
 	var striker:=owner_fighter.get_instance_id()
-	var band:=band_for(power)
+	var band:=2 if too_heavy_for(owner_fighter) else band_for(power)
 	if band!=0 and repeat_lock>0 and last_striker==striker: return true
 	last_striker=striker
 	repeat_lock=.32

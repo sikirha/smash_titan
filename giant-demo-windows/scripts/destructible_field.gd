@@ -41,8 +41,10 @@ func hover_info(camera:Camera3D,cursor:Vector2,player) -> String:
 	if item!=hover_target: clear_hover()
 	if item==null or item.broken: return ""
 	hover_target=item
-	var band:int=item.band_for(player.combat_power())
+	var band:int=item.band_against(player) if item.has_method("band_against") else item.band_for(player.combat_power())
 	item.set_hover(band,_renderer())
+	if item.has_method("too_heavy_for") and item.too_heavy_for(player):
+		return "%s   ·   빨강 · 아직 너무 커서 꿈쩍도 안 해" % item.display_name
 	return "%s   ·   내구도 %d / %d   ·   %s" % [item.display_name,ceili(item.hp),ceili(item.max_hp),["녹색 · 즉시 파괴","노랑 · 파손 가능","빨강 · 충격 막힘"][band]]
 
 func strike_props(f) -> void:

@@ -24,8 +24,8 @@ const NODES := [
 		"desc":"맞아서 깎이는 질량 -10%","effect":{"wear":.10}},
 	{"id":"hide_2","name":"단단한 피부 II","branch":"mineral","cost":{"mineral":90},"requires":["hide_1"],
 		"desc":"맞아서 깎이는 질량 -10%","effect":{"wear":.10}},
-	{"id":"quake","name":"지면 내려찍기","branch":"skill","cost":{"mineral":60,"protein":40},"requires":["hide_1"],
-		"desc":"F · 발로 땅을 내려찍어 주변을 밀어내고 사물을 부수는 충격파","effect":{"skill":"quake"}},
+	{"id":"quake","name":"지면 내려찍기","branch":"skill","cost":{},"requires":[],"default":true,
+		"desc":"F · 기본 장착. 발로 땅을 내려찍어 주변을 밀어내고 사물을 부수는 충격파","effect":{"skill":"quake"}},
 	{"id":"quake_plus","name":"충격파 증폭","branch":"special","cost":{"special":1,"mineral":60},"requires":["quake"],
 		"desc":"충격파 범위 +35%, 재사용 대기 -30%","effect":{"quake_radius":.35,"quake_cooldown":.30}},
 	{"id":"inhale","name":"들이마시기","branch":"skill","cost":{},"requires":["quake"],"planned":true,
@@ -51,7 +51,14 @@ func add(material:String, amount:float) -> void:
 	totals[material]=float(totals[material])+amount
 
 func has(id:String) -> bool:
-	return id in unlocked
+	return id in unlocked or node_by_id(id).get("default",false)
+
+# Owned nodes: everything bought plus the skills every giant starts with.
+func owned() -> Array[String]:
+	var ids:Array[String]=unlocked.duplicate()
+	for n in NODES:
+		if n.get("default",false) and str(n.id) not in ids: ids.append(str(n.id))
+	return ids
 
 func prerequisites_met(id:String) -> bool:
 	var n:=node_by_id(id)
@@ -81,7 +88,7 @@ func unlock(id:String) -> bool:
 
 func _sum(key:String) -> float:
 	var total:=0.
-	for id in unlocked:
+	for id in owned():
 		total+=float(node_by_id(id).get("effect",{}).get(key,0.))
 	return total
 
@@ -92,7 +99,7 @@ func quake_radius_scale() -> float: return 1.+_sum("quake_radius")
 func quake_cooldown_scale() -> float: return maxf(.3,1.-_sum("quake_cooldown"))
 
 func has_skill(skill:String) -> bool:
-	for id in unlocked:
+	for id in owned():
 		if str(node_by_id(id).get("effect",{}).get("skill",""))==skill: return true
 	return false
 
