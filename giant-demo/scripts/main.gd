@@ -16,8 +16,8 @@ const Prologue := preload("res://scripts/prologue.gd")
 const PrologueWorld := preload("res://scripts/prologue_world.gd")
 var prologue := Prologue.new()
 # Ground slam skill unlocked through the persistent growth tree.
-const QUAKE_COOLDOWN := 6.0
-const QUAKE_RADIUS := 3.4
+const QUAKE_COOLDOWN := 3.0
+const QUAKE_RADIUS := 5.0
 const QUAKE_IMPACT_TIME := .39
 var growth := Growth.new()
 var growth_rng := RandomNumberGenerator.new()
@@ -1265,6 +1265,9 @@ func _process(dt: float) -> void:
 			if ground != null: aim_world = ground
 		cursor.visible = playing and has_pointer_aim
 		cursor.position = Vector3(aim_world.x,0.06,aim_world.z)
+		# In the prologue the aim marker follows the giant's own scale.
+		cursor.scale=Vector3.ONE*(clampf(player.size_factor/.45,.25,4.) if trial==Hunt.MODE and hunt.story else 1.)
+		cursor.position.y=.06*cursor.scale.y
 		if is_instance_valid(held_prop) and player.get_meta("prop_braced",false):
 			cursor.position=Vector3(held_prop.position.x,.06,held_prop.position.z)
 		field.fx_step(dt)
@@ -2225,12 +2228,24 @@ func step_drops(dt: float) -> void:
 			d.velocity=velocity
 			piece.position=next
 			piece.rotate_z(dt*float(d.spin)*minf(1.0,velocity.length()))
+		if hunt.story and trial==Hunt.MODE and d.owner==fighters[0]:
+			# In the prologue what is knocked off the giant is lost: it fades out
+			# instead of lying there looking collectable.
+			if d.age>1.0:
+				piece.scale*=maxf(0.,1.-dt*2.2)
+				if d.age>2.0:
+					piece.queue_free()
+					drops.remove_at(i)
+			continue
 		if d.age<.45: continue
 		# Hunted animals leave food for the player. They never reclaim their own drops.
 		for f in collectors:
-			# In the prologue the giant cannot simply re-eat what was knocked off it.
-			if d.owner==f and (d.age<1.1 or hunt.story): continue
-			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and piece.position.distance_squared_to(f.position)<(pow(f.radius()+.35*f.size_factor,2) if field.scale_pieces else 1.0):
+			if d.owner==f and d.age<1.1: continue
+			# Measure on the floor: the piece rests a little above the body origin,
+			# which used to eat most of a small giant's pickup radius.
+			var gap:=Vector2(piece.position.x-f.position.x,piece.position.z-f.position.z).length()
+			var reach:float=f.radius()+maxf(.30,.60*f.size_factor) if field.scale_pieces else 1.0
+			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and gap<reach:
 				f.gain_mass(d.amount)
 				gain_growth_material(f,"protein",d.amount)
 				d.node.queue_free()

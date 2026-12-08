@@ -44,7 +44,7 @@ func run() -> void:
 	await begin()
 	var player=g.fighters[0]
 	check(g.hunt.story and g.fighters.size()==Hunt.PROLOGUE.size(),"prologue fields its own cast")
-	check(g.arena.get_script()==g.PrologueWorld and g.arena.half_extent.x>=55. and g.arena.half_extent.y>=38.,"the prologue forest is far larger than the valley (%.0f x %.0f)" % [g.arena.half_extent.x*2.,g.arena.half_extent.y*2.])
+	check(g.arena.get_script()==g.PrologueWorld and g.arena.half_extent.x>=85. and g.arena.half_extent.y>=60.,"the prologue forest is far larger than the valley (%.0f x %.0f)" % [g.arena.half_extent.x*2.,g.arena.half_extent.y*2.])
 	check(g.hud.valley_map.half==g.arena.half_extent,"the minimap scales to the prologue forest")
 	var rat_i:int=index_of("repenomamus")
 	var rat=g.fighters[rat_i]
@@ -71,12 +71,25 @@ func run() -> void:
 			break
 	check(fruit.band_against(player)!=2 and big!=null and big.band_against(player)==2 and big.too_heavy_for(player),"a 10 cm giant can crack a berry but not a log many times its weight")
 	check(g.growth.has_skill("quake"),"the ground slam is equipped from the start")
+	check(g.fighters[1].size_factor>=player.size_factor*1.4,"the rat stands well over the fresh giant (%.2f vs %.2f)" % [g.fighters[1].size_factor,player.size_factor])
+	var hp0:float=fruit.hp
+	fruit.touch(.01,fruit.global_position,Vector2.RIGHT,player,"punch")
+	check(fruit.hp<hp0 and fruit.hp>0. and fruit.wear_bar!=null and fruit.wear_bar.visible,"even a weak punch wears a berry down and shows what is left")
+	fruit.repeat_lock=0.
+	for k in 8:
+		fruit.repeat_lock=0.
+		fruit.touch(.01,fruit.global_position,Vector2.RIGHT,player,"punch")
+	check(fruit.broken,"enough hits break it")
+	fruit.reset()
+	var hp_big:float=big.hp
+	big.touch(999.,big.global_position,Vector2.RIGHT,player,"punch")
+	check(is_equal_approx(big.hp,hp_big),"a log many times heavier takes no wear")
 	var leader=g.fighters.back()
 	check(player.size_factor<=.22 and leader.size_factor/player.size_factor>=25.,"a 10 cm giant and a 3 m leader: %.2f vs %.2f size" % [player.size_factor,leader.size_factor])
 	var ladder_ok:=true
 	for i in range(2,g.fighters.size()-1):
 		if g.fighters[i+1].size_factor<g.fighters[i].size_factor*.98: ladder_ok=false
-	check(ladder_ok and g.fighters[1].size_factor<g.fighters[2].size_factor*.5,"each rival is bigger than the last")
+	check(ladder_ok and g.fighters[1].size_factor<g.fighters[2].size_factor*.6,"each rival is bigger than the last")
 	check(player.speed_scale<.5 and leader.speed_scale>.99,"small bodies move slower than big ones")
 	check(g.growth_view(player.size_factor)<4.,"the camera frames the tiny giant up close")
 
@@ -91,7 +104,7 @@ func run() -> void:
 		if g.prologue.phase=="forage": break
 	g.keys.erase(&"brake")
 	print("AMBUSH lowest=%.2f bites=%d phase=%s t=%.1f" % [lowest,bites,g.prologue.phase,g.prologue.clock])
-	check(bites>0 and g.prologue.phase=="forage" and player.mass<rat.mass*.22 and not player.eliminated(),"the rat beats the giant below its notice without killing it")
+	check(bites>0 and g.prologue.phase=="forage" and player.mass<rat.mass*.12 and not player.eliminated(),"the rat beats the giant below its notice without killing it")
 	var dropped:=0.
 	for d in g.drops:
 		if d.owner==player: dropped+=d.amount
@@ -103,6 +116,20 @@ func run() -> void:
 			d.velocity=Vector3.ZERO
 	step(2)
 	check(dropped>0. and is_equal_approx(player.mass,held),"the giant cannot re-eat what was knocked off it")
+	step(130)
+	var own_left:=0
+	for d in g.drops:
+		if d.owner==player: own_left+=1
+	check(own_left==0,"knocked-off pieces fade away instead of lying there uncollectable")
+	var food:=MeshInstance3D.new()
+	g.add_child(food)
+	food.position=player.position+Vector3(player.radius()+.2,.12,0)
+	var before_food:float=player.mass
+	g.drops.append({"node":food,"amount":.05,"age":1.,"velocity":Vector3.ZERO,"spin":0.,"owner":rat})
+	player.state="idle"
+	step(1)
+	check(player.mass>before_food,"a piece lying just beside the tiny giant is absorbed")
+	player.mass=before_food
 	place(rat,Vector3(1.3,0,0),player)
 	player.state="idle"
 	var ai:Dictionary=g.hunt.intent(rat_i,g)

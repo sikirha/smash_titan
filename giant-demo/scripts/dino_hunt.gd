@@ -21,20 +21,20 @@ const STARTS := [
 #   ignore_ratio: prey lighter than mass*ratio is not worth attacking
 #   engage / leash / speed / chase_speed / cooldown / flee_below / respawn
 const PROLOGUE := [
-	{"species":"", "mass":1.0, "home":Vector2(-52.,14.), "name":"내 거인"},
-	{"species":"repenomamus", "mass":1.6, "home":Vector2(-49.,11.), "name":"레페노마무스",
-		"ignore_ratio":.22,"engage":3.,"leash":7.,"speed":1.3,"chase_speed":4.4,"cooldown":.8,"respawn":false,"story_rat":true},
-	{"species":"compsognathus", "mass":24.0, "home":Vector2(-26.,-12.), "name":"콤프소그나투스",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":14.,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":27.0, "home":Vector2(-23.,-16.), "name":"줄무늬 콤프소그나투스",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":14.,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":30.0, "home":Vector2(-29.,-17.), "name":"콤프소그나투스 무리장",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":14.,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
-	{"species":"raptor", "mass":225.0, "home":Vector2(-2.,22.), "name":"사냥꾼 랩터",
-		"style":"pounce","ignore_ratio":.5,"engage":10.,"leash":18.,"speed":1.,"chase_speed":4.4,"cooldown":1.4,"respawn":false},
-	{"species":"dilophosaurus", "mass":1060.0, "home":Vector2(24.,2.), "name":"어린 볏공룡",
-		"ignore_ratio":.45,"engage":13.,"leash":20.,"speed":1.,"chase_speed":4.,"cooldown":1.5,"respawn":false},
-	{"species":"dilophosaurus", "mass":8500.0, "home":Vector2(46.,-18.), "name":"볏공룡 우두머리",
+	{"species":"", "mass":1.0, "home":Vector2(-78,21), "name":"내 거인"},
+	{"species":"repenomamus", "mass":3.5, "home":Vector2(-73.5,16.5), "name":"레페노마무스",
+		"ignore_ratio":.12,"engage":3.,"leash":9.8,"speed":1.3,"chase_speed":4.4,"cooldown":.8,"respawn":false,"story_rat":true},
+	{"species":"compsognathus", "mass":24.0, "home":Vector2(-39,-18), "name":"콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":27.0, "home":Vector2(-34.5,-24), "name":"줄무늬 콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":30.0, "home":Vector2(-43.5,-25.5), "name":"콤프소그나투스 무리장",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
+	{"species":"raptor", "mass":225.0, "home":Vector2(-3,33), "name":"사냥꾼 랩터",
+		"style":"pounce","ignore_ratio":.5,"engage":10.,"leash":25.2,"speed":1.,"chase_speed":4.4,"cooldown":1.4,"respawn":false},
+	{"species":"dilophosaurus", "mass":1060.0, "home":Vector2(36,3), "name":"어린 볏공룡",
+		"ignore_ratio":.45,"engage":13.,"leash":28,"speed":1.,"chase_speed":4.,"cooldown":1.5,"respawn":false},
+	{"species":"dilophosaurus", "mass":8500.0, "home":Vector2(69,-27), "name":"볏공룡 우두머리",
 		"style":"territorial","ignore_ratio":.5,"engage":16.,"leash":99.,"speed":1.,"chase_speed":4.5,"cooldown":1.4,"respawn":false,"story_boss":true}
 ]
 const REX_ROUTE := [Vector2(11.76,-.45),Vector2(7.45,-2.24),Vector2(9.24,-6.55),Vector2(13.55,-4.76)]

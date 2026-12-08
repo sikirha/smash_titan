@@ -402,8 +402,8 @@ func collect_rubble(dt: float, fighters: Array) -> void:
 		var closest:=INF
 		for f in fighters:
 			if f.eliminated() or f.grounded_target() or f.jump_height+f.launch_lift+f.mount_lift>.6: continue
-			var distance:float=f.position.distance_squared_to(piece.landing)
-			if distance<closest and distance<pow(f.radius()+(.3*f.size_factor+.1 if scale_pieces else .56),2):
+			var distance:float=Vector2(f.position.x-piece.landing.x,f.position.z-piece.landing.z).length_squared()
+			if distance<closest and distance<pow(f.radius()+(maxf(.30,.60*f.size_factor) if scale_pieces else .56),2):
 				closest=distance
 				collector=f
 		if collector==null: continue
