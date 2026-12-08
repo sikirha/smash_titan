@@ -2,7 +2,7 @@ extends "res://scripts/destructible_field.gd"
 
 const Geometry=preload("res://scripts/paleo_mesh.gd")
 const Prop=preload("res://scripts/paleo_prop.gd")
-signal structure_broken(point:Vector3, mass:float, beneficiary:Node)
+signal structure_broken(point:Vector3, mass:float, beneficiary:Node, material:String)
 signal structure_feedback(point:Vector3, dir:Vector2, force:float)
 
 var rng:=RandomNumberGenerator.new()
@@ -65,7 +65,7 @@ func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
 	var prop:=Prop.new()
 	add_child(prop)
 	prop.setup(kind,Vector3(x,0,z),rng.randf_range(-.66,.66),s,visual)
-	prop.shattered.connect(func(item,point,collector): structure_broken.emit(point,item.reward,collector))
+	prop.shattered.connect(func(item,point,collector): structure_broken.emit(point,item.reward,collector,item.material))
 	prop.chipped.connect(func(point,direction,power): structure_feedback.emit(point,direction,power))
 	structures.append(prop)
 

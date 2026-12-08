@@ -5,6 +5,7 @@ const Rig := preload("res://scripts/body_rig.gd")
 signal message(words: String)
 signal strike(position: Vector3, direction: Vector2, strength: float)
 signal rubble_collected(collector: Node, amount: float)
+signal material_absorbed(collector: Node, material: String, amount: float, special_chance: float)
 
 const ROCK_RADIUS := 0.48
 const PICKUP_DISTANCE := 2.4
@@ -25,6 +26,7 @@ var waves: Array = []
 var absorption: Array[Dictionary] = []
 var rubble: Array[Dictionary] = []
 var rubble_meshes: Array[ArrayMesh] = []
+var wood_mesh: ArrayMesh
 var glow_mesh:=SphereMesh.new()
 var chip_mesh := BoxMesh.new()
 var flesh_materials:Array[StandardMaterial3D]=[]
@@ -62,6 +64,7 @@ func _ready() -> void:
 	amber.albedo_color=Color("#ffda86")
 	glow_mesh.material=amber
 	for style in 3: rubble_meshes.append(make_rubble_mesh(style))
+	wood_mesh=make_wood_mesh()
 	rock = MeshInstance3D.new()
 	var stone := SphereMesh.new()
 	stone.radial_segments = 7
@@ -244,6 +247,39 @@ func show_absorption(point: Vector3, target: Node3D) -> void:
 		mote.scale=Vector3.ONE*.16
 		absorption.append({"node":mote,"target":target,"start":mote.position,"t":0.0})
 
+# A split log section: bark sides and a pale cut face, so wood reads apart from stone.
+func make_wood_mesh() -> ArrayMesh:
+	var builder := SurfaceTool.new()
+	builder.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.vertex_color_is_srgb=true
+	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	builder.set_material(mat)
+	var sides:=7
+	var bark:=Color("#6b4426")
+	var core:=Color("#d9a86a")
+	for i in sides:
+		var a:=TAU*i/sides
+		var b:=TAU*(i+1)/sides
+		var r1:=.21+.03*(i%2)
+		var r2:=.21+.03*((i+1)%2)
+		var p0:=Vector3(-.42,.22+sin(a)*r1,cos(a)*r1)
+		var p1:=Vector3(-.42,.22+sin(b)*r2,cos(b)*r2)
+		var q0:=Vector3(.42,.22+sin(a)*r1,cos(a)*r1)
+		var q1:=Vector3(.42,.22+sin(b)*r2,cos(b)*r2)
+		for v in [p0,q0,q1,p0,q1,p1]:
+			builder.set_color(bark.lightened(.05*(i%3)))
+			builder.add_vertex(v)
+		for v in [Vector3(-.42,.22,0),p1,p0]:
+			builder.set_color(core)
+			builder.add_vertex(v)
+		for v in [Vector3(.42,.22,0),q0,q1]:
+			builder.set_color(core.darkened(.06))
+			builder.add_vertex(v)
+	builder.generate_normals()
+	return builder.commit()
+
 func make_rubble_mesh(style:int) -> ArrayMesh:
 	# Broken sandstone corner, oblique stone wedge, and a shard of glazed roof tile.
 	var top := PackedVector3Array([
@@ -308,7 +344,7 @@ func rubble_landing(point: Vector3, angle: float, radius: float) -> Vector3:
 		if clear: return spot
 	return Vector3(clampf(point.x,-16.5,16.5),.025,clampf(point.z,-11.5,11.5))
 
-func spawn_rubble(point: Vector3, amount: float, supply_count:=0) -> void:
+func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="mineral", special_chance:=-1.0) -> void:
 	if amount<=0: return
 	var count:=supply_count if supply_count>0 else clampi(ceili(amount/14.0),3,7)
 	var turn:=rng.randf_range(0,TAU)
@@ -318,7 +354,7 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0) -> void:
 		var radius:=rng.randf_range(.85,1.38)*clampf(pow(amount/36.0,.25),.85,1.4)
 		var landing:=rubble_landing(point,angle,radius)
 		var stone:=MeshInstance3D.new()
-		stone.mesh=rubble_meshes[i%rubble_meshes.size()]
+		stone.mesh=wood_mesh if material=="wood" else rubble_meshes[i%rubble_meshes.size()]
 		var size:=rng.randf_range(.76,.96) if count>3 else rng.randf_range(.59,.79)
 		stone.scale=Vector3(size*1.12,size*.90,size)
 		stone.rotation.y=rng.randf_range(-PI,PI)
@@ -328,6 +364,7 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0) -> void:
 		if i==count-1: share=left
 		left-=share
 		rubble.append({"node":stone,"amount":share,"start":stone.position,"landing":landing,"supply":supply_count>0,
+			"material":material,"special_chance":special_chance,
 			"age":0.0,"flight":rng.randf_range(.43,.62),"spin":rng.randf_range(-2.9,2.9),"height":rng.randf_range(.45,.92)})
 
 func refill_supply(dt:float,west:Vector2,initial:=false) -> void:
@@ -363,6 +400,7 @@ func collect_rubble(dt: float, fighters: Array) -> void:
 				collector=f
 		if collector==null: continue
 		gained[collector]=float(gained.get(collector,0.0))+piece.amount
+		material_absorbed.emit(collector,str(piece.get("material","mineral")),piece.amount,float(piece.get("special_chance",-1.0)))
 		show_absorption(piece.node.position,collector)
 		piece.node.queue_free()
 		rubble.remove_at(i)

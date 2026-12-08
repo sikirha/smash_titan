@@ -11,6 +11,15 @@ const Tutorial := preload("res://scripts/tutorial.gd")
 const Hunt := preload("res://scripts/dino_hunt.gd")
 const DinoModel := preload("res://scripts/dino_visual.gd")
 const Valley := preload("res://scripts/prehistoric_world.gd")
+const Growth := preload("res://scripts/growth.gd")
+# Ground slam skill unlocked through the persistent growth tree.
+const QUAKE_COOLDOWN := 6.0
+const QUAKE_RADIUS := 3.4
+const QUAKE_IMPACT_TIME := .39
+var growth := Growth.new()
+var growth_rng := RandomNumberGenerator.new()
+var quake_cooldown := 0.0
+var quake_pending := false
 var hunt := Hunt.new()
 var tutorial = Tutorial.new()
 var arena
@@ -100,6 +109,11 @@ func clear_carried_prop(actor) -> void:
 
 func prop_mass(item) -> float:
 	return field.ROCK_MASS if item==field.rock else float(item.get_meta("structure_mass"))
+
+func prop_material(item) -> String:
+	if item==field.rock: return "mineral"
+	if item.get("material")!=null: return "mineral" if item.material=="amber" else str(item.material)
+	return str(item.get_meta("material","mineral"))
 
 func prop_contact_radius(item) -> float:
 	if item==field.rock: return field.ROCK_RADIUS
@@ -437,7 +451,7 @@ func prop_input(actor,dt:float,grab:bool,release:bool,punch:bool,requested_item=
 		move_prop(item,actor.swallow_point()-offset)
 		carry_velocities[actor]=((item.global_position-previous)/maxf(dt,.0001)).limit_length(9.)
 		if actor.swallow_time>=Fighter.SWALLOW_BITE:
-			actor.finish_swallow(prop_mass(item))
+			actor.finish_swallow(prop_mass(item),prop_material(item))
 			clear_carried_prop(actor)
 			if item!=field.rock: item.broken=true
 			item.hide()
@@ -566,6 +580,9 @@ func _ready() -> void:
 	field.strike.connect(_terrain_strike)
 	field.message.connect(func(words): hud.say(words))
 	field.rubble_collected.connect(_on_rubble_collected)
+	field.material_absorbed.connect(_on_material_absorbed)
+	growth.persist=DisplayServer.get_name()!="headless"
+	growth.load_saved()
 	camera = Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	camera.size = 8.7
@@ -592,6 +609,8 @@ func _ready() -> void:
 	hud.intervention_requested.connect(start_intervention)
 	hud.pin_escape_requested.connect(start_intervention.bind(true))
 	hud.grip_practice_requested.connect(start_grip_practice)
+	hud.growth=growth
+	hud.growth_unlock_requested.connect(unlock_growth_node)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
 		add_child(audio)
@@ -839,12 +858,14 @@ func spawn_fighter(i:int) -> void:
 			f.set_meta("opponent_name",["","중량 수호자" if trial in [3,5] else ("상체 중량 표적" if trial==4 else "청록 거인"),"자줏빛 거인" if trial==0 else "선봉 거인","척후 거인"][i])
 			f.set_meta("minor",trial==5 and i>=2)
 		if trial==4 and i==1: f.upper_ratio=.72
+	if i==0 and trial==Hunt.MODE: growth.apply_to(f)
 	var visual=DinoModel.new() if animal else Model.new()
 	f.add_child(visual)
 	if animal: visual.setup_species(Hunt.STARTS[i].species)
 	else: visual.setup(i==0,trial==0 and i==2)
 	f.set_meta("joint_rig",visual)
 	f.swallowed_food.connect(swallowed_food.bind(f))
+	f.material_eaten.connect(func(material,amount): gain_growth_material(f,material,amount))
 	f.swing_wall_hit.connect(_on_swing_wall_hit.bind(f))
 	f.thrown_impact.connect(_on_thrown_impact.bind(f))
 	visual.footfall.connect(_footstep.bind(i))
@@ -1004,6 +1025,7 @@ func clear_input() -> void:
 	if not fighters.is_empty(): fighters[0].push_windup=0.0
 
 func pause_game() -> void:
+	growth.save()
 	playing = false
 	clear_input()
 	cursor.visible = false
@@ -1012,6 +1034,7 @@ func pause_game() -> void:
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing: pause_game()
+	if what==NOTIFICATION_WM_CLOSE_REQUEST: growth.save()
 
 func _input(e: InputEvent) -> void:
 	if playing and e is InputEventMouse:
@@ -1091,6 +1114,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		if not playing: return
 		if e.pressed and pin_practice_mass>0. and code in [KEY_1,KEY_2,KEY_3]:
 			start_intervention(true,55. if code==KEY_1 else (100. if code==KEY_2 else 185.),pin_practice_rear)
+			get_viewport().set_input_as_handled()
+			return
+		if e.pressed and code==KEY_F:
+			try_quake()
 			get_viewport().set_input_as_handled()
 			return
 		if e.pressed and code==KEY_T:
@@ -1969,6 +1996,7 @@ func _physics_process(dt: float) -> void:
 			elif f==player and last_pose[i]=="stagger" and f.state in ["idle","run","brace"] and trial not in [5,Hunt.MODE]:
 				hud.say("발을 다시 디뎌 중심 회복")
 			last_pose[i] = f.state
+		step_quake(dt)
 		step_drops(dt)
 		if trial==Hunt.MODE: replenish_hunt()
 
@@ -2040,8 +2068,9 @@ func _terrain_strike(pos: Vector3, dir: Vector2, strength: float) -> void:
 	if not impact_near_player(pos): return
 	impact_feedback(dir,strength)
 
-func _structure_broken(point: Vector3, amount: float, _beneficiary: Node) -> void:
-	field.spawn_rubble(point,amount)
+func _structure_broken(point: Vector3, amount: float, _beneficiary: Node, material:="mineral") -> void:
+	if material=="amber": field.spawn_rubble(point,amount,0,"mineral",Growth.SPECIAL_CHANCE_AMBER)
+	else: field.spawn_rubble(point,amount,0,material)
 	hud.say("사물 파괴  ·  흩어진 조각을 밟아 질량을 흡수해." if trial==Hunt.MODE else "건물 붕괴  ·  잔해 위를 지나가면 흡수해.",2.2)
 
 func impact_feedback(dir: Vector2,strength: float) -> void:
@@ -2068,6 +2097,7 @@ func _on_defeat(loser: Node) -> void:
 		return
 	playing = false
 	ended = true
+	growth.save()
 	clear_input()
 	cursor.hide()
 	for i in fighters.size(): models[i].sync(0.016,fighters[i])
@@ -2174,9 +2204,105 @@ func step_drops(dt: float) -> void:
 			if d.owner==f and d.age<1.1: continue
 			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and piece.position.distance_squared_to(f.position)<1.0:
 				f.gain_mass(d.amount)
+				gain_growth_material(f,"protein",d.amount)
 				d.node.queue_free()
 				drops.remove_at(i)
 				if f==fighters[0]:
 					hud.say("질량 흡수   +"+HUD.mass_units(d.amount))
 					play_sound(ping)
 				break
+
+
+# --- Persistent growth -------------------------------------------------------
+
+func growth_active() -> bool:
+	return trial==Hunt.MODE
+
+func _on_material_absorbed(collector:Node, material:String, amount:float, special_chance:float) -> void:
+	gain_growth_material(collector,material,amount,special_chance)
+
+func gain_growth_material(collector:Node, material:String, amount:float, special_chance:=-1.0) -> void:
+	if not growth_active() or fighters.is_empty() or collector!=fighters[0] or amount<=0.: return
+	growth.add(material,amount)
+	if material!="mineral": return
+	var chance:=special_chance if special_chance>=0. else Growth.SPECIAL_CHANCE
+	if growth_rng.randf()<chance:
+		growth.add("special",1.)
+		hud.say("특수광물 발견!  ·  특수 노드를 개방할 수 있어.",2.6)
+		play_sound(ping,-4,1.35)
+
+func unlock_growth_node(id:String) -> void:
+	if not growth.unlock(id): return
+	if growth_active() and not fighters.is_empty(): growth.apply_to(fighters[0])
+	hud.refresh_growth()
+	play_sound(ping,-5,1.2)
+
+func quake_ready() -> bool:
+	return growth_active() and growth.has_skill("quake") and quake_cooldown<=0.
+
+func try_quake() -> bool:
+	if not playing or fighters.is_empty(): return false
+	var player:Fighter=fighters[0]
+	if not (growth_active() and growth.has_skill("quake")): return false
+	if quake_cooldown>0.:
+		hud.say("내려찍기 재사용 대기  %.1f초" % quake_cooldown,1.0)
+		return false
+	if player.eliminated() or player.link_owner!=null or player.grace>0. or player.stun_left>0. or carried_prop(player)!=null: return false
+	if player.state not in ["idle","run","brake","brace"]: return false
+	player.slam_target=null
+	player.enter_action("stomp")
+	quake_pending=true
+	quake_cooldown=QUAKE_COOLDOWN*growth.quake_cooldown_scale()
+	return true
+
+func step_quake(dt:float) -> void:
+	quake_cooldown=maxf(0.,quake_cooldown-dt)
+	if not quake_pending: return
+	var player:Fighter=fighters[0]
+	if player.state!="stomp" or player.eliminated():
+		quake_pending=false
+		return
+	if player.action_time<QUAKE_IMPACT_TIME: return
+	quake_pending=false
+	var center:=player.global_position+Vector3(player.facing.x,0,player.facing.y)*.59*player.size_factor
+	center.y=0.
+	release_quake(player,center)
+
+# The shock travels through the ground. Bodies are pushed through their feet
+# with the existing impulse and balance rules; nothing bypasses joint contact.
+func release_quake(player:Fighter, center:Vector3) -> Dictionary:
+	var radius:=QUAKE_RADIUS*player.size_factor*growth.quake_radius_scale()
+	var flat:=Vector2(center.x,center.z)
+	var result:={"fighters":[],"structures":[]}
+	for f in fighters:
+		if f==player or f.eliminated(): continue
+		var offset:Vector2=f.planar_position()-flat
+		var gap:=maxf(0.,offset.length()-f.radius())
+		if gap>=radius: continue
+		var falloff:=1.-gap/radius
+		var dir:=offset.normalized() if offset.length_squared()>.0001 else player.facing
+		var ratio:=clampf(player.mass/maxf(1.,f.mass),.25,3.)
+		var speed:=clampf((2.6+6.4*falloff)*sqrt(ratio),.8,12.)
+		f.absorb_impulse(dir,speed,player.mass,falloff>.55 and ratio>1.25,player)
+		f.imbalance(dir,1.1*falloff*clampf(ratio,.3,2.),"legs")
+		result.fighters.append(f)
+	for prop in arena.structures:
+		if prop.broken or prop.collision_layer==0: continue
+		var local:Vector3=prop.to_local(center)
+		var extent:Vector3=prop.size_box*.5
+		var nearest:=Vector3(clampf(local.x,-extent.x,extent.x),0.,clampf(local.z,-extent.z,extent.z))
+		var gap:=Vector2(local.x-nearest.x,local.z-nearest.z).length()
+		if gap>=radius: continue
+		var falloff:=1.-gap/radius
+		var point:Vector3=prop.to_global(nearest)
+		var dir:=Vector2(point.x-center.x,point.z-center.z)
+		dir=dir.normalized() if dir.length_squared()>.0001 else player.facing
+		if arena.contact_structure(prop,point,dir,4.2+3.6*falloff,player.mass,player,"stomp"):
+			result.structures.append(prop)
+	for i in 8:
+		var spoke:=Vector2.RIGHT.rotated(TAU*i/8.)
+		field.burst(center+Vector3(spoke.x,0,spoke.y)*radius*.45,spoke,.9,true)
+	impact_feedback(player.facing,1.25)
+	play_sound(rumble,-3,.62)
+	hud.say("지면 내려찍기!",1.0)
+	return result

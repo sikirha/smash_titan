@@ -943,6 +943,7 @@ static func _grip_surface_in_reach(actor:Fighter,target:Fighter,joint:Dictionary
 	var toward:=Vector2(center.x,center.z)-actor.planar_position()
 	var large_target:=target.size_factor>=.8*size
 	var reach:=2.55 if airborne and large_target else 1.78
+	reach*=actor.reach_scale
 	if toward.length()>reach*size+float(joint.radius): return {}
 	if toward.length()>.58*size+float(joint.radius) and toward.normalized().dot(actor.facing)<-.10: return {}
 	if airborne:
@@ -963,7 +964,7 @@ static func _grip_surface_in_reach(actor:Fighter,target:Fighter,joint:Dictionary
 		var base:=actor.global_position+Vector3(actor.facing.x*.50,.55,actor.facing.y*.50)*size
 		var top:=actor.global_position+Vector3(actor.facing.x*.50,GROUND_GRIP_MAX_HEIGHT-.93,actor.facing.y*.50)*size
 		var hand:Vector3=Geometry3D.get_closest_point_to_segment(center,base,top)
-		if hand.distance_to(center)>.93*size+float(joint.radius): return {}
+		if hand.distance_to(center)>.93*size*actor.reach_scale+float(joint.radius): return {}
 	var surface:=center+center.direction_to(origin)*float(joint.radius)
 	var ray:=PhysicsRayQueryParameters3D.create(origin,surface,1,[actor.get_rid(),target.get_rid()])
 	if not actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): return {}
