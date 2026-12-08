@@ -78,6 +78,7 @@ var mats: Dictionary = {}
 var escape_glow := 0.0
 var line_pose := 0.0
 var stun_pose := 0.0
+var balance_struggle := 0.0
 var clock := 0.0
 var last_state := ""
 var was_setup := false
@@ -933,6 +934,11 @@ func sync(dt: float, f) -> void:
 	var run := clampf(vel/5.9,0,1)
 	var forward_lean := tilt.dot(facing)
 	var side_lean := tilt.dot(right)
+	# Fighting for balance: arms windmill and the hips shuffle under a lean.
+	var struggle_target:=smoothstep(.10,.42,tilt.length())
+	if state=="stagger": struggle_target=maxf(struggle_target,.8)
+	if state in ["down","rise","out","held","holding","launched","caught","mounted","mount","pound","throwing"]: struggle_target=0.
+	balance_struggle=lerpf(balance_struggle,struggle_target,1.0-exp(-dt*9.0))
 	var blend := 1.0-exp(-dt*12.0) if initialized_pose else 1.0
 	var down := state in ["down","rise","dead","out","ko"]
 	var jump := state=="jump"
@@ -1072,11 +1078,11 @@ func sync(dt: float, f) -> void:
 	var walking:=smoothstep(.02,.4,drive)*(1.0-charge_pose)
 	var hip_height:=1.235-.13*drive-.12*load_drop+.014*breath*(1.0-drive)+.027*cos(phase_now*2.0-.65)*walking
 	var hip_forward:=0.0
-	var bend:=.065+drive*.30+forward_lean*.33+.020*breath*(1.0-drive)
-	var spread_roll:float=-side_lean*.42
+	var bend:=.065+drive*.30+forward_lean*.50+.020*breath*(1.0-drive)
+	var spread_roll:float=-side_lean*.62
 	var torso_yaw:=step*sqrt(drive)*.20
 	var hip_twist:float=-stride*.15
-	var sway:float=.108*support_mix*sqrt(drive)
+	var sway:float=.108*support_mix*sqrt(drive)-side_lean*.14*balance_struggle
 	var charged_target:=1.0 if f.shoulder_charged and state=="run" and not front_carry else 0.0
 	charge_pose=move_toward(charge_pose,charged_target,dt*(5.5 if charged_target>0 else 12.0))
 	var lead:float=f.lead_shoulder_sign
@@ -1503,6 +1509,13 @@ func sync(dt: float, f) -> void:
 			leg_spread=side*(.12+brace_step*.20)
 			abduction=side*.85
 			shoulder=-.54
+		if balance_struggle>.02 and not (punching or kicking or stomping or grab or shove or clash or down):
+			# Both arms circle out of phase to catch the body, the outside arm hardest.
+			var effort:float=balance_struggle*(1.+.45*clampf(side*side_lean*2.,0.,1.))
+			var w:=clampf(effort,0.,1.)
+			shoulder=lerpf(shoulder,-.95+sin(clock*10.5+side*1.7)*1.05,w)
+			elbow=lerpf(elbow,-.30-.25*cos(clock*10.5+side*1.7),w)
+			abduction=lerpf(abduction,side*(.95+.30*sin(clock*8.+side)),w)
 		if recover: leg=-.43+side*.35; shin=.72-side*.24; shoulder=-.70+side*.27; elbow=-.83
 		if recover and grip_release>0.0:
 			shoulder=lerpf(shoulder,-1.15,grip_release)

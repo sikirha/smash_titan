@@ -94,6 +94,7 @@ var skull := Node3D.new()
 var mandible := Node3D.new()
 var tail: Array[Node3D] = []
 var tail_tension:=Vector2.ZERO
+var balance_struggle:=0.
 var swing_drag:=Vector2.ZERO
 var buck_pose:=Vector3.ZERO
 var buck_exposed_side:=1.
@@ -568,6 +569,20 @@ func sync(dt:float,f) -> void:
 	trunk.rotation=Vector3(.08*speed+.14*crouch+stunned*.10+down*.05,.055*sin(phase)*stride_weight,
 		(roll-turn*.28)*(1.-down)+fall_side*down*1.27+.064*sin(phase)*stride_weight)
 	trunk.position=Vector3(0,lerpf(rest_height-.26*crouch-.10*stunned+breath+.047*cos(phase*2.0)*stride_weight,girth*.45,down),bite*.27)
+	# Fighting for balance: the body pitches and rolls with its lean, the hips
+	# slide under it, and the neck and tail swing out against the fall.
+	var upright:float=(1.-down)*(0. if seated else 1.)
+	var lean_ahead:float=f.lean.dot(facing)*upright
+	var lean_side:float=f.lean.dot(right)*upright
+	var struggle:float=smoothstep(.10,.45,f.lean.length())*upright
+	if state=="stagger": struggle=maxf(struggle,.75*upright)
+	balance_struggle=lerpf(balance_struggle,struggle,1.-exp(-dt*9.))
+	var quiver:=sin(clock*12.5)*balance_struggle
+	trunk.rotation.x+=lean_ahead*.42
+	trunk.rotation.z-=lean_side*.26+quiver*.035
+	trunk.position.x-=lean_side*.09
+	trunk.position.z-=lean_ahead*.06
+	trunk.position.y-=balance_struggle*.05
 	trunk.position.y-=low_bite*.25
 	trunk.position.z+=low_bite*.21
 	trunk.rotation.x+=low_bite*.26
@@ -586,6 +601,7 @@ func sync(dt:float,f) -> void:
 	throat.rotation=Vector3(.14*crouch+.13*speed+stunned*.22+down*.16+bite*.18,
 		-.048*sin(phase)*stride_weight+.033*sin(clock*1.35)*(1.-speed)+turn*.31*(1.-down),0)
 	throat.rotation.x+=low_bite*.39
+	throat.rotation+=Vector3(-lean_ahead*.34+quiver*.07,-lean_side*.30+cos(clock*9.)*.09*balance_struggle,0)
 	skull.rotation=Vector3(-bite*.16+jolt*.21+.039*cos(phase*2.0)*stride_weight,-jolt*f.contact_twist*.25,-fall_side*down*.31)
 	if gripped_joint not in ["head","muzzle","jaw","neck"]:
 		throat.rotation.y+=.20*local_drag.x
@@ -613,6 +629,8 @@ func sync(dt:float,f) -> void:
 			0)
 		tail[i].rotation.y-=twist*(.25+.20*buck_tail_load)/(1.+.45*i)
 		tail[i].rotation.x+=(load*.13-thrust*.12)/(1.+.35*i)
+		tail[i].rotation.x-=lean_ahead*.13/(1.+.3*i)
+		tail[i].rotation.y+=lean_side*.20/(1.+.3*i)+sin(clock*8.-i*.9)*.07*balance_struggle
 		if species=="rex":
 			# The base stays above the hips; the flexible outer segments
 			# trail within arm's reach of a small fighter at ground level.
