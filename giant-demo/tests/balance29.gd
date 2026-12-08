@@ -99,5 +99,84 @@ func run() -> void:
 		if last!=0. and signf(x)!=signf(last) and absf(x)>.004: crossings+=1
 		if absf(x)>.004: last=x
 	check(crossings>=1 and overshoot>.25*peak_lean,"after a shove the body sways past upright (%.2f back after %.2f) before settling" % [overshoot,peak_lean])
+	await prologue_bumps()
+	await prologue_stomp()
 	print("BALANCE29 %d checks / %d failures" % [checks,failures])
 	quit(failures)
+
+func story_begin() -> void:
+	g.start_prologue()
+	await physics_frame
+	g.set_process(false)
+	g.set_physics_process(false)
+	g.clear_input()
+	g.prologue.phase="forage"
+	for prop in g.arena.structures: prop.collision_layer=0
+
+func index_of_mass(kg:float) -> int:
+	for i in g.fighters.size():
+		if absf(g.fighters[i].mass-kg)<.5: return i
+	return -1
+
+func park_others(keep:Array) -> void:
+	for i in g.fighters.size():
+		if not i in keep: g.fighters[i].position=Vector3(80.-i*14.,0,-55.)
+
+# Story: a giant a sixth of the young dilophosaur's mass runs into its legs.
+# One bump sends it reeling without tripping it outright; a second bump while it
+# is still reeling takes it off its feet.
+func prologue_bumps() -> void:
+	await story_begin()
+	var player=g.fighters[0]
+	var ti:=index_of_mass(870.)
+	var dino=g.fighters[ti]
+	park_others([0,ti])
+	player.mass=150.
+	player.refresh_size()
+	var first_peak:=0.
+	var first_down:=false
+	var ever_down:=false
+	for bump in 2:
+		if bump==0:
+			dino.position=Vector3(-30,0,30)
+			dino.facing=Vector2.DOWN
+			dino.state="idle"
+		player.position=dino.position-Vector3(1.2+.8*dino.size_factor,0,0)
+		player.position.z=dino.position.z
+		player.facing=Vector2.RIGHT
+		player.state="run"
+		player.move_speed=player.TOP_SPEED*player.speed_scale
+		player.drive=player.facing*player.move_speed
+		for i in (24 if bump==0 else 50):
+			g._physics_process(DT)
+			if bump==0:
+				first_peak=maxf(first_peak,dino.lean.length())
+				first_down=first_down or dino.state=="down"
+			ever_down=ever_down or dino.state=="down"
+	print("BUMPS first peak=%.2f first_down=%s ever_down=%s" % [first_peak,first_down,ever_down])
+	check(first_peak>.45 and not first_down,"one bump from a giant a sixth its mass sends the dinosaur reeling (lean %.2f) without felling it" % first_peak)
+	check(ever_down,"a second bump while it still reels knocks the dinosaur down")
+
+# Story: being stepped on costs mass but is survivable, and the stomper's foot
+# rolls off the lump so it stumbles too.
+func prologue_stomp() -> void:
+	await story_begin()
+	var small=g.fighters[0]
+	var bi:=index_of_mass(128.)
+	var big=g.fighters[bi]
+	park_others([0,bi])
+	small.mass=4.
+	small.refresh_size()
+	big.position=Vector3(-30,0,30)
+	small.position=big.position+Vector3(.3,0,0)
+	big.state="run"
+	big.lean=Vector2.ZERO
+	big.tilt_velocity=Vector2.ZERO
+	g.duel._crush(big,small,Vector2.RIGHT,small.position)
+	var peak:=0.
+	for i in 40:
+		big.balance_step(DT,{})
+		peak=maxf(peak,big.lean.length())
+	print("STOMP small=%.2f state=%s stomper peak=%.2f" % [small.mass,small.state,peak])
+	check(not small.eliminated() and small.mass>2.4 and small.mass<3.2,"being stepped on costs about 30%% of the giant's mass (%.2f of 4 kg left), not everything" % small.mass)
+	check(peak>.3 and big.state!="down","the stomper's foot rolls off the lump and it stumbles (lean %.2f) but keeps its feet" % peak)

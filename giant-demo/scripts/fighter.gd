@@ -764,7 +764,13 @@ func weakpoint_hit(incoming:Vector2, part:String, closing_speed:float, attacker_
 	if part=="head": leverage=1.52 if not high_hook else 1.95
 	elif leveraged_leg: leverage=1.68*clampf(upper_ratio/.57,.8,1.3)
 	elif part=="arms": leverage=.62
-	var effective:=closing_speed*(.47+.53*sqrt(ratio))*leverage*(1.0+.57*rear)*(1.0-.52*guard)
+	# In the story's scaled world mass gaps are wide; a far lighter body knocks
+	# the leg and sets the body rocking (imbalance) instead of tripping it outright.
+	var heft:=sqrt(ratio) if scaled_world else (.47+.53*sqrt(ratio))
+	var effective:=closing_speed*heft*leverage
+	# A tall story body's limbs move proportionally faster too; judge the blow
+	# against the scale of the leg it lands on.
+	if scaled_world: effective/=sqrt(maxf(1.,size_factor))*(1.0+.57*rear)*(1.0-.52*guard)
 	if attack=="support_sweep": effective=support_loss
 	if state=="rise":
 		# Grounded strikes can interrupt a get-up before they reach full stun strength.
@@ -816,7 +822,9 @@ func imbalance(axis: Vector2, amount: float, part: String) -> void:
 	# The immediate lean is small; angular momentum carries the body toward
 	# its support edge over the next several ticks, even after contact ends.
 	lean += normal * amount * 0.26
-	tilt_velocity += normal * amount * 4.65
+	# A tall body sways on a slower clock (see balance_step), so the same shove
+	# carries it as far, only more slowly; it is not a bigger shove.
+	tilt_velocity += normal * amount * 4.65 * sway_clock()
 	if (lean + tilt_velocity * 0.18).length() > 0.48 and state!="launched":
 		if state != "stagger":
 			stagger_t = 0.0
@@ -830,14 +838,25 @@ func imbalance(axis: Vector2, amount: float, part: String) -> void:
 			mount_lift = 0.0
 			drive *= 0.55
 
+# Story bodies taller than the reference giant rock on a slower pendulum clock.
+func sway_clock() -> float:
+	if scaled_world and size_factor>1.:
+		return 1./sqrt(minf(size_factor,6.))
+	return 1.
+
 func balance_step(dt: float, intent: Dictionary) -> void:
 	var target := facing * (0.31 * move_speed / TOP_SPEED * (1.0 - brace_amount))
 	if state=="shove" and move_speed > 0.2:
 		target += facing * 0.06
 	var rate := (5.6 + 3.6 * brace_amount) / maxf(0.5, upper_ratio / 0.57)
+	# A big body sways slowly: its pendulum is long, so a lean lasts long
+	# enough to see and for further blows to stack onto it.
+	var slow:=sway_clock()
+	rate*=slow*slow
+	var damping_scale:=slow
 	# Lightly damped: a struck body rocks past upright a few times while the
 	# stance fights it, instead of settling in one smooth return.
-	tilt_velocity += ((target - lean) * rate - tilt_velocity * (BALANCE_DAMPING + 1.6 * brace_amount)) * dt
+	tilt_velocity += ((target - lean) * rate - tilt_velocity * (BALANCE_DAMPING + 1.6 * brace_amount) * damping_scale) * dt
 	lean += tilt_velocity * dt
 	if state != "stagger":
 		return
