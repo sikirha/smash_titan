@@ -13,29 +13,36 @@ const STARTS := [
 	{"species":"dilophosaurus", "mass":62.0, "home":Vector2(2.7,4.7), "name":"큰 볏공룡"},
 	{"species":"rex", "mass":1050.0, "home":Vector2(13.55,-4.76), "name":"티라노사우루스"}
 ]
-# Prologue: the fallen giant is mobbed by small animals, shrinks until they
-# lose interest, regrows from its own shards and hunts them one by one.
+# Prologue: the fallen giant is beaten small by one Repenomamus, is then
+# beneath its notice, regrows on fruit, takes revenge and climbs a ladder of
+# ever larger animals across the wide prologue forest.
 # Optional per-entry traits (defaults keep the regular hunt unchanged):
 #   style: hit_and_run | pounce | territorial
 #   ignore_ratio: prey lighter than mass*ratio is not worth attacking
 #   engage / leash / speed / chase_speed / cooldown / flee_below / respawn
 const PROLOGUE := [
-	{"species":"", "mass":16.0, "home":Vector2(-10.6,4.6), "name":"내 거인"},
-	{"species":"compsognathus", "mass":3.0, "home":Vector2(-8.4,3.2), "name":"콤프소그나투스",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":3.4, "home":Vector2(-9.6,7.4), "name":"줄무늬 콤프소그나투스",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":3.8, "home":Vector2(-12.4,2.0), "name":"콤프소그나투스 무리장",
-		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
-	{"species":"raptor", "mass":8.0, "home":Vector2(-5.8,6.4), "name":"사냥꾼 랩터",
-		"style":"pounce","ignore_ratio":.55,"engage":5.0,"leash":8.,"speed":1.,"chase_speed":3.4,"cooldown":1.6,"respawn":false},
-	{"species":"dilophosaurus", "mass":20.0, "home":Vector2(-3.0,-1.6), "name":"볏공룡 우두머리",
-		"style":"territorial","ignore_ratio":.6,"engage":4.0,"leash":99.,"speed":.8,"chase_speed":2.9,"cooldown":1.5,"respawn":false,"story_boss":true}
+	{"species":"", "mass":6.0, "home":Vector2(-34.,9.), "name":"내 거인"},
+	{"species":"repenomamus", "mass":9.0, "home":Vector2(-30.,6.5), "name":"레페노마무스",
+		"ignore_ratio":.42,"engage":8.,"leash":16.,"speed":1.3,"chase_speed":4.4,"cooldown":.8,"respawn":false,"story_rat":true},
+	{"species":"compsognathus", "mass":4.0, "home":Vector2(-13.,-9.), "name":"콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":7.,"leash":13.,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":4.4, "home":Vector2(-11.,-12.), "name":"줄무늬 콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":7.,"leash":13.,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":4.8, "home":Vector2(-15.,-13.), "name":"콤프소그나투스 무리장",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":7.,"leash":13.,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
+	{"species":"raptor", "mass":16.0, "home":Vector2(-2.,16.), "name":"사냥꾼 랩터",
+		"style":"pounce","ignore_ratio":.5,"engage":7.,"leash":12.,"speed":1.,"chase_speed":3.4,"cooldown":1.6,"respawn":false},
+	{"species":"dilophosaurus", "mass":28.0, "home":Vector2(16.,4.), "name":"어린 볏공룡",
+		"ignore_ratio":.45,"engage":6.,"leash":12.,"speed":.9,"chase_speed":3.0,"cooldown":1.5,"respawn":false},
+	{"species":"dilophosaurus", "mass":45.0, "home":Vector2(32.,-12.), "name":"볏공룡 우두머리",
+		"style":"territorial","ignore_ratio":.5,"engage":6.,"leash":99.,"speed":.8,"chase_speed":3.1,"cooldown":1.4,"respawn":false,"story_boss":true}
 ]
 const REX_ROUTE := [Vector2(11.76,-.45),Vector2(7.45,-2.24),Vector2(9.24,-6.55),Vector2(13.55,-4.76)]
 var roster:Array=STARTS
 var story:=false
 var retreat_until:=[]
+# The prologue can set an animal on the player regardless of distance.
+var forced_until:=[]
 var waypoint := []
 var patrol_index := []
 var last_attack := []
@@ -55,9 +62,11 @@ func reset() -> void:
 	alerted_until.clear()
 	return_at.clear()
 	retreat_until.clear()
+	forced_until.clear()
 	roster=PROLOGUE if story else STARTS
 	for entry in roster:
 		retreat_until.append(0.0)
+		forced_until.append(0.0)
 		waypoint.append(entry.home)
 		patrol_index.append(0)
 		last_attack.append(-1.0)
@@ -71,13 +80,14 @@ func prepare(f, index:int) -> void:
 	f.set_meta("opponent_name",entry.name)
 	f.set_meta("species",entry.species)
 	f.set_meta("dinosaur",true)
-	f.set_meta("minor",entry.species in ["raptor","compsognathus"])
+	f.set_meta("minor",entry.species in ["raptor","compsognathus","repenomamus"])
 	if entry.get("story_boss",false): f.set_meta("story_boss",true)
+	if entry.get("story_rat",false): f.set_meta("story_rat",true)
 	if entry.species=="rex":
 		f.set_meta("rex",true)
 		f.set_meta("test_survivor",true)
 		f.set_meta("challenge_mass",CHALLENGE_MASS)
-	f.upper_ratio=.64 if entry.species=="rex" else (.59 if entry.species=="dilophosaurus" else (.50 if entry.species=="compsognathus" else .53))
+	f.upper_ratio=.64 if entry.species=="rex" else (.59 if entry.species=="dilophosaurus" else (.50 if entry.species in ["compsognathus","repenomamus"] else .53))
 
 func defeated(f, clock:float) -> void:
 	var index:int=f.get_meta("hunt_index")
@@ -164,8 +174,10 @@ func intent(index:int, game) -> Dictionary:
 	var challenged:bool=style=="territorial" and player.mass>=f.mass*.7
 	if allowed and (distance<engage or f.impact_age<.25 or challenged):
 		alerted_until[index]=now+3.0
+	var forced:bool=forced_until.size()>index and now<forced_until[index] and allowed
+	if forced: alerted_until[index]=now+1.
 	var engaged:bool=allowed and now<alerted_until[index]
-	if not boss and here.distance_to(roster[index].home)>float(entry_trait(index,"leash",5.4)): engaged=false
+	if not boss and not forced and here.distance_to(roster[index].home)>float(entry_trait(index,"leash",5.4)): engaged=false
 	var flee_below:float=entry_trait(index,"flee_below",0.)
 	if flee_below>0. and f.mass<f.start_mass*flee_below and allowed and distance<5.:
 		# Hurt pack animals scatter instead of trading bites.
@@ -179,6 +191,11 @@ func intent(index:int, game) -> Dictionary:
 	var jaw_length:=2.35 if boss else (2.22 if medium else 1.95)
 	var reach:float=jaw_length*f.size_factor+.50*player.size_factor
 	var ai:={"aim":direction,"move":true,"speed_limit":float(entry_trait(index,"chase_speed",3.0 if boss else (2.9 if medium else 2.25)))}
+	if story:
+		# Ease off while closing in so quick small animals turn onto the prey
+		# instead of circling past it.
+		var settle:float=distance*1.8 if f.facing.dot(direction)>.6 else distance*.9
+		ai.speed_limit=minf(ai.speed_limit,maxf(1.1,settle))
 	if style=="hit_and_run" and now<retreat_until[index]:
 		# Dart out after a bite, then circle back in.
 		ai.aim=(-direction).rotated(.9 if index%2 else -.9)

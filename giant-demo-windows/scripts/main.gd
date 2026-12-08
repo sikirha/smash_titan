@@ -13,6 +13,7 @@ const DinoModel := preload("res://scripts/dino_visual.gd")
 const Valley := preload("res://scripts/prehistoric_world.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Prologue := preload("res://scripts/prologue.gd")
+const PrologueWorld := preload("res://scripts/prologue_world.gd")
 var prologue := Prologue.new()
 # Ground slam skill unlocked through the persistent growth tree.
 const QUAKE_COOLDOWN := 6.0
@@ -771,18 +772,20 @@ func select_world() -> void:
 	prop_strikes.clear()
 	rock_hp=24.
 	flying_props.clear()
-	var valley:=trial==Hunt.MODE
-	if arena!=null and (arena is Valley)==valley:
+	var wanted:Script=Arena
+	if trial==Hunt.MODE: wanted=PrologueWorld if hunt.story else Valley
+	if arena!=null and arena.get_script()==wanted:
 		arena.reset_structures()
 		return
 	if arena!=null:
 		remove_child(arena)
 		arena.queue_free()
-	arena=Valley.new() if valley else Arena.new()
+	arena=wanted.new()
 	add_child(arena)
 	arena.structure_broken.connect(_structure_broken)
 	arena.structure_feedback.connect(_terrain_strike)
 	field.arena=arena
+	hud.valley_map.half=arena.half_extent
 
 func build_round() -> void:
 	hud.clear_grip_hover()
@@ -2204,8 +2207,9 @@ func step_drops(dt: float) -> void:
 		if not velocity.is_zero_approx() or piece.position.y>.12001:
 			velocity.y-=dt*10.8
 			var next:=piece.position+velocity*dt
-			next.x=clampf(next.x,-16.5,16.5)
-			next.z=clampf(next.z,-11.5,11.5)
+			var edge:Vector2=field.floor_half()
+			next.x=clampf(next.x,-edge.x,edge.x)
+			next.z=clampf(next.z,-edge.y,edge.y)
 			if next.y<.12:
 				next.y=.12
 				velocity.y=-velocity.y*.31 if velocity.y<-.90 else 0.0
@@ -2218,7 +2222,8 @@ func step_drops(dt: float) -> void:
 		if d.age<.45: continue
 		# Hunted animals leave food for the player. They never reclaim their own drops.
 		for f in collectors:
-			if d.owner==f and d.age<1.1: continue
+			# In the prologue the giant cannot simply re-eat what was knocked off it.
+			if d.owner==f and (d.age<1.1 or hunt.story): continue
 			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and piece.position.distance_squared_to(f.position)<1.0:
 				f.gain_mass(d.amount)
 				gain_growth_material(f,"protein",d.amount)

@@ -37,8 +37,9 @@ class HuntMap extends Control:
 	var bodies:Array=[]
 	var story:=false
 	var crater:=Vector2.ZERO
+	var half:=Vector2(17.,12.)
 	func point(xz:Vector2) -> Vector2:
-		return Vector2(4.0+(xz.x+17.0)/34.0*(size.x-8.0),4.0+(xz.y+12.0)/24.0*(size.y-8.0))
+		return Vector2(4.0+(xz.x+half.x)/(half.x*2.)*(size.x-8.0),4.0+(xz.y+half.y)/(half.y*2.)*(size.y-8.0))
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO,size),Color("#1d3530"))
 		if story:
@@ -1161,7 +1162,7 @@ func refresh_growth() -> void:
 func hunt_readout(player,hunt,story_goal:="") -> void:
 	if not valley_map.bodies.is_empty(): valley_map.queue_redraw()
 	valley_map.story=hunt.story
-	map_caption.text="하늘색 점 · 추락 지점의 외계 파편" if hunt.story else "서쪽 금빛 점 · 질량 보급"
+	map_caption.text="하늘색 점 · 추락 지점" if hunt.story else "서쪽 금빛 점 · 질량 보급"
 	if hunt.story:
 		hunt_goal.text=story_goal
 		growth_line.text=growth_totals_text()
