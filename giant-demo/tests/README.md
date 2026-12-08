@@ -21,7 +21,8 @@ Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-d
 | heel_assist26 | 15 | 뒤꿈치 보조 선택 (문서에는 없던 추가 묶음) |
 | dino_play25 | 8 | 공룡 플레이 5개 시나리오 (시나리오 5개, PASS 줄 8개) |
 | duel_rounds25 | 3 | 3인 대전 3개 |
-| rex_throw21 | 16 | 무기 타격 16개로 추정 (티라노 잡기·투척, 확인 필요) |
+| weapon_hits24 | 16 | 무기 타격 16개 |
+| rex_throw21 | 16 | 티라노 잡기·투척 |
 | arena_throw21 | 76 | 투척·휘두르기 |
 | arena_rock22 | 11 | 바위 집기·투척 |
 

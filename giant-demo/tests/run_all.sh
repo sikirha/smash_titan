@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
 TESTS=("$@")
 if [ ${#TESTS[@]} -eq 0 ]; then
-  TESTS=(grip_input26 crawl26 pointer_grip24 heel_assist26 dino_play25 duel_rounds25 rex_throw21 arena_throw21 arena_rock22)
+  TESTS=(grip_input26 crawl26 pointer_grip24 heel_assist26 weapon_hits24 dino_play25 duel_rounds25 rex_throw21 arena_throw21 arena_rock22)
 fi
 mkdir -p .godot/test-logs
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
