@@ -74,7 +74,11 @@ func strike_props(f) -> void:
 			var extent:Vector3=prop.size_box*.5
 			var clamped:=local.clamp(Vector3(-extent.x,0,-extent.z),Vector3(extent.x,prop.height,extent.z))
 			var reach:float=sphere.radius+.18*f.size_factor
-			if clamped.distance_squared_to(local)>reach*reach: continue
+			var gap:=local-clamped
+			# A fist swings through an arc, not a point: it also strikes the top of a
+			# prop lower than the shoulder (a berry at a small giant's knee).
+			if f.state in ["punch","shove","clothesline"] and gap.y>0.: gap.y=maxf(0.,gap.y-.55*f.size_factor)
+			if gap.length_squared()>reach*reach: continue
 			var speed:float=3.3+f.move_speed+f.shove_strength(f.action_time) if f.state=="shove" else (4.6 if f.state=="kick" else 3.5)
 			if not contact_structure(prop,prop.to_global(clamped),f.facing,speed,f.mass,f,f.state): continue
 			if f.state=="shove":

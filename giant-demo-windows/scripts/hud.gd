@@ -985,7 +985,7 @@ func refresh(dt:float,a,b,trial:int,remaining_enemies:int=1,auto_move:bool=true,
 	if a.get_meta("prop_braced",false): movement="회전하며 이동" if a.move_speed>.15 else "제자리 회전"
 	if a.state in ["idle","run","brake","brace"] and a.move_speed>.12:
 		movement+="  %.1f" % a.move_speed
-		if a.move_speed>=a.SLIDE_MIN_SPEED and a.grace<=0.0 and a.carried_prop_mass<=0.: movement+="  ·  우클릭 태클"
+		if a.move_speed>=a.slide_min_speed() and a.grace<=0.0 and a.carried_prop_mass<=0.: movement+="  ·  우클릭 태클"
 	form.text="%s   ·   %s   ·   %s" % ["백악기 계곡" if trial==Hunt.MODE else options[clampi(trial,0,options.size()-1)],movement,status(a)]
 	lesson_keys.text="%s     ·     T  다시 연습     ·     Esc  연습 선택" % movement
 	var grappling:bool=a.state in ["holding","held"] and a.link_owner!=null

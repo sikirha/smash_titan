@@ -243,7 +243,7 @@ func step(dt:float) -> bool:
 			jump_command=game.taps.has(KEY_E)
 			if not acted and not jump_command: return true
 		"slide_legs":
-			if not announced and player.move_speed>=player.SLIDE_MIN_SPEED and player.position.distance_to(bot.position)<3.65: _cue("지금 우클릭","태클 속도에 도달했어. 지지발이 사정거리에 들어오고 있어.")
+			if not announced and player.move_speed>=player.slide_min_speed() and player.position.distance_to(bot.position)<3.65: _cue("지금 우클릭","태클 속도에 도달했어. 지지발이 사정거리에 들어오고 있어.")
 		"clash":
 			if not saw_clash and player.state=="clash":
 				saw_clash=true

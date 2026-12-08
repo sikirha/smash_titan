@@ -1728,12 +1728,12 @@ func _physics_process(dt: float) -> void:
 		taps.erase(&"shove")
 	var mobile_host:=giant_cling_host(player)
 	var free_attack:bool=not covering and not handling_prop and (player.link_owner==null or mobile_host) and player.stun_left<=0.0 and player.grace<=0.0
-	var fast_arm:bool=drive and player.move_speed>=Fighter.CHARGE_SPEED
+	var fast_arm:bool=drive and player.move_speed>=player.charge_speed()
 	var arm_extended:=hand_gesture and left_hold>=PUSH_HOLD_TIME and drive and (fast_arm or player.state=="clothesline")
 	player.push_windup=clampf(left_hold/PUSH_HOLD_TIME,0.0,1.0) if hand_gesture and not arm_extended else 0.0
 	var hand:bool=free_attack and not right_click and ground_target==null
-	var running_tackle:bool=player.move_speed>=Fighter.SLIDE_MIN_SPEED and not mobile_host
-	if taps.has(KEY_W) and player.grace<=0 and player.state in ["idle","run","brace","brake"] and player.move_speed<Fighter.SLIDE_MIN_SPEED:
+	var running_tackle:bool=player.move_speed>=player.slide_min_speed() and not mobile_host
+	if taps.has(KEY_W) and player.grace<=0 and player.state in ["idle","run","brace","brake"] and player.move_speed<player.slide_min_speed():
 		hud.say("태클을 쓰려면 직선으로 조금 더 달려. 속도 3.4부터 W를 쓸 수 있어.",1.15)
 	var input := {"aim":heading,"move":drive and (player.link_owner==null or mobile_host or (player.state=="held" and has_pointer_aim)) and player.state!="pound",
 		"has_hold_aim":grip_mouse_armed and direction.length()>.25,"hold_aim":heading,

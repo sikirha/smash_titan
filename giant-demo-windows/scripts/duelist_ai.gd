@@ -144,7 +144,7 @@ func decide(game, me:Fighter, target:Fighter, index:int, dt:float) -> Dictionary
 		if target.state=="jump" and tactic<5:
 			if tactic<=2: return {"aim":axis,"brake":true,"defend":true}
 			if gap<reach: return {"aim":axis,"grab":true}
-		if target.state=="run" and target.move_speed>=Fighter.CHARGE_SPEED and target.facing.dot(-axis)>.80 and tactic==0:
+		if target.state=="run" and target.move_speed>=target.charge_speed() and target.facing.dot(-axis)>.80 and tactic==0:
 			return {"aim":axis,"brake":true,"defend":true}
 	var exposed:bool=target.link_owner!=null and target.link_owner.rider==target and target.state in ["mount","pound","mounted","holding"]
 	if exposed and gap>reach:
@@ -152,7 +152,7 @@ func decide(game, me:Fighter, target:Fighter, index:int, dt:float) -> Dictionary
 		var obstruction:=pinned.planar_position()-me.planar_position()
 		if obstruction.dot(axis)>0 and obstruction.dot(axis)<gap and absf(obstruction.cross(axis))<pinned.radius()+.2:
 			drive.aim=axis.rotated(.56 if obstruction.cross(axis)>=0. else -.56)
-	if arm_hold>=game.PUSH_HOLD_TIME and (me.move_speed>=Fighter.CHARGE_SPEED or me.state=="clothesline"):
+	if arm_hold>=game.PUSH_HOLD_TIME and (me.move_speed>=me.charge_speed() or me.state=="clothesline"):
 		drive.arm_out=true
 		# Run the body past the far shoulder so the extended right arm crosses the target.
 		var right:=Vector2(axis.y,-axis.x)
@@ -168,12 +168,12 @@ func decide(game, me:Fighter, target:Fighter, index:int, dt:float) -> Dictionary
 				push_windup=.28
 				return {"aim":axis,"brake":true}
 			if tactic in [4,6] and not exposed: return {"grab":true,"aim":axis,"brake":true}
-			if me.move_speed>=Fighter.SLIDE_MIN_SPEED and tactic==2: return {"slide":true,"aim":axis}
+			if me.move_speed>=me.slide_min_speed() and tactic==2: return {"slide":true,"aim":axis}
 			if tactic in [2,3]: return {"kick":true,"aim":axis,"brake":true}
 			return {"punch":true,"aim":axis,"brake":true}
 		drive.brake=true
 	elif lined and gap<4.1*me.size_factor+target.radius() and not target.grounded_target():
-		if me.move_speed>=Fighter.SLIDE_MIN_SPEED and tactic==3: drive.slide=true
+		if me.move_speed>=me.slide_min_speed() and tactic==3: drive.slide=true
 		elif (tactic==1 or (target.brace_amount>.5 and tactic==0)) and me.move_speed>2.:
 			_aim(me,target,"head" if me.mass>target.mass else "chest")
 			drive.jump=true
