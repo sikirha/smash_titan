@@ -578,10 +578,10 @@ func sync(dt:float,f) -> void:
 	if state=="stagger": struggle=maxf(struggle,.75*upright)
 	balance_struggle=lerpf(balance_struggle,struggle,1.-exp(-dt*9.))
 	var quiver:=sin(clock*12.5)*balance_struggle
-	trunk.rotation.x+=lean_ahead*.42
-	trunk.rotation.z-=lean_side*.26+quiver*.035
-	trunk.position.x-=lean_side*.09
-	trunk.position.z-=lean_ahead*.06
+	trunk.rotation.x+=lean_ahead*.85
+	trunk.rotation.z-=lean_side*.55+quiver*.05
+	trunk.position.x+=lean_side*.10
+	trunk.position.z+=lean_ahead*.08
 	trunk.position.y-=balance_struggle*.05
 	trunk.position.y-=low_bite*.25
 	trunk.position.z+=low_bite*.21
@@ -601,7 +601,7 @@ func sync(dt:float,f) -> void:
 	throat.rotation=Vector3(.14*crouch+.13*speed+stunned*.22+down*.16+bite*.18,
 		-.048*sin(phase)*stride_weight+.033*sin(clock*1.35)*(1.-speed)+turn*.31*(1.-down),0)
 	throat.rotation.x+=low_bite*.39
-	throat.rotation+=Vector3(-lean_ahead*.34+quiver*.07,-lean_side*.30+cos(clock*9.)*.09*balance_struggle,0)
+	throat.rotation+=Vector3(-lean_ahead*.55+quiver*.09,-lean_side*.45+cos(clock*9.)*.12*balance_struggle,0)
 	skull.rotation=Vector3(-bite*.16+jolt*.21+.039*cos(phase*2.0)*stride_weight,-jolt*f.contact_twist*.25,-fall_side*down*.31)
 	if gripped_joint not in ["head","muzzle","jaw","neck"]:
 		throat.rotation.y+=.20*local_drag.x
@@ -629,8 +629,8 @@ func sync(dt:float,f) -> void:
 			0)
 		tail[i].rotation.y-=twist*(.25+.20*buck_tail_load)/(1.+.45*i)
 		tail[i].rotation.x+=(load*.13-thrust*.12)/(1.+.35*i)
-		tail[i].rotation.x-=lean_ahead*.13/(1.+.3*i)
-		tail[i].rotation.y+=lean_side*.20/(1.+.3*i)+sin(clock*8.-i*.9)*.07*balance_struggle
+		tail[i].rotation.x-=lean_ahead*.22/(1.+.3*i)
+		tail[i].rotation.y+=lean_side*.32/(1.+.3*i)+sin(clock*8.-i*.9)*.10*balance_struggle
 		if species=="rex":
 			# The base stays above the hips; the flexible outer segments
 			# trail within arm's reach of a small fighter at ground level.
@@ -698,6 +698,18 @@ func _pose_leg(i:int,phase:float,speed:float,down:float,f,drag:Vector2,buck_lift
 	var local:=Vector3(side*(hip_spacing+.055),foot_level,-.23+sole_z*travel+extended*.94)
 	local+=Vector3(side*.22,.34,-.12)*buck_lift
 	local+=Vector3(drag.x*.26,drag.length()*(.13+.05*side),drag.y*.34)
+	# A struck leg is knocked out along the blow, and a body tipping over
+	# throws the opposite foot out to catch itself.
+	var right:=Vector2(f.facing.y,-f.facing.x)
+	var struck:bool=str(f.contact_joint).begins_with("left_" if i==0 else "right_") and str(f.contact_joint).get_slice("_",1) in ["foot","heel","ankle","achilles","shin","knee","thigh","hip"]
+	if struck and f.contact_age<.6 and f.state not in ["down","rise"]:
+		var knock:=clampf(f.contact_strength*1.6,.25,1.)*(1.-smoothstep(.12,.6,f.contact_age))
+		var push:=Vector2(f.contact_direction.x,f.contact_direction.z)
+		local+=Vector3(push.dot(right),.0,push.dot(f.facing))*.55*knock+Vector3(0,.16*knock*sin(clampf(f.contact_age/.5,0.,1.)*PI),0)
+	if balance_struggle>.05 and f.state not in ["down","rise"]:
+		var tip:=Vector2(f.lean.dot(right),f.lean.dot(f.facing))
+		var catching:=1. if side*tip.x>=0. else .35
+		local+=Vector3(tip.x,0.,tip.y)*.55*balance_struggle*catching+Vector3(0,.10*balance_struggle*catching*maxf(0.,sin(clock*9.+side)),0)
 	var desired:=scaled.to_global(local)
 	var walking:bool=buck_lift<.015 and down<.05 and f.state in ["run","idle","brake","brace"] and stride_weight>.12
 	var contact:bool=walking and swing<=0.
