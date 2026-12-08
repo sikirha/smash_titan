@@ -4,8 +4,10 @@ extends "res://scripts/prehistoric_world.gd"
 # 동쪽으로 갈수록 솔방울·통나무·소철·바위가 커지며 더 큰 동물이 산다.
 # 한 단계 위 먹이는 다음 상대를 넘볼 만큼만 키워 준다.
 
-const HALF := Vector2(60.,42.)
-const CRASH_SITE := Vector3(-52.,0.,14.)
+# Layout below is written for a 120x84 forest and stretched by MAP_SCALE.
+const MAP_SCALE := 1.5
+const HALF := Vector2(60.,42.)*MAP_SCALE
+const CRASH_SITE := Vector3(-52.,0.,14.)*MAP_SCALE
 # Rough world length of one unit, used for on-screen heights (10 cm giant = .215 size).
 const METRES_PER_UNIT := .166
 
@@ -34,11 +36,11 @@ func _ready() -> void:
 	borders()
 	var kept:=rng.state
 	rng.seed=90418
-	volcano(Vector3(20.,-.5,-HALF.y-30.),2.4)
-	for i in 30:
+	volcano(Vector3(30.,-.5,-HALF.y-36.),3.)
+	for i in 45:
 		var at:=edge_point(4.)
 		tree_fern(at,rng.randf_range(.8,1.2)*scenery_scale(at.x))
-	for i in 14:
+	for i in 22:
 		var at:=edge_point(8.)
 		ginkgo(at,rng.randf_range(.9,1.2)*scenery_scale(at.x))
 	for i in 60:
@@ -101,16 +103,16 @@ func big_stream() -> void:
 			geometry.quad(Vector3(x-w*width,y,z),Vector3(x+w*width,y,z),Vector3(x2+w2*width,y,z2),Vector3(x2-w2*width,y,z2),strip[1],Vector3.UP)
 
 func borders() -> void:
-	for i in 70:
+	for i in 105:
 		var p:=edge_point(5.)
 		p.y=-.6
 		geometry.bulb(p,Vector3(rng.randf_range(2.,5.),rng.randf_range(1.4,4.6),rng.randf_range(1.8,3.4)),Color("768375").lerp(Color("8e8c79"),rng.randf()),7,3,rng.randf())
-	for i in 110:
+	for i in 170:
 		var at:=edge_point(6.)
 		conifer(at,rng.randf_range(.75,1.2)*scenery_scale(at.x))
 
 func scatter_floor() -> void:
-	for i in 700:
+	for i in 1600:
 		var p:=Vector3(rng.randf_range(-HALF.x,HALF.x),.006,rng.randf_range(-HALF.y,HALF.y))
 		if absf(river_x(p.z)-p.x)<river_width(p.z)*1.2: continue
 		var tint:=floor_color(p.x,p.z).darkened(.19)
@@ -178,7 +180,7 @@ func scenery_scale(x:float) -> float:
 
 func cluster(kind:String,center:Vector2,spread:Vector2,count:int,size_min:float,size_max:float) -> void:
 	for i in count:
-		var p:=free_spot(center,spread)
+		var p:=free_spot(center*MAP_SCALE,spread*1.25)
 		var size:=rng.randf_range(size_min,size_max)
 		match kind:
 			"fern":
@@ -200,6 +202,8 @@ func stock_forest() -> void:
 	cluster("fruit",Vector2(-46,18),Vector2(3,2),7,.2,.3)
 	cluster("fern",Vector2(-48,6),Vector2(4,3),8,.12,.2)
 	cluster("cone",Vector2(-44,13),Vector2(3,3),5,.28,.36)
+	cluster("cone",Vector2(-49,20),Vector2(3,3),5,.3,.4)
+	cluster("fruit",Vector2(-42,6),Vector2(3,3),8,.28,.36)
 	# Band 2, toward the compsognathus: full fruit, cones and fallen sticks.
 	cluster("fruit",Vector2(-38,2),Vector2(4,4),8,.55,.8)
 	cluster("cone",Vector2(-34,-6),Vector2(4,4),8,.75,1.)
@@ -214,9 +218,9 @@ func stock_forest() -> void:
 	cluster("cycad",Vector2(14,14),Vector2(6,8),5,1.9,2.3)
 	cluster("stone",Vector2(18,-12),Vector2(6,6),4,1.7,2.)
 	cluster("log",Vector2(8,-24),Vector2(6,5),3,2.,2.4)
-	place("amber",28.,22.,2.)
+	place("amber",28.*MAP_SCALE,22.*MAP_SCALE,2.)
 	# Band 5, the leader's ground: tree-sized cycads and house-sized boulders.
 	cluster("cycad",Vector2(42,8),Vector2(8,10),5,3.4,4.2)
 	cluster("stone",Vector2(50,-30),Vector2(5,5),3,3.5,4.3)
 	cluster("log",Vector2(36,-6),Vector2(6,6),2,3.6,4.2)
-	place("amber",54.,20.,3.4)
+	place("amber",54.*MAP_SCALE,20.*MAP_SCALE,3.4)

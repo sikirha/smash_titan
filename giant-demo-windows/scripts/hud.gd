@@ -652,6 +652,17 @@ func _ready() -> void:
 	chart.add_child(hunt_goal)
 	growth_line=label_for("",12,SUB)
 	chart.add_child(growth_line)
+	# Long goals wrap inside the panel, which grows upward and leftward from the
+	# bottom-right corner instead of running off the screen.
+	for line:Label in [map_caption,hunt_goal,growth_line]:
+		line.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		line.custom_minimum_size.x=188
+	map_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	map_box.grow_horizontal=Control.GROW_DIRECTION_BEGIN
+	map_box.grow_vertical=Control.GROW_DIRECTION_BEGIN
+	map_box.offset_right=-18
+	map_box.offset_bottom=-18
+	map_box.custom_minimum_size.x=215
 	map_box.hide()
 	prop_hint=label_for("",16,CREAM)
 	prop_hint.add_theme_stylebox_override("normal",panel_style(INK,8))

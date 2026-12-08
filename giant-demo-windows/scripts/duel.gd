@@ -2187,10 +2187,14 @@ func _swing_grip(dt:float, input:Dictionary, captive_input:Dictionary) -> void:
 	var carried:=one_hand()
 	var dinosaur:bool=partner.get_meta("dinosaur",false)
 	var light_captive:bool=(dinosaur or partner.versus_rules) and partner.size_factor<.5*rider.size_factor
-	var max_speed:=13. if light_captive else (10. if carried else clampf(3.5/sqrt(ratio),1.6,4.4))
+	# A lifted body is swung by the arm against its own inertia: the heavier it
+	# is relative to the holder, the lower the top speed and the slower it winds up.
+	var heft:=1.+7.*clampf(ratio-.12,0.,2.)
+	var max_speed:=13. if light_captive else (10./heft if carried else clampf(3.5/sqrt(ratio),1.6,4.4))
+	if carried: max_speed=maxf(max_speed,1.3)
 	var wanted:=clampf(error*(13. if carried else 5.),-max_speed,max_speed)
 	var old_speed:=swing_speed
-	var angular_accel:=96. if light_captive else (75. if carried else clampf(11.5/ratio,4.2,18.0))
+	var angular_accel:=96. if light_captive else (maxf(6.,75./heft) if carried else clampf(11.5/ratio,4.2,18.0))
 	swing_speed=move_toward(swing_speed,wanted,dt*angular_accel)
 	var next_axis:=hold_axis.rotated(swing_speed*dt)
 	if steering and absf(error)>.11 and absf(swing_speed)>.42 and (dinosaur or light_captive):

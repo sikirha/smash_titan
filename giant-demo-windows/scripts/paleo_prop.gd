@@ -148,17 +148,45 @@ func touch(power:float,point:Vector3,dir:Vector2,owner_fighter:Node,kind:String)
 	if band!=0 and repeat_lock>0 and last_striker==striker: return true
 	last_striker=striker
 	repeat_lock=.32
-	if band==2: return true
+	# Prologue props (heft_ratio>0) are forgiving: any blow from a body heavy
+	# enough to move them wears them down, so every hit visibly counts.
+	var forgiving:=heft_ratio>0.
+	if band==2 and (not forgiving or too_heavy_for(owner_fighter)):
+		return true
 	var weight:=1.30 if kind in ["kick","stomp","pound","jump","slide","shove"] else 1.0
 	var damage:=max_hp*clampf(.23+.23*(power/resistance-.63),.23,.44)*weight
+	if forgiving: damage=max_hp*(.18 if band==2 else clampf(.36+.3*(power/resistance-.63),.36,.6))*weight
 	if kind in ["shatter","shatter_charge"]: damage*=3.
 	hp=0.0 if band==0 else maxf(0.0,hp-damage)
-	chipped.emit(point,dir,.64 if band==0 else .27)
+	if forgiving: show_wear()
+	chipped.emit(point,dir,.64 if band==0 else (.27 if band==1 else .16))
 	if hp<=0.0:
 		shatter(global_position+Vector3.UP*height*.35,owner_fighter)
 	else:
 		damage_flash=.17
 	return true
+
+# Remaining durability over the prop for a moment after each hit.
+var wear_bar:Label3D
+var wear_left:=0.
+
+func show_wear() -> void:
+	if wear_bar==null:
+		wear_bar=Label3D.new()
+		wear_bar.billboard=BaseMaterial3D.BILLBOARD_ENABLED
+		wear_bar.no_depth_test=true
+		wear_bar.fixed_size=false
+		wear_bar.outline_size=6
+		wear_bar.font_size=48
+		add_child(wear_bar)
+	var cells:=8
+	var full:=clampi(ceili(hp/max_hp*cells),0,cells)
+	wear_bar.text="█".repeat(full)+"░".repeat(cells-full)
+	wear_bar.modulate=Color("#f6d66b").lerp(Color("#ef6b4a"),1.-hp/max_hp)
+	wear_bar.pixel_size=.0016*maxf(size_box.x,height)
+	wear_bar.position=Vector3.UP*(height+.15*maxf(size_box.x,height))
+	wear_bar.visible=hp>0.
+	wear_left=1.6
 
 func impact_wear(amount:float,point:Vector3,dir:Vector2,source:Node) -> bool:
 	if broken or amount<=0.: return false
@@ -177,6 +205,9 @@ func shatter(point:Vector3,source:Node) -> void:
 
 func tick(dt:float) -> void:
 	repeat_lock=maxf(0.,repeat_lock-dt)
+	if wear_bar!=null and wear_left>0.:
+		wear_left-=dt
+		if wear_left<=0. or broken: wear_bar.visible=false
 	if damage_flash<=0: return
 	damage_flash=maxf(0.,damage_flash-dt)
 	var shake:=.09*damage_flash/.17*sin(damage_flash*85.0)
@@ -207,6 +238,8 @@ func reset() -> void:
 	repeat_lock=0.
 	damage_flash=0.
 	band_shown=-1
+	wear_left=0.
+	if wear_bar!=null: wear_bar.visible=false
 	body_mesh.rotation=Vector3.ZERO
 	if mask!=null: mask.hide()
 	collision_layer=1 if foliage_picker!=null else 5
