@@ -498,12 +498,13 @@ func _hit(attacker: Fighter, defender: Fighter, axis: Vector2, hit: Dictionary, 
 	var total:=attacker.mass+defender.mass
 	attacker.move_speed*=1.0-.65*incidence
 	defender.move_speed*=1.0-.45*incidence*effect
-	if effect>0.0: defender.imbalance(-direction if part=="legs" else direction,severity*effect,part)
+	var sway:=maxf(effect,.6 if attacker.attack_ratio_against(defender)>0. else 0.)
+	if sway>0.0: defender.imbalance(-direction if part=="legs" else direction,severity*sway,part)
 	attacker.record_impact(-direction,"recoil")
 	if relative<.62:
 		attacker.imbalance(-direction,approach*clampf(.8/relative,.9,2.1),"torso")
 	attacker.record_joint_contact(striking.id,point,-normal,clampf(transfer*defender.mass/total*.20,.10,1.6))
-	if effect>0.0: defender.record_joint_contact(struck.id,point,normal,severity*effect)
+	if sway>0.0: defender.record_joint_contact(struck.id,point,normal,severity*sway)
 	attacker.absorb_impulse(-direction,transfer*defender.mass/total,defender.mass,false,attacker)
 	defender.absorb_impulse(direction,transfer*attacker.mass/total*(1.0-.22*braced)*effect,attacker.mass,false,attacker)
 	defender.weakpoint_hit(direction,part,closing*effect,attacker.mass,"shoulder")
@@ -3128,8 +3129,12 @@ func _sweep_support(slider:Fighter, target:Fighter, boot:Dictionary, leg:Diction
 	# The boot moves one support, not the opponent's entire body. A grounded
 	# sliding fighter still receives horizontal recoil from the contact.
 	var effect:=slider.attack_effect_against(target)
-	var trip:=momentum*sqrt(incidence)*(.13+.87*leg_load)*1.75*weight_bearing*(1.0-.70*guard)*effect
-	if height_ratio>=.46 and effect>0.:
+	# The power band decides mass loss only. Whether the struck support moves is
+	# decided at the contact: momentum, the boot's height on the leg, and how much
+	# weight that foot carries. A small slider still rocks a loaded leg.
+	var sway:=maxf(effect,1.0 if slider.attack_ratio_against(target)>0. else 0.)
+	var trip:=momentum*sqrt(incidence)*(.13+.87*leg_load)*1.75*weight_bearing*(1.0-.70*guard)*sway
+	if height_ratio>=.46 and sway>0.:
 		var leverage:=7.7*weight_bearing*(1.-.34*guard)*smoothstep(.30,.78,slider.facing.dot(axis))
 		trip=maxf(trip,leverage)
 	var total:=maxf(slider.mass+target.mass,1.0)
@@ -3142,8 +3147,8 @@ func _sweep_support(slider:Fighter, target:Fighter, boot:Dictionary, leg:Diction
 	slider.record_impact(-direction,"recoil")
 	slider.record_joint_contact(boot.id,hit.point,-normal,clampf(recoil_speed*.10,.12,.7))
 	var severity:=clampf(trip*.105,.025,1.50)
-	if effect>0.0:
-		target.absorb_impulse(direction,impulse*effect/target.mass,slider.mass,false,slider)
+	if sway>0.0:
+		target.absorb_impulse(direction,impulse*sway/target.mass,slider.mass,false,slider)
 		target.imbalance(-direction,severity,leg.part)
 		target.record_joint_contact(leg.id,hit.point,normal,severity)
 		target.weakpoint_hit(direction,leg.part,closing,slider.mass,"support_sweep",0.0,trip)
@@ -3166,7 +3171,7 @@ func _sweep_support(slider:Fighter, target:Fighter, boot:Dictionary, leg:Diction
 	if target.state=="down":
 		technique.emit("support_sweep",slider,target)
 		event.emit("지지발을 걷어냈어 · 상대가 넘어져.")
-	elif effect==0.0: event.emit("상대가 지지발로 태클을 버텼어.")
+	elif sway==0.0: event.emit("상대가 지지발로 태클을 버텼어.")
 	else:
 		event.emit("낮춘 자세로 태클을 버텼어." if guard>.55 else "다리에 태클이 닿았어.")
 	touching=true
@@ -3270,7 +3275,11 @@ func _resolve_parts(a: Fighter,b: Fighter,axis: Vector2,hit: Dictionary) -> void
 		# which side the attacking body actually approached from.
 		var from_attack:Vector2=(relative_motion+strike_axis).normalized()
 		var rear_quality:=head_a if a_attacks else head_b
-		target.weakpoint_hit(from_attack,target_part,closing*(attack_a if a_attacks else attack_b),actor.mass,attack_state,rear_quality)
+		var landed:float=attack_a if a_attacks else attack_b
+		# Jumps and slides carry their own momentum into the struck joint even when
+		# the power band blocks mass loss; weakpoint_hit weighs the attacker's mass.
+		if attack_state in ["jump","slide"] and actor.attack_ratio_against(target)>0.: landed=maxf(landed,.75)
+		target.weakpoint_hit(from_attack,target_part,closing*landed,actor.mass,attack_state,rear_quality)
 	impact.emit(hit.point,strike_axis,clampf(maxf(balance_a,balance_b),.18,1.50),target_part)
 	var contact_scale:=_strike_scale(a,b)
 	var loss_a:=into_a*(.20*share_a+1.45*share_b*attack_b)*contact_scale
