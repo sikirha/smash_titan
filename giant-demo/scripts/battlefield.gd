@@ -34,6 +34,9 @@ var sand_grain := SphereMesh.new()
 var dust_material := StandardMaterial3D.new()
 var ripple_mesh:=TorusMesh.new()
 var arena
+
+func floor_half() -> Vector2:
+	return (arena.half_extent if arena!=null else Vector2(17.,12.))-Vector2(.5,.5)
 var player_collects_rubble:=false
 var supply_cooldown:=0.
 const SUPPLY_BATCH_KG:=105.
@@ -333,7 +336,7 @@ func rubble_landing(point: Vector3, angle: float, radius: float) -> Vector3:
 	for attempt in 16:
 		var a:=angle+attempt*2.4
 		var dist:=radius+floorf(attempt/4.0)*.6
-		var spot:=Vector3(clampf(point.x+cos(a)*dist,-16.5,16.5),.025,clampf(point.z+sin(a)*dist,-11.5,11.5))
+		var spot:=Vector3(clampf(point.x+cos(a)*dist,-floor_half().x,floor_half().x),.025,clampf(point.z+sin(a)*dist,-floor_half().y,floor_half().y))
 		var clear:=true
 		for structure in arena.structures:
 			if structure.broken: continue
@@ -342,7 +345,7 @@ func rubble_landing(point: Vector3, angle: float, radius: float) -> Vector3:
 				clear=false
 				break
 		if clear: return spot
-	return Vector3(clampf(point.x,-16.5,16.5),.025,clampf(point.z,-11.5,11.5))
+	return Vector3(clampf(point.x,-floor_half().x,floor_half().x),.025,clampf(point.z,-floor_half().y,floor_half().y))
 
 func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="mineral", special_chance:=-1.0) -> void:
 	if amount<=0: return
@@ -514,8 +517,8 @@ func tick(dt: float, fighters: Array, duel,held_externally:=false) -> void:
 		var rolling := Vector2(momentum.x,momentum.z).move_toward(Vector2.ZERO,dt*5.3)
 		momentum.x = rolling.x
 		momentum.z = rolling.y
-	next_pos.x = clampf(next_pos.x,-16.6,16.6)
-	next_pos.z = clampf(next_pos.z,-11.6,11.6)
+	next_pos.x = clampf(next_pos.x,-floor_half().x-.1,floor_half().x+.1)
+	next_pos.z = clampf(next_pos.z,-floor_half().y-.1,floor_half().y+.1)
 	rock.position = next_pos
 	if speed>.12: rock.rotate(Vector3(momentum.z,0,-momentum.x).normalized() if momentum.length_squared()>.001 and Vector2(momentum.x,momentum.z).length_squared()>.001 else Vector3.RIGHT,speed*dt*0.73)
 	if momentum.length_squared()>4.0:

@@ -1,80 +1,109 @@
 extends RefCounted
-# 추락 프롤로그. 외계에서 떨어진 거인이 추락 충격으로 부서지고, 작은 무리에게 더 깎인다.
-# 너무 작아지면 무리가 흥미를 잃는다. 흩어진 자기 파편과 재료를 흡수해 다시 커진 뒤
-# 콤프소그나투스, 랩터 순으로 사냥하고 볏공룡 우두머리에게 복수하면 끝난다.
+# 추락 프롤로그. 외계에서 떨어진 거인이 레페노마무스(공룡 시대의 쥐 같은 포유류)에게 얻어맞아
+# 작아진다. 너무 작아지면 녀석은 거인을 먹잇감으로 보지 않고 그냥 지나간다.
+# 열매와 솔방울을 깨서 천천히 다시 커진 뒤 레페노마무스에게 복수하고,
+# 콤프소그나투스 무리, 랩터, 어린 볏공룡 순으로 점점 큰 동물에게 도전해 우두머리를 쓰러뜨리면 끝난다.
 # 누가 언제 덤비는지는 dino_hunt.gd PROLOGUE의 ignore_ratio가 정한다. 여기서는 흐름과 안내만 맡는다.
 
-const CRASH_MASS := 3.6
-const GROW_MASS := 6.0
-const BOSS_MASS := 14.0
-const AMBUSH_LIMIT := 16.0
-const SHARD_CLUSTERS := 5
-const SHARD_SPECIAL_CHANCE := .12
+const AMBUSH_LIMIT := 40.0
+const REVENGE_RATIO := .9
+const BOSS_RATIO := .7
 
 var phase := "crash"
 var clock := 0.0
 var goal := ""
 var crater := Vector3.ZERO
+var target := -1
 
 func start() -> void:
 	phase="crash"
 	clock=0.
 	goal=""
+	target=-1
 
-func pack(game) -> Array:
-	var animals:=[]
+func find(game, meta:String) -> int:
+	for i in range(1,game.fighters.size()):
+		if game.fighters[i].get_meta(meta,false): return i
+	return -1
+
+func alive(game, index:int) -> bool:
+	return index>0 and index<game.fighters.size() and not game.fighters[index].eliminated()
+
+# Next rung of the ladder: the lightest living animal that is neither the rat nor the leader.
+func next_rival(game) -> int:
+	var best:=-1
 	for i in range(1,game.fighters.size()):
 		var f=game.fighters[i]
-		if not f.eliminated() and not f.get_meta("story_boss",false): animals.append(i)
-	return animals
+		if f.eliminated() or f.get_meta("story_boss",false) or f.get_meta("story_rat",false): continue
+		if best<0 or f.mass<game.fighters[best].mass: best=i
+	return best
 
-func pack_ignores(game) -> bool:
-	for i in pack(game):
-		if not game.hunt.ignores(i,game.fighters[i],game.fighters[0]): return false
-	return true
+func remaining(game) -> int:
+	var count:=0
+	for i in range(1,game.fighters.size()):
+		var f=game.fighters[i]
+		if not f.eliminated() and not f.get_meta("story_boss",false) and not f.get_meta("story_rat",false): count+=1
+	return count
 
 func crash(game) -> void:
 	var player=game.fighters[0]
 	crater=player.global_position
 	crater.y=0.
 	game.hud.valley_map.crater=Vector2(crater.x,crater.z)
-	var lost:float=maxf(0.,player.mass-CRASH_MASS)
-	player.mass=CRASH_MASS
-	player.refresh_size()
-	# Most of the lost body lands nearby as alien shards; a little is gone for good.
-	var turn:float=game.rng.randf_range(0.,TAU)
-	for i in SHARD_CLUSTERS:
-		var spoke:Vector2=Vector2.from_angle(turn+TAU*i/SHARD_CLUSTERS)*game.rng.randf_range(2.4,4.6)
-		var at:=crater+Vector3(spoke.x,0.,spoke.y)
-		game.field.spawn_rubble(at,lost*.85/SHARD_CLUSTERS,0,"mineral",SHARD_SPECIAL_CHANCE)
 	for i in 8:
 		var spoke:=Vector2.RIGHT.rotated(TAU*i/8.)
 		game.field.burst(crater+Vector3(spoke.x,0,spoke.y)*1.2,spoke,1.1,true)
 	game.impact_feedback(player.facing,1.5)
 	player.fall(player.facing)
-	game.hud.say("하늘에서 떨어진 거인. 추락 충격에 몸이 부서져 흩어졌다…",4.0)
+	var rat:=find(game,"story_rat")
+	if rat>0: game.hunt.forced_until[rat]=game.elapsed+AMBUSH_LIMIT
+	game.hud.say("하늘에서 떨어진 거인. 정신을 차리기도 전에 뭔가 다가온다…",4.0)
 
 func step(game, dt:float) -> void:
 	clock+=dt
 	var player=game.fighters[0]
+	var rat:=find(game,"story_rat")
 	match phase:
 		"crash":
 			crash(game)
 			phase="ambush"
 		"ambush":
-			if clock>2.5 and (pack_ignores(game) or clock>AMBUSH_LIMIT):
-				phase="grow"
-				game.hud.say("너무 작아져서 무리가 흥미를 잃었다. 흩어진 파편을 밟아 다시 커져.",4.0)
-		"grow":
-			if player.mass>=GROW_MASS:
-				phase="hunt"
-				game.hud.say("다시 덤벼든다. 이제 작은 녀석부터 하나씩 잡아.",3.5)
-		"hunt":
-			if player.mass>=BOSS_MASS:
-				phase="boss"
-				game.hud.say("볏공룡 우두머리가 너를 알아챘다. 복수할 시간이야.",3.5)
+			var unseen:bool=rat>0 and game.hunt.ignores(rat,game.fighters[rat],player)
+			if clock>2.5 and (unseen or clock>AMBUSH_LIMIT or not alive(game,rat)):
+				phase="forage"
+				if rat>0: game.hunt.forced_until[rat]=0.
+				game.hud.say("너무 작아져서 레페노마무스가 너를 못 본 척 지나간다. 열매를 깨서 다시 커져.",4.5)
+		"forage":
+			if not alive(game,rat):
+				phase="ladder"
+			elif player.mass>=game.fighters[rat].mass*REVENGE_RATIO:
+				phase="revenge"
+				game.hunt.forced_until[rat]=game.elapsed+AMBUSH_LIMIT
+				game.hud.say("이제 녀석과 덩치가 비슷해. 레페노마무스를 찾아가 갚아 줘.",4.0)
+		"revenge":
+			if not alive(game,rat):
+				phase="ladder"
+				game.hud.say("복수 성공. 이제 더 큰 녀석들에게 하나씩 도전해.",4.0)
+	if phase=="ladder":
+		var boss:=find(game,"story_boss")
+		if boss>0 and (remaining(game)==0 or player.mass>=game.fighters[boss].mass*BOSS_RATIO):
+			phase="boss"
+			game.hud.say("볏공룡 우두머리가 너를 알아챘다. 마지막 도전이야.",4.0)
+		else:
+			var rival:=next_rival(game)
+			if rival!=target and rival>0:
+				target=rival
+				var f=game.fighters[rival]
+				game.hud.say("다음 상대: %s   ·   %s" % [f.get_meta("opponent_name"),game.HUD.mass_units(f.mass)],3.5)
 	match phase:
-		"ambush": goal="작은 무리가 덮친다!   버텨 봐"
-		"grow": goal="파편을 밟아 다시 커지기   %.1f / %d kg" % [player.mass,int(GROW_MASS)]
-		"hunt": goal="사냥 남은 %d   ·   우두머리 도전 %.1f / %d kg" % [pack(game).size(),player.mass,int(BOSS_MASS)]
+		"ambush": goal="뭔가 덮친다!   버텨 봐"
+		"forage":
+			var need:float=game.fighters[rat].mass*REVENGE_RATIO if rat>0 else 0.
+			goal="열매를 깨서 다시 커지기   %.1f / %.1f kg" % [player.mass,need]
+		"revenge": goal="레페노마무스에게 복수하기   ·   %.1f kg" % player.mass
+		"ladder":
+			var boss:=find(game,"story_boss")
+			var rival_name:String=game.fighters[target].get_meta("opponent_name") if alive(game,target) else "-"
+			var boss_need:float=game.fighters[boss].mass*BOSS_RATIO if boss>0 else 0.
+			goal="다음 상대 %s   ·   남은 %d   ·   우두머리 도전 %.1f / %.1f kg" % [rival_name,remaining(game),player.mass,boss_need]
 		"boss": goal="볏공룡 우두머리 쓰러뜨리기   ·   %.1f kg" % player.mass

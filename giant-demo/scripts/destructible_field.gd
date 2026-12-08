@@ -3,6 +3,8 @@ extends Node3D
 const Outline=preload("res://scripts/threat_outline.gd")
 const Rig=preload("res://scripts/body_rig.gd")
 var structures:Array=[]
+# Half the playable floor size (x, z). Rubble, drops and the minimap clamp to it.
+var half_extent:=Vector2(17.,12.)
 var hover_target
 var outline:Node
 
