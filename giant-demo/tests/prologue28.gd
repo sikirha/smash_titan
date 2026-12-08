@@ -44,7 +44,7 @@ func run() -> void:
 	await begin()
 	var player=g.fighters[0]
 	check(g.hunt.story and g.fighters.size()==Hunt.PROLOGUE.size(),"prologue fields its own cast")
-	check(g.arena.get_script()==g.PrologueWorld and g.arena.half_extent.x>=40. and g.arena.half_extent.y>=28.,"the prologue forest is far larger than the valley (%.0f x %.0f)" % [g.arena.half_extent.x*2.,g.arena.half_extent.y*2.])
+	check(g.arena.get_script()==g.PrologueWorld and g.arena.half_extent.x>=55. and g.arena.half_extent.y>=38.,"the prologue forest is far larger than the valley (%.0f x %.0f)" % [g.arena.half_extent.x*2.,g.arena.half_extent.y*2.])
 	check(g.hud.valley_map.half==g.arena.half_extent,"the minimap scales to the prologue forest")
 	var rat_i:int=index_of("repenomamus")
 	var rat=g.fighters[rat_i]
@@ -59,11 +59,26 @@ func run() -> void:
 
 	# Fruit is worth much less here than in the regular valley.
 	var fruit=null
+	var crash:=Vector2(player.position.x,player.position.z)
 	for prop in g.arena.structures:
-		if prop.display_name=="소철 열매":
+		if prop.display_name=="소철 열매" and (fruit==null or Vector2(prop.position.x,prop.position.z).distance_to(crash)<Vector2(fruit.position.x,fruit.position.z).distance_to(crash)):
 			fruit=prop
+	check(fruit!=null and fruit.reward<.3 and fruit.height<player.size_factor*2.8,"the berries by the crash are smaller than the giant and give little mass (%.2f kg)" % (fruit.reward if fruit else -1.))
+	var big=null
+	for prop in g.arena.structures:
+		if prop.reward>50.:
+			big=prop
 			break
-	check(fruit!=null and fruit.reward<8.*1.06*1.06*1.06*.3,"fruit in the prologue gives little mass (%.2f kg)" % (fruit.reward if fruit else -1.))
+	check(fruit.band_against(player)!=2 and big!=null and big.band_against(player)==2 and big.too_heavy_for(player),"a 10 cm giant can crack a berry but not a log many times its weight")
+	check(g.growth.has_skill("quake"),"the ground slam is equipped from the start")
+	var leader=g.fighters.back()
+	check(player.size_factor<=.22 and leader.size_factor/player.size_factor>=25.,"a 10 cm giant and a 3 m leader: %.2f vs %.2f size" % [player.size_factor,leader.size_factor])
+	var ladder_ok:=true
+	for i in range(2,g.fighters.size()-1):
+		if g.fighters[i+1].size_factor<g.fighters[i].size_factor*.98: ladder_ok=false
+	check(ladder_ok and g.fighters[1].size_factor<g.fighters[2].size_factor*.5,"each rival is bigger than the last")
+	check(player.speed_scale<.5 and leader.speed_scale>.99,"small bodies move slower than big ones")
+	check(g.growth_view(player.size_factor)<4.,"the camera frames the tiny giant up close")
 
 	# Hands-off run: the rat beats the giant small, then loses interest.
 	var lowest:=INF
@@ -76,7 +91,7 @@ func run() -> void:
 		if g.prologue.phase=="forage": break
 	g.keys.erase(&"brake")
 	print("AMBUSH lowest=%.2f bites=%d phase=%s t=%.1f" % [lowest,bites,g.prologue.phase,g.prologue.clock])
-	check(bites>0 and g.prologue.phase=="forage" and player.mass<rat.mass*.42 and not player.eliminated(),"the rat beats the giant below its notice without killing it")
+	check(bites>0 and g.prologue.phase=="forage" and player.mass<rat.mass*.22 and not player.eliminated(),"the rat beats the giant below its notice without killing it")
 	var dropped:=0.
 	for d in g.drops:
 		if d.owner==player: dropped+=d.amount
@@ -104,21 +119,21 @@ func run() -> void:
 
 	# Pack animals: mob a giant near their size, ignore a much smaller one.
 	var pack=g.fighters[compy]
-	player.mass=5.
+	player.mass=24.
 	player.refresh_size()
 	var home:Vector2=g.hunt.roster[compy].home
 	player.position=Vector3(home.x,0,home.y)
 	place(pack,Vector3(3.,0,0),player)
 	g.hunt.last_attack[compy]=999.
 	ai=g.hunt.intent(compy,g)
-	check(ai.get("speed_limit",0.)>=4.5 and Vector2(ai.aim).dot(pack.planar_position().direction_to(player.planar_position()))>.9,"compsognathus charges a 5 kg giant at a sprint")
-	player.mass=2.
+	check(ai.get("speed_limit",0.)>=4.5 and Vector2(ai.aim).dot(pack.planar_position().direction_to(player.planar_position()))>.9,"compsognathus charges a giant its own size at a sprint")
+	player.mass=5.
 	ai=g.hunt.intent(compy,g)
-	check(g.hunt.ignores(compy,pack,player) and not ai.has("punch") and ai.get("speed_limit",9.)<2.,"a 2 kg giant is beneath the pack's notice")
+	check(g.hunt.ignores(compy,pack,player) and not ai.has("punch") and ai.get("speed_limit",9.)<2.,"a 5 kg giant is beneath the pack's notice")
 	pack.impact_age=0.
 	check(not g.hunt.ignores(compy,pack,player),"hitting an animal provokes it even when small")
 	pack.impact_age=9.
-	player.mass=5.
+	player.mass=24.
 	g.hunt.retreat_until[compy]=g.elapsed+1.
 	ai=g.hunt.intent(compy,g)
 	check(Vector2(ai.aim).dot(pack.planar_position().direction_to(player.planar_position()))<0.,"after biting, compsognathus darts away before circling back")
@@ -129,24 +144,24 @@ func run() -> void:
 	home=g.hunt.roster[raptor_i].home
 	player.position=Vector3(home.x,0,home.y)
 	place(raptor,Vector3(2.,0,0),player)
-	player.mass=6.
-	check(g.hunt.ignores(raptor_i,raptor,player),"the raptor ignores a 6 kg giant")
-	player.mass=12.
+	player.mass=60.
+	check(g.hunt.ignores(raptor_i,raptor,player),"the raptor ignores a 60 kg giant")
+	player.mass=150.
 	player.refresh_size()
 	var reach:float=1.95*raptor.size_factor+.5*player.size_factor
 	place(raptor,Vector3(reach*2.,0,0),player)
 	ai=g.hunt.intent(raptor_i,g)
-	check(not g.hunt.ignores(raptor_i,raptor,player) and ai.get("speed_limit",0.)>4.5,"a 12 kg giant gets pounced by the raptor")
+	check(not g.hunt.ignores(raptor_i,raptor,player) and ai.get("speed_limit",0.)>4.5,"a 150 kg giant gets pounced by the raptor")
 
 	var boss_i:int=g.fighters.size()-1
 	var boss=g.fighters[boss_i]
 	check(boss.get_meta("story_boss",false) and boss.mass>raptor.mass*2.,"the leader is the largest dinosaur of the ladder")
-	player.mass=25.
+	player.mass=900.
 	player.position=Vector3(-20.,0,6.)
-	boss.position=Vector3(32.,0,-12.)
+	boss.position=Vector3(46.,0,-18.)
 	boss.impact_age=9.
 	ai=g.hunt.intent(boss_i,g)
-	check(not ai.has("punch") and ai.get("speed_limit",9.)<1.,"the leader stays on its ground while the giant is far and small")
+	check(not ai.has("punch") and ai.get("speed_limit",9.)<=1.2,"the leader stays on its ground while the giant is far and small")
 	player.mass=boss.mass*.72
 	g.prologue.step(g,DT)
 	check(g.prologue.phase=="boss","growing to 70%% of the leader calls it out")

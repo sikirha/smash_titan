@@ -34,6 +34,8 @@ var sand_grain := SphereMesh.new()
 var dust_material := StandardMaterial3D.new()
 var ripple_mesh:=TorusMesh.new()
 var arena
+# Prologue: rubble is drawn and scattered at the size of what broke, from berry crumbs to boulders.
+var scale_pieces:=false
 
 func floor_half() -> Vector2:
 	return (arena.half_extent if arena!=null else Vector2(17.,12.))-Vector2(.5,.5)
@@ -354,12 +356,15 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 	var left:=amount
 	for i in count:
 		var angle:=turn+TAU*i/count+rng.randf_range(-.16,.16)
+		var piece_scale:=clampf(pow(amount/count/6.,1./3.),.1,4.)
 		var radius:=rng.randf_range(.85,1.38)*clampf(pow(amount/36.0,.25),.85,1.4)
+		if scale_pieces: radius=rng.randf_range(.6,1.1)*clampf(piece_scale*1.5,.25,6.)
 		var landing:=rubble_landing(point,angle,radius)
 		var stone:=MeshInstance3D.new()
 		stone.mesh=wood_mesh if material=="wood" else rubble_meshes[i%rubble_meshes.size()]
 		var size:=rng.randf_range(.76,.96) if count>3 else rng.randf_range(.59,.79)
 		stone.scale=Vector3(size*1.12,size*.90,size)*(.6 if material=="wood" else 1.)
+		if scale_pieces: stone.scale*=piece_scale
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)
 		add_child(stone)
@@ -398,7 +403,7 @@ func collect_rubble(dt: float, fighters: Array) -> void:
 		for f in fighters:
 			if f.eliminated() or f.grounded_target() or f.jump_height+f.launch_lift+f.mount_lift>.6: continue
 			var distance:float=f.position.distance_squared_to(piece.landing)
-			if distance<closest and distance<pow(f.radius()+.56,2):
+			if distance<closest and distance<pow(f.radius()+(.3*f.size_factor+.1 if scale_pieces else .56),2):
 				closest=distance
 				collector=f
 		if collector==null: continue

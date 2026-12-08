@@ -52,8 +52,7 @@ func data_rules() -> void:
 	data.add("special",5.)
 	data.add("mineral",500.)
 	data.add("protein",500.)
-	check(not data.can_unlock("quake_plus"),"special node waits for the quake skill")
-	check(data.unlock("hide_1") and data.unlock("quake") and data.has_skill("quake"),"ground slam unlocks behind tough hide")
+	check(data.has("quake") and data.has_skill("quake") and not data.can_unlock("quake") and not "quake" in data.unlocked,"ground slam is equipped from the start, never bought or saved")
 	check(data.unlock("quake_plus") and is_equal_approx(data.totals.special,4.),"special ore buys the amplified shockwave")
 	check(not data.can_unlock("eye_laser") and not data.unlock("inhale"),"planned skills are listed but never purchasable")
 	data.save_path="user://growth_test.save"
@@ -154,11 +153,6 @@ func quake() -> void:
 	if prop!=null:
 		prop_was=prop.position
 		prop.position=player.position+Vector3(-1.3,0,1.)
-	check(not g.try_quake(),"F does nothing before the node is unlocked")
-	data.add("mineral",200.)
-	data.add("protein",100.)
-	g.unlock_growth_node("hide_1")
-	g.unlock_growth_node("quake")
 	key(KEY_F,true)
 	key(KEY_F,false)
 	check(player.state=="stomp" and g.quake_pending,"real F press starts the stomp")

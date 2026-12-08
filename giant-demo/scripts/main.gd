@@ -796,6 +796,7 @@ func build_round() -> void:
 	field.reset()
 	select_world()
 	field.player_collects_rubble=trial==Hunt.MODE
+	field.scale_pieces=trial==Hunt.MODE and hunt.story
 	if trial==Hunt.MODE:
 		hunt.reset()
 		if not hunt.story: field.refill_supply(0.,Hunt.SUPPLY_CENTER,true)
@@ -854,6 +855,7 @@ func spawn_fighter(i:int) -> void:
 	if trial==Hunt.MODE:
 		var entry:Dictionary=hunt.roster[i]
 		f.position=Vector3(entry.home.x,0,entry.home.y)
+		f.scaled_world=hunt.story
 		f.configure(entry.mass,Vector2(1,-.24) if i==0 else Vector2.LEFT.rotated(i*.72))
 		hunt.prepare(f,i)
 	else:
@@ -1161,6 +1163,9 @@ func camera_pose() -> void:
 	camera.v_offset = camera_jolt.y
 
 func growth_view(body_scale:float) -> float:
+	if trial==Hunt.MODE and hunt.story:
+		# The prologue frames the giant at its own scale, from a few centimetres up.
+		return maxf(2.4,12.5*body_scale)
 	return 5.9+3.2*(body_scale-.4)+4.3*maxf(0.,body_scale-1.)
 
 func live_enemies() -> int:
@@ -1223,10 +1228,10 @@ func _process(dt: float) -> void:
 			var look:=delta_pos.limit_length(4.8*body_scale)*.32
 			var lead:=player.drive.limit_length(player.TOP_SPEED)*(.09*body_scale)
 			middle=player.position+look+Vector3(lead.x,.60+body_scale*.64+altitude*.52,lead.y)
-			target_size=maxf(4.4,growth_view(body_scale)+altitude*.55+camera_bias)
+			target_size=maxf(2.4 if hunt.story else 4.4,growth_view(body_scale)+altitude*.55+camera_bias)
 			var rex:Fighter=fighters.back()
 			var distance_to_rex:float=rex.position.distance_to(fighters[0].position)
-			if distance_to_rex<10.5 and not rex.eliminated():
+			if distance_to_rex<10.5 and not rex.eliminated() and rex.get_meta("rex",false):
 				var reveal:=1.0-smoothstep(6.5,10.5,distance_to_rex)
 				var player_center:=player.position+Vector3.UP*(body_scale*1.4+altitude)
 				var right_axis:=camera.global_basis.x
@@ -2187,13 +2192,14 @@ func _on_mass_hit(victim:Fighter,pos:Vector3,lost:float,direction:Vector2) -> vo
 		piece.mesh=shard_mesh
 		var violet:bool=trial==0 and victim==fighters[2]
 		piece.material_override=shard_colors[0 if victim==fighters[0] else (2 if violet else 1)]
-		piece.scale=Vector3(.83,1.20,.74)*clampf(pow(lost/count,.32)*.88,.65,1.55)
+		piece.scale=Vector3(.83,1.20,.74)*(clampf(pow(lost/count,.32)*.88,.06,4.) if field.scale_pieces else clampf(pow(lost/count,.32)*.88,.65,1.55))
 		add_child(piece)
 		piece.position=pos+Vector3.UP*.045
 		piece.position.y=maxf(.10,piece.position.y)
 		var angle:=outgoing.rotated(shard_rng.randf_range(-1.0,1.0))
 		var speed:=shard_rng.randf_range(1.5,3.0)+minf(1.5,lost*.07)
 		var velocity:=Vector3(angle.x*speed,shard_rng.randf_range(1.6,3.8),angle.y*speed)
+		if field.scale_pieces: velocity*=clampf(sqrt(victim.size_factor),.35,2.)
 		drops.append({"node":piece,"amount":lost*.5/count,"age":0.0,"velocity":velocity,"spin":shard_rng.randf_range(-8.0,8.0),"owner":victim})
 
 func step_drops(dt: float) -> void:
@@ -2224,7 +2230,7 @@ func step_drops(dt: float) -> void:
 		for f in collectors:
 			# In the prologue the giant cannot simply re-eat what was knocked off it.
 			if d.owner==f and (d.age<1.1 or hunt.story): continue
-			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and piece.position.distance_squared_to(f.position)<1.0:
+			if f.state not in ["down","rise","out"] and f.finisher_floor<=0.0 and piece.position.distance_squared_to(f.position)<(pow(f.radius()+.35*f.size_factor,2) if field.scale_pieces else 1.0):
 				f.gain_mass(d.amount)
 				gain_growth_material(f,"protein",d.amount)
 				d.node.queue_free()

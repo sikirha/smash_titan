@@ -43,6 +43,10 @@ const SWALLOW_END := .87
 var reach_scale := 1.0
 var rise_scale := 1.0
 var wear_scale := 1.0
+# Prologue scale: bodies may shrink to a few centimetres and small ones move
+# slower, so a 10 cm giant and a 3 m dinosaur share one world.
+var scaled_world := false
+var speed_scale := 1.0
 var swallow_time := -1.
 var swallow_target:Node3D
 var swallow_from:=Vector3.ZERO
@@ -209,13 +213,14 @@ func configure(value: float, direction: Vector2) -> void:
 	refresh_size()
 
 func refresh_size() -> void:
-	var relative_mass:=maxf(mass,1.)/100.
+	var relative_mass:=maxf(mass,.05 if scaled_world else 1.)/100.
 	# Early prey and grip reach are tuned around constant-density bodies.
 	# Above 100 kg, exaggerate growth so a combat-size lead reads in silhouette.
 	size_factor=pow(relative_mass,1./3.) if relative_mass<=1. else sqrt(relative_mass)
 	# Ease back into volume-based growth beyond a tonne so the world remains playable.
 	if relative_mass>10.: size_factor=sqrt(10.)*pow(relative_mass/10.,1./3.)
-	if not arena_survival: size_factor=maxf(.40,size_factor)
+	if not arena_survival: size_factor=maxf(.12 if scaled_world else .40,size_factor)
+	speed_scale=clampf(size_factor/.6,.3,1.) if scaled_world else 1.
 	if body_shape != null:
 		update_terrain_shape()
 
@@ -308,7 +313,7 @@ func combat_power() -> float:
 	# Weight contributes even at rest; only speed the fighter is driving
 	# contributes to attack power. Being thrown does not charge an attack.
 	if eliminated(): return 0.0
-	var pace:=clampf(move_speed/TOP_SPEED,0.0,1.0)
+	var pace:=clampf(move_speed/(TOP_SPEED*speed_scale),0.0,1.0)
 	return 10.0*pow(maxf(mass,.01)/100.0,.48)*(1.0+4.0*pace)+carried_power_bonus()
 
 func overlooks(other: Node) -> bool:
@@ -1198,7 +1203,7 @@ func advance(dt: float, intent: Dictionary) -> void:
 		var is_moving: bool = intent.get("move", false) and not defending
 		var braking := bool(intent.get("brake", false))
 		var target: Vector2 = intent.get("aim", facing)
-		var speed_limit:=clampf(float(intent.get("speed_limit",TOP_SPEED)),0.0,TOP_SPEED)
+		var speed_limit:=clampf(float(intent.get("speed_limit",TOP_SPEED)),0.0,TOP_SPEED)*speed_scale
 		var tail_load:=0.
 		var yaw_load:=0.
 		if link_owner!=null and link_owner.partner==self and link_owner.connection=="ride" and link_owner.ride_part=="tail":
