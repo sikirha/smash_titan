@@ -15,6 +15,9 @@ const DEFINITIONS := {
 	"amber":["호박 원석",Vector3(1.24,1.18,1.10),18.,34.,43.],
 	"cycad":["목본 소철",Vector3(.72,1.62,.72),17.,30.,34.]
 }
+# Growth material left behind when the prop shatters. Amber is mineral with a richer special-ore chance.
+const MATERIALS := {"bones":"mineral","stone":"mineral","amber":"amber","fern":"wood","fruit":"wood","cone":"wood","log":"wood","cycad":"wood"}
+var material:="wood"
 var spawn_point:Vector3
 var display_name: String
 var size_box: Vector3
@@ -36,6 +39,7 @@ var band_shown:=-1
 
 func setup(kind:String, at:Vector3, yaw:float, s:=1.0, visual:Mesh=null) -> void:
 	var data:Array=DEFINITIONS[kind]
+	material=MATERIALS.get(kind,"wood")
 	display_name=data[0]
 	size_box=data[1]*s
 	height=size_box.y

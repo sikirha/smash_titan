@@ -1,7 +1,7 @@
 extends "res://scripts/destructible_field.gd"
 
 const Structure := preload("res://scripts/structure.gd")
-signal structure_broken(point:Vector3, mass:float, beneficiary:Node)
+signal structure_broken(point:Vector3, mass:float, beneficiary:Node, material:String)
 signal structure_feedback(point:Vector3, dir:Vector2, force:float)
 var brush := SurfaceTool.new()
 var rng := RandomNumberGenerator.new()
@@ -65,13 +65,14 @@ func _register_structure(pos:Vector3, size_box:Vector3, weight:float, title:Stri
 	mesh.material_override=palette
 	prop.setup(pos,size_box,weight,mesh)
 	prop.display_name=title
+	prop.set_meta("material","wood" if title=="야자나무" else "mineral")
 	prop.collapsed.connect(_structure_collapsed)
 	prop.struck.connect(func(point,dir,force): structure_feedback.emit(point,dir,force))
 	structures.append(prop)
 	return prop
 
 func _structure_collapsed(prop:Structure, point:Vector3, recipient:Node) -> void:
-	structure_broken.emit(point,prop.mass,recipient)
+	structure_broken.emit(point,prop.mass,recipient,prop.get_meta("material","mineral"))
 
 func _destructible_column(pos:Vector3,h:float) -> void:
 	_new_surface()

@@ -6,7 +6,7 @@ if "%GODOT%"=="" set GODOT=godot
 if not exist .godot\test-logs mkdir .godot\test-logs
 "%GODOT%" --headless --path . --import >nul 2>&1
 set FAILED=0
-for %%T in (grip_input26 crawl26 pointer_grip24 heel_assist26 weapon_hits24 dino_play25 duel_rounds25 rex_throw21 arena_throw21 arena_rock22) do (
+for %%T in (grip_input26 crawl26 pointer_grip24 heel_assist26 weapon_hits24 dino_play25 duel_rounds25 rex_throw21 arena_throw21 arena_rock22 growth27) do (
   "%GODOT%" --headless --path . -s res://tests/%%T.gd > .godot\test-logs\%%T.log 2>&1
   if errorlevel 1 (echo FAIL %%T & set FAILED=1) else (findstr /b "FAIL" .godot\test-logs\%%T.log >nul && (echo FAIL %%T & set FAILED=1) || echo ok   %%T)
 )

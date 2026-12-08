@@ -1,6 +1,7 @@
 extends CharacterBody3D
 
 signal swallowed_food(mouth:Vector3)
+signal material_eaten(material:String, amount:float)
 signal swing_wall_hit(point:Vector3, direction:Vector2, speed_loss:float, source:Node)
 signal thrown_impact(point:Vector3, direction:Vector2, speed_loss:float, source:Node)
 
@@ -38,6 +39,10 @@ const EVEN_HIT_SCALE := .80
 const ARENA_MIN_MASS:=1.0
 const SWALLOW_BITE := .53
 const SWALLOW_END := .87
+# Persistent growth nodes. Neutral at 1.0 for every body that has none.
+var reach_scale := 1.0
+var rise_scale := 1.0
+var wear_scale := 1.0
 var swallow_time := -1.
 var swallow_target:Node3D
 var swallow_from:=Vector3.ZERO
@@ -479,8 +484,9 @@ func swallow_point() -> Vector3:
 	var reach:=smoothstep(0.,SWALLOW_BITE,swallow_time)
 	return from.lerp(mouth,reach)+Vector3.UP*(sin(PI*reach)*.20*size_factor)
 
-func finish_swallow(amount:float) -> void:
+func finish_swallow(amount:float, material:="protein") -> void:
 	if not is_instance_valid(swallow_target): return
+	material_eaten.emit(material,amount*2.)
 	var mouth:=swallow_point()
 	swallow_target=null
 	gain_mass(amount*2.,true)
@@ -586,6 +592,8 @@ func lose_mass(amount: float, crushed:=false) -> float:
 		fatal_kick_flight=false
 		end_finisher()
 		amount=mass
+	elif wear_scale!=1.0:
+		amount*=wear_scale
 	var old_mass := mass
 	enemy_pressure=true
 	var animal:bool=get_meta("dinosaur",false)
@@ -673,8 +681,8 @@ func fall(direction: Vector2, duration: float = 2.65, landing := "") -> void:
 			settle=.97
 			base_rise=DUEL_SLIDE_RISE
 	var mass_time:=clampf(pow(maxf(mass,1.)/100.,.25),.62,2.6)
-	rise_time=base_rise*mass_time
-	down_time = minf(duration, .16 if grace>0.0 else settle*sqrt(mass_time))
+	rise_time=base_rise*mass_time*rise_scale
+	down_time = minf(duration, .16 if grace>0.0 else settle*sqrt(mass_time)*rise_scale)
 	jump_height = 0.0
 	drive = Vector2.ZERO
 	move_speed = 0.0
@@ -1135,7 +1143,7 @@ func advance(dt: float, intent: Dictionary) -> void:
 				else: facing=facing.rotated(clampf(bearing,-dt*5.,dt*5.))
 				var extra:float=gap.length()-radius()-aimed_enemy.radius()-.14*size_factor
 				var reach:=1.88 if kicking else 1.55
-				if extra>0. and extra<reach*size_factor:
+				if extra>0. and extra<reach*size_factor*reach_scale:
 					var step_speed:=2.55 if kicking else 2.
 					drive=facing*maxf(move_speed,minf(extra/dt,step_speed*size_factor))
 		if state=="stomp" and is_instance_valid(slam_target) and action_time<.30:

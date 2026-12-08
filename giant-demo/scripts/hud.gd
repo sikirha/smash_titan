@@ -6,6 +6,7 @@ signal intervention_requested
 signal pin_escape_requested
 signal grip_practice_requested
 signal restart_requested
+signal growth_unlock_requested(id: String)
 
 const CREAM = Color("#f9eed5")
 const INK = Color("#182c29ed")
@@ -17,6 +18,13 @@ const MATCH_COLORS := [Color("#70ff94"), Color("#ffda55"), Color("#ff7272")]
 const MATCH_NAMES := ["녹색 · 공격 우세", "노랑 · 대등한 공방", "빨강 · 공격 막힘"]
 const Hunt := preload("res://scripts/dino_hunt.gd")
 const Duel := preload("res://scripts/duel.gd")
+const Growth := preload("res://scripts/growth.gd")
+var growth
+var growth_btn: Button
+var growth_view: VBoxContainer
+var growth_totals: Label
+var growth_list: VBoxContainer
+var growth_line: Label
 var hover_rig:Node3D
 
 static func mass_units(kg:float) -> String:
@@ -441,6 +449,7 @@ const BINDINGS = [
 	["사물을 든 채", "좌클릭 휘둘러 치기 · 우클릭 유지 후 떼서 던지기"],
 	["상대를 잡은 채", "작으면 커서로 휘두르기 · 내 키 절반 이상은 우클릭을 유지해 회전하다 떼서 던지기"],
 	["사물을 든 채 우클릭", "누르고 돌리며 커서 방향으로 이동 · 스페이스로 발 멈추기 · 우클릭을 떼서 던지기"],
+	["F", "공룡 시대 · 성장 노드로 개방한 지면 내려찍기 충격파"],
 	["F7 / F8", "티라노 발걸기 / 같은 체급의 공룡 꼬리 잡기 연습"],
 	["T   /   Esc", "현재 연습·대련 재시작 / 일시정지와 연습 선택"],
 	["마우스 휠", "카메라 확대 / 축소"]
@@ -630,6 +639,8 @@ func _ready() -> void:
 	chart.add_child(valley_map)
 	hunt_goal=label_for("",13,CREAM)
 	chart.add_child(hunt_goal)
+	growth_line=label_for("",12,SUB)
+	chart.add_child(growth_line)
 	map_box.hide()
 	prop_hint=label_for("",16,CREAM)
 	prop_hint.add_theme_stylebox_override("normal",panel_style(INK,8))
@@ -771,6 +782,17 @@ func build_modal() -> void:
 		line.add_child(key)
 		line.add_child(label_for(pair[1],15))
 	guide_switch.pressed.connect(func(): _show_bindings(not bindings_guide.visible))
+	growth_view=column(rows,5)
+	growth_totals=label_for("",15,GOLD)
+	growth_view.add_child(growth_totals)
+	growth_view.add_child(label_for("스테이지에서 흡수한 재료는 계속 쌓이고, 개방한 노드는 영구로 남아. 효과는 공룡 시대에 적용돼.",13,SUB))
+	var growth_scroll:=ScrollContainer.new()
+	growth_scroll.custom_minimum_size=Vector2(0,250)
+	growth_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	growth_view.add_child(growth_scroll)
+	growth_list=column(growth_scroll,4)
+	growth_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	growth_view.hide()
 	_show_bindings(false)
 	rows.add_child(HSeparator.new())
 	var choices:=row(rows,10)
@@ -804,6 +826,9 @@ func build_modal() -> void:
 	trial_description=label_for(DRILLS[0],14,SUB)
 	rows.add_child(trial_description)
 	var actions:=row(rows,9)
+	growth_btn=button_for("성장 노드")
+	actions.add_child(growth_btn)
+	growth_btn.pressed.connect(func(): show_growth(not growth_view.visible))
 	quick_duel=button_for("공룡 시대 바로 시작")
 	quick_duel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(quick_duel)
@@ -814,6 +839,8 @@ func build_modal() -> void:
 	primary.pressed.connect(_primary)
 
 func _show_bindings(show_keys:bool) -> void:
+	if growth_view!=null: growth_view.hide()
+	if growth_btn!=null: growth_btn.text="성장 노드"
 	bindings_guide.visible=show_keys
 	var hunting:bool=select==null or select.selected==Hunt.MODE
 	matchup_guide.visible=not show_keys and not hunting
@@ -1067,11 +1094,62 @@ func refresh(dt:float,a,b,trial:int,remaining_enemies:int=1,auto_move:bool=true,
 	else:
 		feedback.text="상대 테두리   ·   녹색 공격 우세   /   노랑 대등한 공방   /   빨강 공격 막힘"
 
+func show_growth(show:bool) -> void:
+	_show_bindings(false)
+	if not show: return
+	matchup_guide.hide()
+	hunt_guide.hide()
+	guide_title.text="성장 노드"
+	growth_btn.text="돌아가기"
+	growth_view.show()
+	refresh_growth()
+
+func growth_totals_text() -> String:
+	if growth==null: return ""
+	var parts:=[]
+	for m in Growth.MATERIALS:
+		parts.append("%s %s" % [Growth.MATERIAL_NAMES[m],Growth.amount_text(growth.totals[m])])
+	return "   ·   ".join(parts)
+
+func refresh_growth() -> void:
+	if growth==null or growth_list==null: return
+	growth_totals.text=growth_totals_text()
+	for child in growth_list.get_children(): child.queue_free()
+	for n in Growth.NODES:
+		var line:=row(growth_list,8)
+		var owned:bool=growth.has(n.id)
+		var planned:bool=n.get("planned",false)
+		var tint:Color=Growth.MATERIAL_COLORS.get(n.branch,GOLD)
+		var title:=label_for(n.name,15,tint if not planned else SUB)
+		title.custom_minimum_size.x=130
+		line.add_child(title)
+		var info:=label_for(n.desc,13,CREAM if not planned else SUB)
+		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		line.add_child(info)
+		var cost_parts:=[]
+		for m in n.cost: cost_parts.append("%s %d" % [Growth.MATERIAL_NAMES[m],int(n.cost[m])])
+		var state:=""
+		if owned: state="개방됨"
+		elif planned: state="준비 중"
+		elif not growth.prerequisites_met(n.id): state="선행: "+", ".join(n.requires.map(func(r): return Growth.node_by_id(r).name))
+		var button:=Button.new()
+		button.add_theme_font_size_override("font_size",13)
+		button.custom_minimum_size.x=150
+		button.text=state if not state.is_empty() else " · ".join(cost_parts)
+		button.disabled=not growth.can_unlock(n.id)
+		button.tooltip_text=" · ".join(cost_parts)
+		var id:String=n.id
+		button.pressed.connect(func(): growth_unlock_requested.emit(id))
+		line.add_child(button)
+	if growth_line!=null: growth_line.text=growth_totals_text()
+
 func hunt_readout(player,hunt) -> void:
 	if not valley_map.bodies.is_empty(): valley_map.queue_redraw()
 	var ready:bool=player.mass>=Hunt.CHALLENGE_MASS
 	var goal:String=("티라노 교전 중" if hunt.boss_alert else "티라노 도전 가능") if ready else "성장   %s / 65 kg" % mass_units(player.mass)
 	hunt_goal.text=goal+"   ·   사냥 %d" % hunt.hunts
+	growth_line.text=growth_totals_text()
 
 func show_object_info(info:String,cursor:Vector2) -> void:
 	prop_hint.visible=not shade.visible and not info.is_empty()

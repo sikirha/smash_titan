@@ -9,7 +9,7 @@ GODOT=/path/to/Godot_v4.7.2 giant-demo/tests/run_all.sh          # 전체
 GODOT=/path/to/Godot_v4.7.2 giant-demo/tests/run_all.sh crawl26  # 하나만
 ```
 
-Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-demo\tests\run_all.cmd`. 로그는 `giant-demo/.godot/test-logs/`에 남는다. GitHub에 푸시하면 Actions가 같은 테스트를 돌린다. 전체 실행은 약 45초다.
+Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-demo\tests\run_all.cmd`. 로그는 `giant-demo/.godot/test-logs/`에 남는다. GitHub에 푸시하면 Actions가 같은 테스트를 돌린다. 전체 실행은 약 1분이다.
 
 ## 묶음과 인수인계 항목 대응
 
@@ -25,6 +25,7 @@ Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-d
 | rex_throw21 | 16 | 티라노 잡기·투척 |
 | arena_throw21 | 76 | 투척·휘두르기 |
 | arena_rock22 | 11 | 바위 집기·투척 |
+| growth27 | 31 | 영구 성장: 재료 태그·누적·저장, 노드 개방, 능력 효과, F 내려찍기 |
 
 ## 새 테스트 규칙
 
