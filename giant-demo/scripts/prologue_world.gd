@@ -172,7 +172,12 @@ const HEFT_RATIO := 1.2
 
 func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
 	super.place(kind,x,z,s,visual)
-	structures.back().heft_ratio=HEFT_RATIO
+	# Fruit, cones and ferns can always be worn down, however large; wood and
+	# rock only by a body that can move them.
+	structures.back().heft_ratio=HEFT_RATIO if kind in ["log","stone","amber","cycad","bones"] else 1000.
+	var prop=structures.back()
+	prop.max_hp=maxf(4.,prop.max_hp)
+	prop.hp=prop.max_hp
 
 # Scenery grows with the animals of each band: small near the crash, huge in the east.
 func scenery_scale(x:float) -> float:

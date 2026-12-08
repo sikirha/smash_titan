@@ -24,17 +24,17 @@ const PROLOGUE := [
 	{"species":"", "mass":1.0, "home":Vector2(-78,21), "name":"내 거인"},
 	{"species":"repenomamus", "mass":3.5, "home":Vector2(-73.5,16.5), "name":"레페노마무스",
 		"ignore_ratio":.12,"engage":3.,"leash":9.8,"speed":1.3,"chase_speed":4.4,"cooldown":.8,"respawn":false,"story_rat":true},
-	{"species":"compsognathus", "mass":24.0, "home":Vector2(-39,-18), "name":"콤프소그나투스",
+	{"species":"compsognathus", "mass":14.0, "home":Vector2(-62,4), "name":"콤프소그나투스",
 		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":27.0, "home":Vector2(-34.5,-24), "name":"줄무늬 콤프소그나투스",
+	{"species":"compsognathus", "mass":16.0, "home":Vector2(-59,-1), "name":"줄무늬 콤프소그나투스",
 		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
-	{"species":"compsognathus", "mass":30.0, "home":Vector2(-43.5,-25.5), "name":"콤프소그나투스 무리장",
+	{"species":"compsognathus", "mass":18.0, "home":Vector2(-65,-2), "name":"콤프소그나투스 무리장",
 		"style":"hit_and_run","ignore_ratio":.8,"engage":6.,"leash":19.6,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
-	{"species":"raptor", "mass":225.0, "home":Vector2(-3,33), "name":"사냥꾼 랩터",
+	{"species":"raptor", "mass":128.0, "home":Vector2(-56,36), "name":"사냥꾼 랩터",
 		"style":"pounce","ignore_ratio":.5,"engage":10.,"leash":25.2,"speed":1.,"chase_speed":4.4,"cooldown":1.4,"respawn":false},
-	{"species":"dilophosaurus", "mass":1060.0, "home":Vector2(36,3), "name":"어린 볏공룡",
+	{"species":"dilophosaurus", "mass":870.0, "home":Vector2(-44,-12), "name":"어린 볏공룡",
 		"ignore_ratio":.45,"engage":13.,"leash":28,"speed":1.,"chase_speed":4.,"cooldown":1.5,"respawn":false},
-	{"species":"dilophosaurus", "mass":8500.0, "home":Vector2(69,-27), "name":"볏공룡 우두머리",
+	{"species":"dilophosaurus", "mass":5000.0, "home":Vector2(-28,26), "name":"볏공룡 우두머리",
 		"style":"territorial","ignore_ratio":.5,"engage":16.,"leash":99.,"speed":1.,"chase_speed":4.5,"cooldown":1.4,"respawn":false,"story_boss":true}
 ]
 const REX_ROUTE := [Vector2(11.76,-.45),Vector2(7.45,-2.24),Vector2(9.24,-6.55),Vector2(13.55,-4.76)]
@@ -164,7 +164,7 @@ func intent(index:int, game) -> Dictionary:
 			return {"aim":here.direction_to(TERRITORY.get_center()),"move":true,"speed_limit":1.85}
 		allowed=player.mass>=CHALLENGE_MASS and TERRITORY.has_point(prey)
 	var style:String=entry_trait(index,"style","")
-	if ignores(index,f,player):
+	if ignores(index,f,player) and now>=alerted_until[index]:
 		allowed=false
 		alerted_until[index]=0.0
 	var engage:float=entry_trait(index,"engage",6.8 if boss else (4.4 if medium else 2.7))
@@ -172,7 +172,12 @@ func intent(index:int, game) -> Dictionary:
 		# The leader only answers prey near its ground, or a giant big enough to threaten it.
 		allowed=prey.distance_to(roster[index].home)<engage*1.6 or player.mass>=f.mass*.7 or f.impact_age<.25
 	var challenged:bool=style=="territorial" and player.mass>=f.mass*.7
-	if allowed and (distance<engage or f.impact_age<.25 or challenged):
+	# Prey below notice is not seen even when it touches; a blow only makes the
+	# animal snap at it briefly.
+	var unnoticed:bool=float(entry_trait(index,"ignore_ratio",0.))>0. and player.mass<f.mass*float(entry_trait(index,"ignore_ratio",0.))
+	if allowed and unnoticed and f.impact_age<.25:
+		alerted_until[index]=maxf(alerted_until[index],now+1.1)
+	elif allowed and (distance<engage or f.impact_age<.25 or challenged):
 		alerted_until[index]=now+3.0
 	var forced:bool=forced_until.size()>index and now<forced_until[index] and allowed
 	if forced: alerted_until[index]=now+1.

@@ -81,6 +81,13 @@ func run() -> void:
 		fruit.touch(.01,fruit.global_position,Vector2.RIGHT,player,"punch")
 	check(fruit.broken,"enough hits break it")
 	fruit.reset()
+	var giant_fruit=null
+	for prop in g.arena.structures:
+		if prop.display_name=="소철 열매" and (giant_fruit==null or prop.reward>giant_fruit.reward): giant_fruit=prop
+	var gf_hp:float=giant_fruit.hp
+	giant_fruit.touch(.01,giant_fruit.global_position,Vector2.RIGHT,player,"punch")
+	check(giant_fruit.hp<gf_hp,"even the largest fruit (%.1f kg) takes wear from a 10 cm giant" % giant_fruit.reward)
+	giant_fruit.reset()
 	var hp_big:float=big.hp
 	big.touch(999.,big.global_position,Vector2.RIGHT,player,"punch")
 	check(is_equal_approx(big.hp,hp_big),"a log many times heavier takes no wear")
@@ -90,8 +97,9 @@ func run() -> void:
 	for i in range(2,g.fighters.size()-1):
 		if g.fighters[i+1].size_factor<g.fighters[i].size_factor*.98: ladder_ok=false
 	check(ladder_ok and g.fighters[1].size_factor<g.fighters[2].size_factor*.6,"each rival is bigger than the last")
-	check(player.speed_scale<.5 and leader.speed_scale>.99,"small bodies move slower than big ones")
+	check(player.speed_scale<.8 and leader.speed_scale>.99,"small bodies move slower than big ones")
 	check(g.growth_view(player.size_factor)<4.,"the camera frames the tiny giant up close")
+	check(player.TOP_SPEED*player.speed_scale>player.slide_min_speed() and player.TOP_SPEED*player.speed_scale>player.charge_speed(),"a 10 cm giant at full run can slide and shoulder-charge")
 
 	# Hands-off run: the rat beats the giant small, then loses interest.
 	var lowest:=INF
@@ -132,6 +140,7 @@ func run() -> void:
 	player.mass=before_food
 	place(rat,Vector3(1.3,0,0),player)
 	player.state="idle"
+	g.hunt.alerted_until[rat_i]=0.
 	var ai:Dictionary=g.hunt.intent(rat_i,g)
 	check(not ai.has("punch") and ai.get("speed_limit",9.)<2.,"the shrunken giant is beneath the rat's notice")
 
@@ -155,10 +164,16 @@ func run() -> void:
 	ai=g.hunt.intent(compy,g)
 	check(ai.get("speed_limit",0.)>=4.5 and Vector2(ai.aim).dot(pack.planar_position().direction_to(player.planar_position()))>.9,"compsognathus charges a giant its own size at a sprint")
 	player.mass=5.
+	g.hunt.alerted_until[compy]=0.
 	ai=g.hunt.intent(compy,g)
 	check(g.hunt.ignores(compy,pack,player) and not ai.has("punch") and ai.get("speed_limit",9.)<2.,"a 5 kg giant is beneath the pack's notice")
 	pack.impact_age=0.
 	check(not g.hunt.ignores(compy,pack,player),"hitting an animal provokes it even when small")
+	ai=g.hunt.intent(compy,g)
+	var snap_until:float=g.hunt.alerted_until[compy]
+	check(snap_until>g.elapsed and snap_until<g.elapsed+1.5,"a blow from prey below notice only draws a brief snap")
+	pack.impact_age=9.
+	g.hunt.alerted_until[compy]=0.
 	pack.impact_age=9.
 	player.mass=24.
 	g.hunt.retreat_until[compy]=g.elapsed+1.

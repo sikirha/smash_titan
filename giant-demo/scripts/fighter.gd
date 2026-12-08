@@ -220,8 +220,11 @@ func refresh_size() -> void:
 	size_factor=pow(relative_mass,1./3.) if relative_mass<=1. else sqrt(relative_mass)
 	# Ease back into volume-based growth beyond a tonne so the world remains playable.
 	if relative_mass>10.: size_factor=sqrt(10.)*pow(relative_mass/10.,1./3.)
+	# Prologue: one size law from 10 cm to 3 m, steeper than volume so that a
+	# few times the mass reads as a clearly bigger body (1 kg = .215).
+	if scaled_world: size_factor=.215*pow(maxf(mass,.05),.4)
 	if not arena_survival: size_factor=maxf(.12 if scaled_world else .40,size_factor)
-	speed_scale=clampf(size_factor/.6,.3,1.) if scaled_world else 1.
+	speed_scale=clampf(.42+.58*size_factor/.6,.6,1.) if scaled_world else 1.
 	if body_shape != null:
 		update_terrain_shape()
 
@@ -394,7 +397,7 @@ func hand_active() -> bool:
 	return (state=="shove" and action_time>=SHOVE_OPEN and action_time<=SHOVE_CLOSE) or (state=="grab" and action_time>=GRAB_OPEN and action_time<=GRAB_CLOSE)
 
 func shoulder_in_line(axis: Vector2) -> bool:
-	if not shoulder_charged or state!="run" or move_speed<CHARGE_EXIT_SPEED or recoil.length()>1.0: return false
+	if not shoulder_charged or state!="run" or move_speed<charge_exit_speed() or recoil.length()>1.0: return false
 	# Allow dead center, with a wider striking arc on the armored side.
 	var side:=Vector2(facing.y,-facing.x)*lead_shoulder_sign
 	return facing.dot(axis)>=.78 and side.dot(axis)>=-.34
@@ -411,8 +414,14 @@ func update_charge(intent: Dictionary, step: Vector2, dt: float) -> void:
 	charge_recovery_distance=maxf(0.0,charge_recovery_distance-forward_travel)
 	var real_speed:=forward_travel/maxf(dt,.00001)
 	var stable_turn:=absf(turning_rate)<(1.45 if shoulder_charged else .95)
-	var required:=CHARGE_EXIT_SPEED if shoulder_charged else CHARGE_SPEED
+	var required:=charge_exit_speed() if shoulder_charged else charge_speed()
 	shoulder_charged=charge_recovery_distance<=0.0 and stable_turn and minf(real_speed,move_speed)>=required
+
+# Speed thresholds follow the body's own top speed, so a small giant that runs
+# flat out still reaches its shoulder charge and its sliding tackle.
+func charge_speed() -> float: return CHARGE_SPEED*speed_scale
+func charge_exit_speed() -> float: return CHARGE_EXIT_SPEED*speed_scale
+func slide_min_speed() -> float: return SLIDE_MIN_SPEED*speed_scale
 
 func enter_action(kind: String) -> void:
 	ground_slam_speed=0.
@@ -704,7 +713,7 @@ func begin_pound() -> void:
 	move_speed = 0.0
 
 func try_special(kind: String) -> void:
-	if kind == "slide" and move_speed < SLIDE_MIN_SPEED: return
+	if kind == "slide" and move_speed < slide_min_speed(): return
 	shoulder_charged = false
 	state = kind
 	action_time = 0.0
@@ -1230,7 +1239,7 @@ func advance(dt: float, intent: Dictionary) -> void:
 			facing = facing.rotated(turning_rate*dt).normalized()
 		else: turning_rate=0.
 		drive = facing * move_speed
-		var arm_held:bool=grace<=0.0 and intent.get("arm_out",false) and is_moving and not braking and not defending and move_speed>=(CHARGE_EXIT_SPEED if state=="clothesline" else CHARGE_SPEED)
+		var arm_held:bool=grace<=0.0 and intent.get("arm_out",false) and is_moving and not braking and not defending and move_speed>=(charge_exit_speed() if state=="clothesline" else charge_speed())
 		if arm_held:
 			if state!="clothesline": enter_action("clothesline")
 		else:

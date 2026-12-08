@@ -764,6 +764,12 @@ func attachment_security() -> float:
 		var wrap:=smoothstep(.16,.8,rider.size_factor/maxf(.01,partner.size_factor))
 		purchase*=1.+.50*wrap
 	if rear_grip: purchase*=2.25
+	if rider.scaled_world and connection=="ride":
+		# Prologue: a tiny rider clings like an insect; the smaller it is
+		# against its host, the harder it is to shake off.
+		var smallness:=1.-smoothstep(.08,.6,rider.size_factor/maxf(.01,partner.size_factor))
+		purchase*=1.+2.2*smallness
+		return minf(purchase,9.)
 	return minf(purchase,5.3)
 
 func _small_foot_grip() -> bool:
@@ -2638,7 +2644,7 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 			if elapsed<.26 or elapsed>.58 or actor.slam_target!=victim or not victim.grounded_target(): return false
 			limb_ids=["right_foot"]
 		"clothesline":
-			if elapsed<.15 or actor.move_speed<Fighter.CHARGE_EXIT_SPEED or victim.get_instance_id() in actor.clothesline_targets: return false
+			if elapsed<.15 or actor.move_speed<actor.charge_exit_speed() or victim.get_instance_id() in actor.clothesline_targets: return false
 			var right:=Vector2(actor.facing.y,-actor.facing.x)
 			if right.dot(victim.planar_position()-actor.planar_position())<.40*actor.size_factor: return false
 			limb_ids=["right_hand","right_forearm","right_elbow","right_arm"]
@@ -3294,6 +3300,11 @@ func _resolve_parts(a: Fighter,b: Fighter,axis: Vector2,hit: Dictionary) -> void
 	if head_b>0.0:
 		var peak:=a.mass*.20*clampf(sqrt(b.mass/maxf(1,a.mass)),.55,1.2)
 		loss_a=lerpf(loss_a,maxf(loss_a,peak),head_b)
+	# Prologue: a much smaller attacker still bites off a little, like a mosquito.
+	if a_attacks and attack_a<=0. and a.scaled_world and b.scaled_world and a.attack_ratio_against(b)>0.:
+		loss_b=maxf(loss_b,a.mass*.12*clampf(closing/3.,.3,1.))
+	if not a_attacks and attack_b<=0. and a.scaled_world and b.scaled_world and b.attack_ratio_against(a)>0.:
+		loss_a=maxf(loss_a,b.mass*.12*clampf(closing/3.,.3,1.))
 	var weak_a:=0. if a_attacks else _weak_contact(a,b,part_a,hit.point,closing)
 	var weak_b:=_weak_contact(b,a,part_b,hit.point,closing) if a_attacks else 0.
 	_damage(a,loss_a+weak_a,-dir,head_b>0.0,null,false,false,weak_a>0.)

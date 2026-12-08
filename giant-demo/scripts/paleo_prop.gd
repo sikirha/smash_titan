@@ -155,9 +155,10 @@ func touch(power:float,point:Vector3,dir:Vector2,owner_fighter:Node,kind:String)
 		return true
 	var weight:=1.30 if kind in ["kick","stomp","pound","jump","slide","shove"] else 1.0
 	var damage:=max_hp*clampf(.23+.23*(power/resistance-.63),.23,.44)*weight
-	if forgiving: damage=max_hp*(.18 if band==2 else clampf(.36+.3*(power/resistance-.63),.36,.6))*weight
+	if forgiving: damage=max_hp*(.18 if band==2 else (.34 if band==1 else .5))*weight
 	if kind in ["shatter","shatter_charge"]: damage*=3.
-	hp=0.0 if band==0 else maxf(0.0,hp-damage)
+	# Prologue props always wear down over a few hits instead of popping at once.
+	hp=0.0 if band==0 and not forgiving else maxf(0.0,hp-damage)
 	if forgiving: show_wear()
 	chipped.emit(point,dir,.64 if band==0 else (.27 if band==1 else .16))
 	if hp<=0.0:
