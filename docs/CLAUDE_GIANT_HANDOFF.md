@@ -69,7 +69,7 @@ F7은 티라노 발걸기 연습, F8은 비슷한 체급 공룡 꼬리잡기 연
 
 개발 실행은 Godot 4.7.2에서 giant-demo/project.godot를 연다. 배포 검증본은 giant-demo-windows/Play.cmd로 실행한다. PCK는 저장소에 포함하고 Windows 실행 파일은 100MB를 넘으므로 저장소에서 제외한다.
 
-검증 스크립트와 캐시는 giant-demo/.godot/verification/에 생성되며 저장소에는 올리지 않는다. 최근 기준은 다음과 같다.
+기준 회귀 테스트는 giant-demo/tests/로 옮겼고 giant-demo/tests/run_all.sh(Windows는 run_all.cmd)로 한 번에 실행한다. GitHub Actions도 푸시마다 같은 테스트를 돌린다. 그 밖의 실험용 스크립트와 캐시는 giant-demo/.godot/verification/에 남아 있고 저장소에는 올리지 않는다. 최근 기준은 다음과 같다.
 
 - 실제 마우스·키 입력 18개: 양쪽 뒤꿈치, 뒤에서 R→E, 허리 부착, 등반, R 해제·재개, 티라노 등반
 - 등반 경로 물리 19개: 이동 중 상대, 점프·착지, 단차 없는 손 이동, 강한 착지 이탈
