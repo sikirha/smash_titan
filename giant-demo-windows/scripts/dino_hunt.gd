@@ -13,7 +13,29 @@ const STARTS := [
 	{"species":"dilophosaurus", "mass":62.0, "home":Vector2(2.7,4.7), "name":"큰 볏공룡"},
 	{"species":"rex", "mass":1050.0, "home":Vector2(13.55,-4.76), "name":"티라노사우루스"}
 ]
+# Prologue: the fallen giant is mobbed by small animals, shrinks until they
+# lose interest, regrows from its own shards and hunts them one by one.
+# Optional per-entry traits (defaults keep the regular hunt unchanged):
+#   style: hit_and_run | pounce | territorial
+#   ignore_ratio: prey lighter than mass*ratio is not worth attacking
+#   engage / leash / speed / chase_speed / cooldown / flee_below / respawn
+const PROLOGUE := [
+	{"species":"", "mass":16.0, "home":Vector2(-10.6,4.6), "name":"내 거인"},
+	{"species":"compsognathus", "mass":3.0, "home":Vector2(-8.4,3.2), "name":"콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":4.8,"cooldown":1.05,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":3.4, "home":Vector2(-9.6,7.4), "name":"줄무늬 콤프소그나투스",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":4.8,"cooldown":1.15,"flee_below":.55,"respawn":false},
+	{"species":"compsognathus", "mass":3.8, "home":Vector2(-12.4,2.0), "name":"콤프소그나투스 무리장",
+		"style":"hit_and_run","ignore_ratio":.8,"engage":6.5,"leash":11.,"speed":1.7,"chase_speed":5.1,"cooldown":.95,"flee_below":.55,"respawn":false},
+	{"species":"raptor", "mass":8.0, "home":Vector2(-5.8,6.4), "name":"사냥꾼 랩터",
+		"style":"pounce","ignore_ratio":.55,"engage":5.0,"leash":8.,"speed":1.,"chase_speed":3.4,"cooldown":1.6,"respawn":false},
+	{"species":"dilophosaurus", "mass":20.0, "home":Vector2(-3.0,-1.6), "name":"볏공룡 우두머리",
+		"style":"territorial","ignore_ratio":.6,"engage":4.0,"leash":99.,"speed":.8,"chase_speed":2.9,"cooldown":1.5,"respawn":false,"story_boss":true}
+]
 const REX_ROUTE := [Vector2(11.76,-.45),Vector2(7.45,-2.24),Vector2(9.24,-6.55),Vector2(13.55,-4.76)]
+var roster:Array=STARTS
+var story:=false
+var retreat_until:=[]
 var waypoint := []
 var patrol_index := []
 var last_attack := []
@@ -32,7 +54,10 @@ func reset() -> void:
 	last_attack.clear()
 	alerted_until.clear()
 	return_at.clear()
-	for entry in STARTS:
+	retreat_until.clear()
+	roster=PROLOGUE if story else STARTS
+	for entry in roster:
+		retreat_until.append(0.0)
 		waypoint.append(entry.home)
 		patrol_index.append(0)
 		last_attack.append(-1.0)
@@ -40,31 +65,32 @@ func reset() -> void:
 		return_at.append(-1.0)
 
 func prepare(f, index:int) -> void:
-	var entry:Dictionary=STARTS[index]
+	var entry:Dictionary=roster[index]
 	f.set_meta("hunt_index",index)
 	if index==0: return
 	f.set_meta("opponent_name",entry.name)
 	f.set_meta("species",entry.species)
 	f.set_meta("dinosaur",true)
-	f.set_meta("minor",entry.species=="raptor")
+	f.set_meta("minor",entry.species in ["raptor","compsognathus"])
+	if entry.get("story_boss",false): f.set_meta("story_boss",true)
 	if entry.species=="rex":
 		f.set_meta("rex",true)
 		f.set_meta("test_survivor",true)
 		f.set_meta("challenge_mass",CHALLENGE_MASS)
-	f.upper_ratio=.64 if entry.species=="rex" else (.59 if entry.species=="dilophosaurus" else .53)
+	f.upper_ratio=.64 if entry.species=="rex" else (.59 if entry.species=="dilophosaurus" else (.50 if entry.species=="compsognathus" else .53))
 
 func defeated(f, clock:float) -> void:
 	var index:int=f.get_meta("hunt_index")
 	if index>0:
 		hunts+=1
-		if index<STARTS.size()-1:
-			return_at[index]=clock+(22.0 if STARTS[index].species=="raptor" else 38.0)
+		if index<roster.size()-1 and roster[index].get("respawn",true):
+			return_at[index]=clock+(22.0 if roster[index].species=="raptor" else 38.0)
 
 func ready_to_respawn(index:int, clock:float, player) -> bool:
 	if return_at[index]<0 or clock<return_at[index]: return false
-	if player.planar_position().distance_to(STARTS[index].home)<6.5: return false
+	if player.planar_position().distance_to(roster[index].home)<6.5: return false
 	return_at[index]=-1.0
-	waypoint[index]=STARTS[index].home
+	waypoint[index]=roster[index].home
 	alerted_until[index]=0.0
 	last_attack[index]=clock+1.0
 	return true
@@ -79,7 +105,7 @@ func _patrol(index:int, f, boss:bool, now:float) -> Dictionary:
 			target=REX_ROUTE[n%REX_ROUTE.size()]
 		else:
 			var turn:=float(n)*2.39+float(index)*1.8
-			target=STARTS[index].home+Vector2.from_angle(turn)*(1.5+.35*sin(now+index))
+			target=roster[index].home+Vector2.from_angle(turn)*(1.5+.35*sin(now+index))
 		patrol_index[index]=n+1
 		waypoint[index]=target
 	var direction:=here.direction_to(target)
@@ -94,6 +120,14 @@ func _turn_before_edge(f, orders:Dictionary) -> Dictionary:
 	orders.speed_limit=minf(orders.speed_limit,1.25)
 	return orders
 
+func entry_trait(index:int, key:String, fallback):
+	return roster[index].get(key,fallback)
+
+# Small prey is beneath notice. A hit still provokes the animal for a moment.
+func ignores(index:int, f, player) -> bool:
+	var ratio:float=entry_trait(index,"ignore_ratio",0.)
+	return ratio>0. and player.mass<f.mass*ratio and f.impact_age>=.25
+
 func intent(index:int, game) -> Dictionary:
 	var f=game.fighters[index]
 	if f.eliminated(): return {}
@@ -102,7 +136,7 @@ func intent(index:int, game) -> Dictionary:
 	var prey:Vector2=player.planar_position()
 	var distance:=here.distance_to(prey)
 	var boss:bool=f.get_meta("rex",false)
-	var medium:bool=STARTS[index].species=="dilophosaurus"
+	var medium:bool=roster[index].species=="dilophosaurus"
 	var now:float=game.elapsed
 	if f.state in ["holding","held"]:
 		var grip:Dictionary=game.grapple_intent(f)
@@ -119,18 +153,40 @@ func intent(index:int, game) -> Dictionary:
 			boss_alert=false
 			return {"aim":here.direction_to(TERRITORY.get_center()),"move":true,"speed_limit":1.85}
 		allowed=player.mass>=CHALLENGE_MASS and TERRITORY.has_point(prey)
-	if allowed and (distance<(6.8 if boss else (4.4 if medium else 2.7)) or f.impact_age<.25):
+	var style:String=entry_trait(index,"style","")
+	if ignores(index,f,player):
+		allowed=false
+		alerted_until[index]=0.0
+	var engage:float=entry_trait(index,"engage",6.8 if boss else (4.4 if medium else 2.7))
+	if style=="territorial" and allowed:
+		# The leader only answers prey near its ground, or a giant big enough to threaten it.
+		allowed=prey.distance_to(roster[index].home)<engage*1.6 or player.mass>=f.mass*.7 or f.impact_age<.25
+	var challenged:bool=style=="territorial" and player.mass>=f.mass*.7
+	if allowed and (distance<engage or f.impact_age<.25 or challenged):
 		alerted_until[index]=now+3.0
 	var engaged:bool=allowed and now<alerted_until[index]
-	if not boss and here.distance_to(STARTS[index].home)>5.4: engaged=false
+	if not boss and here.distance_to(roster[index].home)>float(entry_trait(index,"leash",5.4)): engaged=false
+	var flee_below:float=entry_trait(index,"flee_below",0.)
+	if flee_below>0. and f.mass<f.start_mass*flee_below and allowed and distance<5.:
+		# Hurt pack animals scatter instead of trading bites.
+		return {"aim":-here.direction_to(prey),"move":true,"speed_limit":float(entry_trait(index,"chase_speed",2.25))*1.1}
 	if boss: boss_alert=engaged
 	if not engaged:
 		var patrol:=_patrol(index,f,boss,now)
+		patrol.speed_limit=float(entry_trait(index,"speed",patrol.speed_limit))
 		return _turn_before_edge(f,patrol) if boss else patrol
 	var direction:=here.direction_to(prey)
 	var jaw_length:=2.35 if boss else (2.22 if medium else 1.95)
 	var reach:float=jaw_length*f.size_factor+.50*player.size_factor
-	var ai:={"aim":direction,"move":true,"speed_limit":3.0 if boss else (2.9 if medium else 2.25)}
+	var ai:={"aim":direction,"move":true,"speed_limit":float(entry_trait(index,"chase_speed",3.0 if boss else (2.9 if medium else 2.25)))}
+	if style=="hit_and_run" and now<retreat_until[index]:
+		# Dart out after a bite, then circle back in.
+		ai.aim=(-direction).rotated(.9 if index%2 else -.9)
+		ai.speed_limit*=.75
+		return ai
+	if style=="pounce" and distance>reach*1.4 and distance<reach*3.2 and f.facing.dot(direction)>.9:
+		# A short sprint closes the last bodylengths before the bite.
+		ai.speed_limit*=1.55
 	if player.grace>0.0:
 		ai.aim=-direction
 		ai.speed_limit=1.2
@@ -143,7 +199,8 @@ func intent(index:int, game) -> Dictionary:
 	if distance<reach and alignment>.83:
 		ai.move=false
 		if now>=last_attack[index] and f.stun_left<=0.0 and f.state in ["idle","brake","run","brace"]:
-			last_attack[index]=now+(1.65 if boss or medium else 2.1)
+			last_attack[index]=now+float(entry_trait(index,"cooldown",1.65 if boss or medium else 2.1))
+			if style=="hit_and_run": retreat_until[index]=now+.55
 			if player.grounded_target() and game.Duel.can_ground_strike(f,player):
 				ai.stomp=true
 				ai.stomp_target=player

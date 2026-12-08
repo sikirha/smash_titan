@@ -149,6 +149,10 @@ func setup_species(kind:String) -> void:
 		"rex":
 			dorsal=Color("#735037"); flank=Color("#a8784a"); ventral=Color("#debb82"); marking=Color("#392f24")
 			rest_height=1.56; girth=1.23; skull_width=.39; snout_length=.89; neck_len=.68; hip_spacing=.41
+		"compsognathus":
+			# Slight, long-tailed and olive with dark back stripes.
+			dorsal=Color("#4f5a2c"); flank=Color("#8c9a52"); ventral=Color("#e2d9a4"); marking=Color("#2b2a1c")
+			rest_height=1.18; girth=.66; skull_width=.19; snout_length=.52; neck_len=.60; hip_spacing=.23
 		"dilophosaurus":
 			dorsal=Color("#2c665f"); flank=Color("#6da199"); ventral=Color("#cfcc96"); marking=Color("#e98546")
 			rest_height=1.43; girth=.91; skull_width=.245; snout_length=.77; neck_len=.68
