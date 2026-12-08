@@ -13,6 +13,7 @@ Windows 실행 파일은 100MB를 초과해 저장소에 넣지 않았다. 데�
 ## 먼저 읽을 문서
 
 - [Claude 인수인계서](docs/CLAUDE_GIANT_HANDOFF.md)
+- [Claude 검증 테스트 복원 메모](docs/CLAUDE_TEST_RESTORE_NOTE.md)
 - [질량·성장·균형 중심 기획](https://app.notion.com/p/42e5f9af082981d2a16de6dd78ae9ab4)
 - [Claude 인수인계 Notion 페이지](https://app.notion.com/p/4305f9af08298147a6d8cf5041ed47c6)
 
