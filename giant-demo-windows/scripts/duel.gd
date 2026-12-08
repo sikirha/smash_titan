@@ -303,6 +303,18 @@ func _crush(big:Fighter,small:Fighter,dir:Vector2,point:Vector3) -> void:
 	small.contact_world=point
 	small.contact_age=0.
 	technique.emit("crush",big,small)
+	if small.scaled_world and big.scaled_world:
+		# Prologue: being stepped on hurts but is survivable, and the foot that
+		# came down on a lump rolls off it. The bigger the lump, the worse it rocks.
+		var lump:=clampf(small.size_factor/maxf(.01,big.size_factor),0.,1.)
+		var roll:=big.facing.rotated(rng_roll.randf_range(-1.1,1.1))
+		big.imbalance(roll,.30+.9*sqrt(lump),"legs")
+		big.record_joint_contact("left_foot" if rng_roll.randf()<.5 else "right_foot",point,Vector3(roll.x,0,roll.y),.9)
+		event.emit("밟혔다 · 하지만 밟은 쪽도 이물질에 발이 꺾여 휘청여.")
+		_damage(small,small.mass*.30,dir,false)
+		small.fall(dir)
+		small._start_escape_grace()
+		return
 	event.emit("체급 압도 · 1 kg으로 줄어들었어." if small.arena_survival else "체급 압도 · 질량 파편으로 흩어졌어.")
 	_damage(small,small.mass,dir,true,null,false,true)
 
@@ -483,7 +495,10 @@ func _hit(attacker: Fighter, defender: Fighter, axis: Vector2, hit: Dictionary, 
 	var loss := (2.0*incidence+6.0*approach)*clampf(relative,.35,2.5)*(1.0-.28*braced)
 	if part=="legs":
 		var height:=clampf((point.y-defender.global_position.y)/defender.size_factor,.0,1.5)
-		severity+=(.72-.16*height)*approach*(1.0-braced)
+		# Knocking a leg out from under a body still depends on how much body hits it:
+		# a much lighter runner rocks the leg hard, but one bump rarely fells it alone.
+		var footing:=clampf(.35+.9*sqrt(relative),.35,1.0)
+		severity+=(.72-.16*height)*approach*(1.0-braced)*footing
 	elif part=="arms":
 		severity*=.80
 		loss*=.83
@@ -3095,6 +3110,9 @@ func _foot_load(target:Fighter,leg:Dictionary,points:Array[Dictionary]) -> float
 			return lerpf(1.,.70,smoothstep(.14,.64,clearance))
 	return 1.
 
+var slip_under:=false
+var rng_roll:=RandomNumberGenerator.new()
+
 func _swept_trip(slider:Fighter,target:Fighter,parts:Array[Dictionary],skin:Array[Dictionary],old_parts:Array[Dictionary],old_skin:Array[Dictionary],dt:float,axis:Vector2) -> bool:
 	if slider.state!="slide" or slider.special_hit or slider.action_time<.06 or not _can_lose_footing(target): return false
 	var boots:Array[Dictionary]=[]
@@ -3726,6 +3744,13 @@ func _resolve_combat(dt: float, a: Fighter, b: Fighter, ia: Dictionary, ib: Dict
 		track_diver=null
 		pin_clock=0.0
 		return
+	# A much smaller body sliding feet-first passes under the larger one's hip
+	# capsule, so its boots meet the legs instead of the body's outer shell.
+	var slipping:=(a.state=="slide" and a.size_factor<.6*b.size_factor) or (b.state=="slide" and b.size_factor<.6*a.size_factor)
+	if slipping!=slip_under:
+		slip_under=slipping
+		if slipping: a.add_collision_exception_with(b)
+		else: a.remove_collision_exception_with(b)
 	if (b.grounded_target() and not a.grounded_target()) or (a.grounded_target() and not b.grounded_target()):
 		var standing:=a if b.grounded_target() else b
 		var prone:=b if standing==a else a
