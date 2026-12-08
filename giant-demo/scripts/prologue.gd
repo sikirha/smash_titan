@@ -37,6 +37,7 @@ func crash(game) -> void:
 	var player=game.fighters[0]
 	crater=player.global_position
 	crater.y=0.
+	game.hud.valley_map.crater=Vector2(crater.x,crater.z)
 	var lost:float=maxf(0.,player.mass-CRASH_MASS)
 	player.mass=CRASH_MASS
 	player.refresh_size()

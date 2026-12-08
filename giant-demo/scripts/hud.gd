@@ -35,14 +35,21 @@ static func mass_units(kg:float) -> String:
 
 class HuntMap extends Control:
 	var bodies:Array=[]
+	var story:=false
+	var crater:=Vector2.ZERO
 	func point(xz:Vector2) -> Vector2:
 		return Vector2(4.0+(xz.x+17.0)/34.0*(size.x-8.0),4.0+(xz.y+12.0)/24.0*(size.y-8.0))
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO,size),Color("#1d3530"))
-		var zone:=Rect2(point(Hunt.TERRITORY.position),point(Hunt.TERRITORY.end)-point(Hunt.TERRITORY.position))
-		draw_rect(zone,Color("#684638"))
-		draw_rect(zone,Color("#d99768"),false,1.0)
-		var supply:=point(Hunt.SUPPLY_CENTER)
+		if story:
+			# Crash site: the alien shards to regrow from.
+			draw_circle(point(crater),5.,Color("#7fd8ee"))
+			draw_arc(point(crater),7.,0.,TAU,24,Color("#d6f6ff"),1.,true)
+		else:
+			var zone:=Rect2(point(Hunt.TERRITORY.position),point(Hunt.TERRITORY.end)-point(Hunt.TERRITORY.position))
+			draw_rect(zone,Color("#684638"))
+			draw_rect(zone,Color("#d99768"),false,1.0)
+		var supply:=point(Hunt.SUPPLY_CENTER if not story else crater)
 		draw_circle(supply,5.,Color("#ffd778"))
 		draw_arc(supply,7.,0.,TAU,24,Color("#ffedaf"),1.,true)
 		for i in bodies.size():
@@ -507,6 +514,7 @@ var menu_place: Label
 var map_box: PanelContainer
 var valley_map: HuntMap
 var hunt_goal: Label
+var map_caption: Label
 var prop_hint: Label
 const FRAME_SETTINGS_PATH := "user://display.cfg"
 const FRAME_LIMITS := [30,60]
@@ -633,7 +641,8 @@ func _ready() -> void:
 	footer.add_child(label_for("좌클릭 손　 우클릭 발　 스페이스 제동　 E 점프　 Q 수그리기　 R 붙잡기·제압",14,SUB))
 	map_box=attach_box(ui,Vector2(1,1),Vector2(-233,-183),215)
 	var chart:=column(map_box,4)
-	chart.add_child(label_for("서쪽 금빛 점 · 질량 보급",14,GOLD))
+	map_caption=label_for("서쪽 금빛 점 · 질량 보급",14,GOLD)
+	chart.add_child(map_caption)
 	valley_map=HuntMap.new()
 	valley_map.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	valley_map.custom_minimum_size=Vector2(188,94)
@@ -1151,6 +1160,8 @@ func refresh_growth() -> void:
 
 func hunt_readout(player,hunt,story_goal:="") -> void:
 	if not valley_map.bodies.is_empty(): valley_map.queue_redraw()
+	valley_map.story=hunt.story
+	map_caption.text="하늘색 점 · 추락 지점의 외계 파편" if hunt.story else "서쪽 금빛 점 · 질량 보급"
 	if hunt.story:
 		hunt_goal.text=story_goal
 		growth_line.text=growth_totals_text()

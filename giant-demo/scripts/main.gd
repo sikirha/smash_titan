@@ -834,6 +834,7 @@ func build_round() -> void:
 	freeze_left = 0
 	camera_jolt = Vector2.ZERO
 	camera.size = 8.7+camera_bias
+	if arena.has_method("show_crater"): arena.show_crater(fighters[0].position,trial==Hunt.MODE and hunt.story)
 	if trial==Hunt.MODE:
 		focus_point=fighters[0].position+Vector3(1.0,.55,-.4)
 		camera.size=growth_view(fighters[0].size_factor)+camera_bias

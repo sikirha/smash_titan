@@ -356,7 +356,7 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 		var stone:=MeshInstance3D.new()
 		stone.mesh=wood_mesh if material=="wood" else rubble_meshes[i%rubble_meshes.size()]
 		var size:=rng.randf_range(.76,.96) if count>3 else rng.randf_range(.59,.79)
-		stone.scale=Vector3(size*1.12,size*.90,size)
+		stone.scale=Vector3(size*1.12,size*.90,size)*(.6 if material=="wood" else 1.)
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)
 		add_child(stone)
