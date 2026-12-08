@@ -149,6 +149,10 @@ func setup_species(kind:String) -> void:
 		"rex":
 			dorsal=Color("#735037"); flank=Color("#a8784a"); ventral=Color("#debb82"); marking=Color("#392f24")
 			rest_height=1.56; girth=1.23; skull_width=.39; snout_length=.89; neck_len=.68; hip_spacing=.41
+		"repenomamus":
+			# A badger-sized Cretaceous mammal: low, round, furred, four-legged.
+			dorsal=Color("#5e4c3b"); flank=Color("#8a735b"); ventral=Color("#cdb699"); marking=Color("#2f261e")
+			rest_height=.74; girth=1.08; skull_width=.21; snout_length=.36; neck_len=.30; hip_spacing=.22
 		"compsognathus":
 			# Slight, long-tailed and olive with dark back stripes.
 			dorsal=Color("#4f5a2c"); flank=Color("#8c9a52"); ventral=Color("#e2d9a4"); marking=Color("#2b2a1c")
@@ -212,9 +216,30 @@ func show_grip_joint(id:String,can_reach:bool) -> void:
 		hover_skin.emission_energy_multiplier=.34
 		hover_skin.roughness=.84
 
+func mammal() -> bool:
+	return species=="repenomamus"
+
 func _build_trunk() -> void:
 	var g:=girth
 	var s:=BodySurface.new()
+	if mammal():
+		# Short barrel body. Pale tufts break up the fur instead of scutes.
+		s.loft([Vector4(-.66,.10,.16*g,.15*g),Vector4(-.52,.14,.38*g,.36*g),
+			Vector4(-.26,.18,.50*g,.47*g),Vector4(.05,.17,.52*g,.48*g),
+			Vector4(.32,.15,.45*g,.43*g),Vector4(.50,.18,.32*g,.33*g),Vector4(.60,.22,.22*g,.25*g)],dorsal,ventral,12,false)
+		for i in 14:
+			var z:=-.55+i*.08
+			var x:=(.18 if i%2 else -.18)*g
+			s.limb(Vector3(x,.17+.40*g,z),Vector3(x*1.2,.21+.42*g,z-.06),.035,.004,flank.lightened(.12),1.2,4)
+		_attach(trunk,s)
+		_anchor("hips","torso",trunk,Vector3(0,.12,-.36),.43*g)
+		_anchor("chest","torso",trunk,Vector3(0,.16,.30),.44*g)
+		_anchor("abdomen","torso",trunk,Vector3(0,.06,-.02),.42*g)
+		_anchor("back","torso",trunk,Vector3(0,.15+.28*g,-.10),.205*g,true)
+		for i in 2:
+			var side:=-1.0 if i==0 else 1.0
+			_anchor(("left_" if i==0 else "right_")+"ribs","torso",trunk,Vector3(side*.30*g,.13,.12),.24*g)
+		return
 	s.loft([Vector4(-1.02,.12,.16*g,.14*g),Vector4(-.78,.15,.34*g,.32*g),
 		Vector4(-.48,.18,.46*g,.44*g),Vector4(-.16,.17,.51*g,.49*g),
 		Vector4(.14,.12,.50*g,.50*g),Vector4(.47,.13,.46*g,.47*g),
@@ -235,7 +260,7 @@ func _build_trunk() -> void:
 
 func _build_head() -> void:
 	var g:=girth
-	_joint(trunk,throat,Vector3(0,.20,.59))
+	_joint(trunk,throat,Vector3(0,.20,.46 if mammal() else .59))
 	var s:=BodySurface.new()
 	s.loft([Vector4(-.12,.02,.37*g,.37*g),Vector4(.12,.10,.31*g,.34*g),
 		Vector4(.33,.26,.23*g,.30*g),Vector4(neck_len,.43,.22*g,.26*g)],dorsal,ventral)
@@ -258,6 +283,13 @@ func _build_head() -> void:
 		head.lentil(Vector3(eye_x+side*.014,deep*.60,.055),Vector3(.023,deep*.16,.050),eye)
 		head.lentil(Vector3(eye_x+side*.031,deep*.61,.064),Vector3(.013,deep*.145,.017),Color("#26251e"))
 		head.lentil(Vector3(side*w*.70,.11,l*.79),Vector3(.024,.041,.058),Color("#493c30"))
+		if mammal():
+			# Round ears, whiskers and a pink nose instead of brow ridges.
+			head.lentil(Vector3(side*w*.72,deep*1.05,-.10),Vector3(.03,.10,.085),dorsal)
+			head.lentil(Vector3(side*w*.74,deep*1.04,-.085),Vector3(.018,.075,.06),Color("#c99a8c"))
+			for k in 3:
+				head.limb(Vector3(side*w*.55,.07,l*.86),Vector3(side*(w*.55+.28),.06+.04*(k-1),l*.86+.05*(k-1)),.006,.002,Color("#e7dccb"),1.,3)
+			continue
 		head.limb(Vector3(side*w*.92,deep*.85,-.04),Vector3(side*w*.83,deep*.75,.23),deep*.20,deep*.12,dorsal)
 		if species=="dilophosaurus":
 			var cx:=side*w*.59
@@ -272,6 +304,11 @@ func _build_head() -> void:
 			var height:=lerpf(deep*.18,-.015,1.0-along)-.042
 			var x:=side*w*lerpf(.80,.61,along)
 			head.limb(Vector3(x,height,z),Vector3(x*.98,height-(.112 if species=="rex" else .070)*(1.-.27*along),z+.015),.031 if species=="rex" else .020,.002,bone_color,1.20,5)
+	if mammal():
+		head.lentil(Vector3(0,.075,l+.03),Vector3(.045,.035,.03),Color("#d98a86"))
+		# Gnawing incisors.
+		for side:float in [-1.,1.]:
+			head.limb(Vector3(side*.016,.0,l-.01),Vector3(side*.016,-.075,l+.005),.014,.01,Color("#f0d79a"),1.,4)
 	_attach(skull,head)
 	_joint(skull,mandible,Vector3(0,-deep*.36,-.045))
 	var jaw:=BodySurface.new()
@@ -291,13 +328,22 @@ func _build_tail() -> void:
 	var slender:=species!="rex"
 	var spans:=[.62,.54,.51,.50] if slender else [.77,.70,.65,.55]
 	var radii:=[.33*girth,.25*girth,.17*girth,.087*girth,.014]
+	var tail_skin:=dorsal
+	var tail_belly:=ventral
+	if mammal():
+		# A long, scaly, almost naked tail.
+		start=Vector3(0,.13,-.62)
+		spans=[.42,.42,.40,.38]
+		radii=[.10*girth,.075*girth,.055*girth,.034*girth,.008]
+		tail_skin=Color("#b98f80")
+		tail_belly=Color("#d1ab9b")
 	for j in spans.size():
 		var part:=_joint(parent,Node3D.new(),start)
 		var length:float=spans[j]
 		var r:float=radii[j]
 		var end:float=radii[j+1]
 		var s:=BodySurface.new()
-		s.loft([Vector4(-length,0,end,end*.77),Vector4(-length*.67,.009,lerpf(r,end,.66),lerpf(r,end,.66)*.82),Vector4(-length*.34,0,lerpf(r,end,.31),lerpf(r,end,.31)*.89),Vector4(.015,0,r,r*.90)],dorsal,ventral,9,true)
+		s.loft([Vector4(-length,0,end,end*.77),Vector4(-length*.67,.009,lerpf(r,end,.66),lerpf(r,end,.66)*.82),Vector4(-length*.34,0,lerpf(r,end,.31),lerpf(r,end,.31)*.89),Vector4(.015,0,r,r*.90)],tail_skin,tail_belly,9,true)
 		if species=="raptor" and j>=2:
 			for side:float in [-1.,1.]:
 				for i in 3:
@@ -327,7 +373,7 @@ func _build_limbs(i:int) -> void:
 		tissue.limb(Vector3.DOWN*.38,Vector3.DOWN,top*(1.17 if j==0 else .99),end,flank,1.15)
 		_attach([hip,knee,hock][j],tissue)
 	var toes:=BodySurface.new()
-	var foot_len:=.68 if species=="rex" else .43
+	var foot_len:=.68 if species=="rex" else (.30 if mammal() else .43)
 	toes.lentil(Vector3(0,.035,.054),Vector3(.122*g,.065*g,.174*g),flank)
 	for digit in 3:
 		var lateral:float=(digit-1)*.16*g
@@ -340,14 +386,16 @@ func _build_limbs(i:int) -> void:
 		toes.limb(Vector3(-side*.068,.075,.10),Vector3(-side*.15,.23,.19),.061,.038,nail)
 		toes.limb(Vector3(-side*.15,.23,.19),Vector3(-side*.16,.17,.27),.039,.001,nail)
 	_attach(foot,toes)
-	var shoulder:=_joint(trunk,Node3D.new(),Vector3(side*.35*g,-.006,.59))
-	var elbow:=_joint(shoulder,Node3D.new(),Vector3(side*.038,-.24,-.036))
+	var shoulder:=_joint(trunk,Node3D.new(),Vector3(side*.28*g,-.02,.34) if mammal() else Vector3(side*.35*g,-.006,.59))
+	# Mammal forelegs reach the ground and walk; theropod arms stay folded.
+	var elbow:=_joint(shoulder,Node3D.new(),Vector3(side*.02,-.38,-.05) if mammal() else Vector3(side*.038,-.24,-.036))
 	arms.append(shoulder); wrists.append(elbow)
 	var upper:=BodySurface.new()
 	upper.limb(Vector3.ZERO,elbow.position,.096*g,.068*g,flank)
 	_attach(shoulder,upper)
 	var fore:=BodySurface.new()
 	var palm:=Vector3(side*.015,-.12,.26 if species!="rex" else .18)
+	if mammal(): palm=Vector3(0,-.33,.09)
 	fore.limb(Vector3.ZERO,palm,.072*g,.045*g,ventral.darkened(.16))
 	fore.lentil(palm+Vector3(0,-.015,.04),Vector3(.075*g,.035*g,.076),flank)
 	for digit in (2 if species=="rex" else 3):
@@ -586,7 +634,11 @@ func sync(dt:float,f) -> void:
 			tail[i].rotation.x-=.025*tension
 	for i in 2:
 		var side:=-1.0 if i==0 else 1.0
-		arms[i].rotation=Vector3(-.12+side*.19*sin(phase)*stride_weight-down*.31,side*.09,side*(.15+down*.32))
+		if mammal():
+			# Diagonal gait: each foreleg moves with the opposite hind leg.
+			arms[i].rotation=Vector3(-side*.55*sin(phase)*stride_weight-down*.9,0.,side*down*.45)
+		else:
+			arms[i].rotation=Vector3(-.12+side*.19*sin(phase)*stride_weight-down*.31,side*.09,side*(.15+down*.32))
 		arms[i].rotation.z+=side*maxf(0.,side*seat_lean.x)*.65
 		arms[i].rotation.x-=local_drag.y*.32
 		arms[i].rotation.z+=local_drag.x*.21
