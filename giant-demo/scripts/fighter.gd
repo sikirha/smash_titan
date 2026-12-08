@@ -28,6 +28,7 @@ const DUEL_SLIDE_RISE := 2.30
 const BRAKE_DECELERATION := 7.8
 const FULL_SPEED_TIME = 3.65
 const BALANCE_LIMIT = 1.0
+const BALANCE_DAMPING := 1.55
 const HELD_STUN_RATE := .45
 const CHARGE_SPEED := 5.1
 const CHARGE_EXIT_SPEED := 4.4
@@ -825,7 +826,9 @@ func balance_step(dt: float, intent: Dictionary) -> void:
 	if state=="shove" and move_speed > 0.2:
 		target += facing * 0.06
 	var rate := (5.6 + 3.6 * brace_amount) / maxf(0.5, upper_ratio / 0.57)
-	tilt_velocity += ((target - lean) * rate - tilt_velocity * (2.85 + brace_amount)) * dt
+	# Lightly damped: a struck body rocks past upright a few times while the
+	# stance fights it, instead of settling in one smooth return.
+	tilt_velocity += ((target - lean) * rate - tilt_velocity * (BALANCE_DAMPING + 1.6 * brace_amount)) * dt
 	lean += tilt_velocity * dt
 	if state != "stagger":
 		return
