@@ -1,0 +1,15 @@
+**/.godot/
+**/*.uid
+giant-demo-windows/GiantArena.exe
+giant-demo-windows/play.log
+giant-demo-windows/*.tmp
+giant-demo-windows/*.log
+giant-demo-windows/*.previous-pack
+giant-demo-windows/*.gif
+giant-demo-windows/*.webm
+vector-ascent/
+export_templates/
+feature_profiles/
+script_templates/
+text_editor_themes/
+vector-ascent-deploy.tar.gz
