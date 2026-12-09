@@ -142,7 +142,9 @@ func run() -> void:
 	player.state="idle"
 	step(1)
 	check(player.mass>before_food,"a piece lying just beside the tiny giant is absorbed")
-	player.mass=before_food
+	# Pieces knocked off the rat can still be eaten; check notice at a mass
+	# clearly under its threshold.
+	player.mass=minf(before_food,rat.mass*.1)
 	place(rat,Vector3(1.3,0,0),player)
 	player.state="idle"
 	g.hunt.alerted_until[rat_i]=0.
