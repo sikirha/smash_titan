@@ -1205,6 +1205,12 @@ func sync(dt: float, f) -> void:
 		bend+=.16*stun_pose
 		spread_roll+=wobble*.09
 		sway+=wobble*.028
+	var dizzy:float=f.dizzy_amount
+	if dizzy>.01 and not down:
+		# Dazed: the body reels in slow circles under a head shaking side to side.
+		spread_roll+=sin(clock*2.6)*.14*dizzy
+		sway+=sin(clock*2.6)*.05*dizzy
+		bend+=(.12+.05*cos(clock*2.6))*dizzy
 	if punching:
 		var draw:=smoothstep(0,.09,attack_time)*(1.-smoothstep(.10,.255,attack_time))
 		var cross:=smoothstep(.10,.255,attack_time)*(1.-smoothstep(.29,.52,attack_time))
@@ -1441,6 +1447,8 @@ func sync(dt: float, f) -> void:
 	var neck_target:=Vector3(neck_pitch+impact*hit_dir.dot(facing)*.22,-torso_yaw*(.53+charge_pose*.24),spread_roll*-.23)
 	if stun_pose>.001 and not down:
 		neck_target+=Vector3(.19+.07*sin(clock*3.8),.12*sin(clock*4.5),.11*cos(clock*3.8))*stun_pose
+	if f.dizzy_amount>.01 and not down:
+		neck_target+=Vector3(.10+.06*sin(clock*3.1),sin(clock*7.5)*.85,sin(clock*7.5+.7)*.22)*f.dizzy_amount
 	if joint=="head": neck_target+=Vector3(local_blow.z*.53+local_blow.y*.21,f.contact_twist*.48,-local_blow.x*.53)*reaction
 	neck.rotation=neck.rotation.lerp(neck_target,blend)
 	jaw.rotation.x=.80*open_jaw

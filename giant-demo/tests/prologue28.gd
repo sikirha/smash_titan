@@ -55,8 +55,8 @@ func run() -> void:
 	check(compy>0 and g.models[compy].species=="compsognathus","compsognathus uses its own build")
 	var before:float=player.mass
 	step(1)
-	check(is_equal_approx(player.mass,before) and g.prologue.phase=="ambush" and player.state in ["down","rise"],"the giant lands knocked down without losing mass to the fall")
-	check(g.hunt.forced_until[rat_i]>g.elapsed,"the rat is set on the fallen giant")
+	check(is_equal_approx(player.mass,before) and g.prologue.phase=="lying" and player.state in ["down","rise"],"the giant lands knocked down without losing mass to the fall")
+	check(g.hunt.forced_until[rat_i]<=g.elapsed,"the rat waits until the giant has come round")
 	check(g.field.rubble.filter(func(p): return p.supply).is_empty(),"no regular supply pile in the prologue")
 
 	# Fruit is worth much less here than in the regular valley.
@@ -105,18 +105,14 @@ func run() -> void:
 	check(g.growth_view(player.size_factor)<4.,"the camera frames the tiny giant up close")
 	check(player.TOP_SPEED*player.speed_scale>player.slide_min_speed() and player.TOP_SPEED*player.speed_scale>player.charge_speed(),"a 10 cm giant at full run can slide and shoulder-charge")
 
-	# Hands-off run: the rat beats the giant small, then loses interest.
-	var lowest:=INF
-	var bites:=0
+	# Hands-off run: the rat rams the giant small, then loses interest.
 	g.keys[&"brake"]=true
 	for i in 60*40:
 		step(1)
-		lowest=minf(lowest,player.mass)
-		if rat.state in ["punch","stomp"] and rat.state!=rat.previous_state: bites+=1
 		if g.prologue.phase=="forage": break
 	g.keys.erase(&"brake")
-	print("AMBUSH lowest=%.2f bites=%d phase=%s t=%.1f" % [lowest,bites,g.prologue.phase,g.prologue.clock])
-	check(bites>0 and g.prologue.phase=="forage" and player.mass<rat.mass*.12 and not player.eliminated(),"the rat beats the giant below its notice without killing it")
+	print("AMBUSH mass=%.2f phase=%s t=%.1f" % [player.mass,g.prologue.phase,g.prologue.clock])
+	check(g.prologue.phase=="forage" and player.mass<rat.mass*.12 and not player.eliminated(),"the rat's ram leaves the giant below its notice without killing it")
 	var dropped:=0.
 	for d in g.drops:
 		if d.owner==player: dropped+=d.amount
