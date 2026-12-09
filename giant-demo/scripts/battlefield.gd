@@ -285,6 +285,25 @@ func make_wood_mesh() -> ArrayMesh:
 	builder.generate_normals()
 	return builder.commit()
 
+# A pulsing additive shell drawn around collectable pieces so they read on any ground.
+static var _pickup_glow:ShaderMaterial
+
+static func pickup_glow() -> ShaderMaterial:
+	if _pickup_glow==null:
+		var shader:=Shader.new()
+		shader.code="""shader_type spatial;
+render_mode unshaded, cull_front, blend_mix, depth_draw_never;
+uniform vec4 tint : source_color = vec4(1.0, 0.78, 0.18, 1.0);
+void vertex() { VERTEX *= 1.13; }
+void fragment() {
+	float pulse = 0.5 + 0.5 * sin(TIME * 6.5);
+	ALBEDO = mix(tint.rgb, vec3(1.0, 0.97, 0.8), pulse * 0.6);
+	ALPHA = 0.55 + 0.4 * pulse;
+}"""
+		_pickup_glow=ShaderMaterial.new()
+		_pickup_glow.shader=shader
+	return _pickup_glow
+
 # Scale that makes a mesh hold the real volume of `kg` at `density`, given the
 # fraction of its bounding box it fills. One world unit is .166 m.
 static func real_volume_scale(mesh:Mesh, kg:float, density:float, fill:=.5) -> float:
@@ -377,6 +396,7 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 			var share_kg:=amount/count
 			var shape:=pow(absf(stone.scale.x*stone.scale.y*stone.scale.z),1./3.)
 			stone.scale*=real_volume_scale(stone.mesh,share_kg,600. if material=="wood" else 2600.)/maxf(.01,shape)
+		stone.material_overlay=pickup_glow()
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)
 		add_child(stone)

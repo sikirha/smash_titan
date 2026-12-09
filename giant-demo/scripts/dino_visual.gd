@@ -98,6 +98,8 @@ var balance_struggle:=0.
 # The drawn lean trails the body's balance state slightly, so a blow that jolts
 # the lean in one tick still reads as the body being thrown, not teleported.
 var shown_lean:=Vector2.ZERO
+# How hard a pinned body is thrashing under its rider (0..1).
+var thrash:=0.
 var swing_drag:=Vector2.ZERO
 var buck_pose:=Vector3.ZERO
 var buck_exposed_side:=1.
@@ -587,6 +589,14 @@ func sync(dt:float,f) -> void:
 	trunk.position.x+=lean_side*.10
 	trunk.position.z+=lean_ahead*.08
 	trunk.position.y-=balance_struggle*.05
+	# Pinned on its side: each heave rolls the body against the rider while the
+	# legs kick and the tail lashes.
+	var pinned_under:bool=down>.1 and is_instance_valid(host_link) and host_link.partner==f and host_link.connection=="mount"
+	var heave_dir:Vector2=host_link.buck_pose if pinned_under else Vector2.ZERO
+	thrash=lerpf(thrash,clampf(heave_dir.length()*1.4,0.,1.) if pinned_under else 0.,1.-exp(-dt*10.))
+	trunk.rotation.z+=heave_dir.dot(right)*.42*down
+	trunk.rotation.x+=heave_dir.dot(facing)*.18*down
+	trunk.position.y+=thrash*.10*absf(sin(clock*9.))
 	trunk.position.y-=low_bite*.25
 	trunk.position.z+=low_bite*.21
 	trunk.rotation.x+=low_bite*.26
@@ -634,7 +644,7 @@ func sync(dt:float,f) -> void:
 		tail[i].rotation.y-=twist*(.25+.20*buck_tail_load)/(1.+.45*i)
 		tail[i].rotation.x+=(load*.13-thrust*.12)/(1.+.35*i)
 		tail[i].rotation.x-=lean_ahead*.22/(1.+.3*i)
-		tail[i].rotation.y+=lean_side*.32/(1.+.3*i)+sin(clock*8.-i*.9)*.10*balance_struggle
+		tail[i].rotation.y+=lean_side*.32/(1.+.3*i)+sin(clock*8.-i*.9)*.10*balance_struggle+sin(clock*11.-i*.8)*.22*thrash
 		if species=="rex":
 			# The base stays above the hips; the flexible outer segments
 			# trail within arm's reach of a small fighter at ground level.
@@ -716,6 +726,10 @@ func _pose_leg(i:int,phase:float,speed:float,down:float,f,drag:Vector2,buck_lift
 		var tip:=Vector2(shown_lean.dot(right),shown_lean.dot(f.facing))
 		var catching:=(1. if side*tip.x>=0. else .35)*standing
 		local+=Vector3(tip.x,0.,tip.y)*.55*balance_struggle*catching+Vector3(0,.10*balance_struggle*catching*maxf(0.,sin(clock*9.+side)),0)
+	if thrash>.02:
+		# Kicking at the air while pinned.
+		var kick:=sin(clock*13.+side*1.9)
+		local+=Vector3(side*.10*kick,.22*maxf(0.,kick),.18*kick)*thrash*down
 	var desired:=scaled.to_global(local)
 	var walking:bool=buck_lift<.015 and down<.05 and f.state in ["run","idle","brake","brace"] and stride_weight>.12
 	var contact:bool=walking and swing<=0.
