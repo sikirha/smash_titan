@@ -62,6 +62,8 @@ var focus:=Vector3.ZERO
 var focus_radius:=4.
 # Minimum collider height, kept above the giant's capsule radius.
 var collider_floor:=.8
+# Mass of the body breaking things (the giant), set by the city each step.
+var heft_reference:=0.
 var live_clock:=0.
 var view_clock:=0.
 var pending_release:Array=[]
@@ -427,7 +429,7 @@ func _take_block() -> Node:
 	if block==null:
 		block=Block.new()
 		add_child(block)
-		block.chipped.connect(func(point,direction,power): structure_feedback.emit(point,direction,power))
+		block.chipped.connect(func(point,direction,power): structure_feedback.emit(point,direction,power*heft(block.reward)))
 		block.worn.connect(_block_worn)
 	structures.append(block)
 	return block
@@ -449,6 +451,13 @@ func _release_block(block:Node) -> void:
 		_set_instance(block.index,_upright(block.index),true)
 	block.release()
 	pool.append(block)
+
+# How hard breaking a building of this mass feels to the giant. A house is a
+# speck under a 100 kg giant, so it gets no hit-stop or jolt to speak of;
+# only towers near the giant's own scale stop the frame.
+func heft(building_mass_value:float) -> float:
+	if heft_reference<=0.: return 1.
+	return clampf(sqrt(building_mass_value/heft_reference)*4.,.15,1.4)
 
 func activate_around(center:Vector3,radius:float) -> void:
 	for i in buildings_near(center,radius): _activate(i)

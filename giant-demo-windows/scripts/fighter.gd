@@ -125,6 +125,8 @@ var contact_world := Vector3.ZERO
 var contact_direction := Vector3.ZERO
 var contact_strength := 0.0
 var contact_twist := 0.0
+# 0..1 while the giant thrashes against cables and nets (set by the city).
+var thrash_amount := 0.0
 var contact_age := 100.0
 var contact_yaw_speed := 0.0
 var foot_phase := TAU*.16

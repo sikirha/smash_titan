@@ -85,6 +85,7 @@ func clear() -> void:
 	thrash_cool=0.
 	previous_joints.clear()
 	was_down=false
+	if is_instance_valid(player): player.thrash_amount=0.
 	if fx!=null: fx.clear()
 	active=false
 
@@ -166,18 +167,64 @@ func spawn_tank(at:Vector2) -> Dictionary:
 	units.append(u)
 	return u
 
+# Helicopter parts are built on first use so the other modes keep exactly
+# the resources (and physics/render ids) they had before.
+func _heli_assets() -> void:
+	if meshes.has("heli_cabin"): return
+	var s:=VIS
+	var extra:={"heli_cabin":_box(Vector3(.062,.04,.036)*s),"heli_engine":_box(Vector3(.05,.016,.03)*s),"heli_boom":_box(Vector3(.10,.011,.011)*s),
+		"heli_fin":_box(Vector3(.022,.034,.004)*s),"heli_stab":_box(Vector3(.014,.003,.04)*s),"heli_blade":_box(Vector3(.175,.002,.009)*s),
+		"heli_mast":_box(Vector3(.006,.014,.006)*s),"heli_tail_rotor":_box(Vector3(.004,.034,.004)*s),"heli_skid":_box(Vector3(.075,.004,.004)*s),
+		"heli_strut":_box(Vector3(.004,.016,.004)*s),"heli_wing":_box(Vector3(.022,.004,.07)*s),"heli_pod":_box(Vector3(.034,.009,.009)*s),
+		"rotor_disc":CylinderMesh.new()}
+	meshes.merge(extra)
+	var disc:CylinderMesh=meshes.rotor_disc
+	disc.top_radius=.175*s
+	disc.bottom_radius=.175*s
+	disc.height=.001*s
+	disc.radial_segments=20
+	disc.rings=1
+	var blur:=_mat(Color(.12,.13,.12,.22),true)
+	blur.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	blur.cull_mode=BaseMaterial3D.CULL_DISABLED
+	mats["rotor_blur"]=blur
+	mats["heli_dark"]=_mat(Color("343f37"))
+
 func spawn_heli(at:Vector3,role:String) -> Dictionary:
+	_heli_assets()
 	var node:=Node3D.new()
 	add_child(node)
-	_part(node,"heli_body","heli")
-	_part(node,"heli_nose","glass",Vector3(.055*VIS,-.004*VIS,0))
-	_part(node,"tail","heli",Vector3(-.085*VIS,.008*VIS,0))
-	var rotor:=_part(node,"rotor","rotor",Vector3(0,.03*VIS,0))
-	var rotor2:=_part(node,"rotor","rotor",Vector3(0,.03*VIS,0))
-	rotor2.rotation.y=PI*.5
-	var u:={"kind":"heli","node":node,"rotors":[rotor,rotor2],"pos":at,"vel":Vector3.ZERO,"hp":1.,"state":"fly","role":role,
-		"cool":rng.randf_range(2.,4.5),"radius":.06*VIS,"orbit":rng.randf()*TAU,"ring":rng.randf_range(3.,5.5),"alt":rng.randf_range(.75,1.25),
-		"spin":0.,"yaw":0.,"tethered":false}
+	var airframe:=Node3D.new()
+	node.add_child(airframe)
+	var k:=VIS
+	_part(airframe,"heli_cabin","heli")
+	_part(airframe,"heli_nose","glass",Vector3(.042*k,.006*k,0)).scale=Vector3(1.,.8,.85)
+	_part(airframe,"heli_engine","heli_dark",Vector3(-.008*k,.027*k,0))
+	_part(airframe,"heli_boom","heli",Vector3(-.075*k,.008*k,0))
+	_part(airframe,"heli_fin","heli",Vector3(-.122*k,.024*k,0))
+	_part(airframe,"heli_stab","heli_dark",Vector3(-.112*k,.010*k,0))
+	_part(airframe,"heli_mast","heli_dark",Vector3(0,.040*k,0))
+	for side in [-1.,1.]:
+		_part(airframe,"heli_skid","heli_dark",Vector3(.002*k,-.036*k,side*.022*k))
+		_part(airframe,"heli_strut","heli_dark",Vector3(.018*k,-.027*k,side*.02*k))
+		_part(airframe,"heli_strut","heli_dark",Vector3(-.016*k,-.027*k,side*.02*k))
+		_part(airframe,"heli_wing","heli_dark",Vector3(-.004*k,-.004*k,side*.042*k))
+		_part(airframe,"heli_pod","heli_dark",Vector3(.000*k,-.011*k,side*.066*k))
+	var hub:=Node3D.new()
+	hub.position=Vector3(0,.048*k,0)
+	airframe.add_child(hub)
+	for b in 4:
+		var blade:=_part(hub,"heli_blade","rotor")
+		blade.rotation.y=PI*.25*b
+	_part(hub,"rotor_disc","rotor_blur")
+	var tail_hub:=Node3D.new()
+	tail_hub.position=Vector3(-.124*k,.030*k,.006*k)
+	airframe.add_child(tail_hub)
+	_part(tail_hub,"heli_tail_rotor","rotor")
+	_part(tail_hub,"heli_tail_rotor","rotor").rotation.x=PI*.5
+	var u:={"kind":"heli","node":node,"airframe":airframe,"rotors":[hub],"tail_rotor":tail_hub,"pos":at,"vel":Vector3.ZERO,"hp":1.,"state":"fly","role":role,
+		"cool":rng.randf_range(2.,4.5),"radius":.07*VIS,"orbit":rng.randf()*TAU,"ring":rng.randf_range(3.,5.5),"alt":rng.randf_range(.75,1.25),
+		"spin":0.,"yaw":0.,"heading":0.,"tethered":false,"stall":0.,"accel":Vector3.ZERO}
 	node.position=at
 	units.append(u)
 	return u
@@ -352,7 +399,7 @@ func throw_held(aim:Vector3) -> void:
 
 func thrash() -> bool:
 	if player.eliminated() or thrash_cool>0.: return false
-	thrash_left=.9
+	thrash_left=1.2
 	thrash_pulse=0.
 	thrash_cool=1.5
 	if tethers.is_empty(): game.hud.say("몸부림!",.8)
@@ -415,6 +462,8 @@ func hit_giant(hit:Dictionary,dir:Vector3,kind:String) -> void:
 func step(dt:float) -> void:
 	if not active or player==null: return
 	clock+=dt
+	world.heft_reference=player.mass
+	player.thrash_amount=move_toward(player.thrash_amount,1. if thrash_left>0. else 0.,dt*(8. if thrash_left>0. else 3.))
 	if clock>=next_wave: start_wave()
 	thrash_cool=maxf(0.,thrash_cool-dt)
 	snatch_left=maxf(0.,snatch_left-dt)
@@ -438,6 +487,7 @@ func step(dt:float) -> void:
 	_step_units(dt,pose,speeds)
 	_step_shots(dt)
 	_step_tethers(dt)
+	_step_air_collisions()
 	_step_flying(dt)
 	_step_held(dt,pose)
 	_body_fall_crush(pose)
@@ -460,10 +510,8 @@ func _step_thrash(dt:float) -> void:
 		if not j.is_empty(): player.record_joint_contact(arm,j.center,Vector3(side.x,.4,side.y),.7)
 	for n in range(tethers.size()-1,-1,-1):
 		var t:Dictionary=tethers[n]
+		if t.kind!="net": continue
 		t.hp-=1.
-		if is_instance_valid(t.get("heli",{}).get("node")):
-			var h:Dictionary=t.heli
-			h.vel+=Vector3(side.x,0,side.y)*3.5*player.size_factor
 		if t.hp<=0.: _snap(n,true)
 
 func _snap(n:int,yank:bool) -> void:
@@ -474,10 +522,12 @@ func _snap(n:int,yank:bool) -> void:
 	if not h.is_empty():
 		h.tethered=false
 		h.cool=rng.randf_range(3.,6.)
-		if yank and h.state=="fly" and rng.randf()<.55:
-			# The torn cable whips the helicopter out of control.
+		if yank and h.state=="fly":
+			# The torn cable whips the helicopter out of control; it keeps
+			# whatever velocity the whip gave it and tumbles down.
 			h.state="falling"
 			h.spin=rng.randf_range(6.,10.)*(1. if rng.randf()<.5 else -1.)
+			kills.heli=int(kills.get("heli",0))+1
 	if t.kind=="net" and fx!=null and is_instance_valid(t.get("node")):
 		fx.dust(t.node.global_position,Vector2.ZERO,.3,Color("2b2d2b"))
 
@@ -530,36 +580,84 @@ func _step_tank(u:Dictionary,dt:float,me:Vector2,sf:float) -> void:
 	elif u.state=="falling":
 		u.state="dead"
 
+# A helicopter is a heavy machine on a thrust budget: it can only change
+# velocity so fast, tilts its whole airframe into the acceleration it asks
+# for, and loses control for a moment when a cable yanks it harder than that.
+func heli_max_accel(sf:float) -> float:
+	return 3.2*sqrt(sf)
+
 func _step_heli(u:Dictionary,dt:float,me:Vector2,sf:float) -> void:
-	for r in u.rotors: r.rotation.y+=dt*(38. if u.state=="fly" else 12.)
+	for r in u.rotors: r.rotation.y+=dt*(34. if u.state=="fly" else 9.)
+	if is_instance_valid(u.get("tail_rotor")): u.tail_rotor.rotation.z+=dt*(60. if u.state=="fly" else 14.)
 	match u.state:
 		"fly":
-			u.orbit+=dt*(.22 if u.role!="gun" else .35)
+			u.orbit+=dt*(.18 if u.role!="gun" else .26)
 			var ring:float=u.ring*sf
 			var chest_h:float=(1.55+u.alt*.6)*sf
 			var goal:=Vector3(me.x+cos(u.orbit)*ring,chest_h,me.y+sin(u.orbit)*ring)
-			if u.tethered: goal=u.pos+(u.pos-Vector3(me.x,u.pos.y,me.y)).normalized()*.6
-			var want:Vector3=(goal-u.pos).limit_length(6.*sqrt(sf))
-			u.vel=u.vel.lerp(want,1.-exp(-dt*1.6))
+			if u.tethered: goal=u.pos+(u.pos-Vector3(me.x,u.pos.y,me.y)).normalized()*.6*sf
+			var want:Vector3=(goal-u.pos).limit_length(5.*sqrt(sf))
+			# Keep clear of the other machines in the swarm.
+			for other in units:
+				if other==u or other.kind!="heli" or other.state!="fly": continue
+				var gap:Vector3=u.pos-Vector3(other.pos)
+				var room:float=(float(u.radius)+float(other.radius))*2.6
+				if gap.length()<room and gap.length()>.0001: want+=gap.normalized()*(room-gap.length())*4.
+			var accel:=Vector3.ZERO
+			u.stall=maxf(0.,float(u.stall)-dt)
+			if u.stall<=0.:
+				accel=((want-Vector3(u.vel))*1.4).limit_length(heli_max_accel(sf))
+			else:
+				# Out of control: the rotor only partly holds it up.
+				accel=Vector3.DOWN*4.5
+			u.accel=Vector3(u.accel).lerp(accel,1.-exp(-dt*5.))
+			u.vel+=accel*dt
 			u.pos+=u.vel*dt
-			u.pos.y=maxf(u.pos.y,world.height_at(u.pos.x,u.pos.z)+.15)
+			var floor_y:float=world.height_at(u.pos.x,u.pos.z)+.04
+			if u.pos.y<=floor_y:
+				if u.stall>0. or Vector3(u.vel).length()>2.5*sqrt(sf):
+					_crash(u)
+					return
+				u.pos.y=floor_y
+				u.vel.y=maxf(0.,u.vel.y)
 			u.node.position=u.pos
-			var look:=Vector2(me.x-u.pos.x,me.y-u.pos.z)
-			u.node.rotation=Vector3(0,-look.angle(),-clampf(u.vel.length()*.04,0.,.3))
+			_pose_heli(u,dt,me)
 			u.cool-=dt
-			if u.cool<=0. and not player.eliminated():
+			if u.cool<=0. and u.stall<=0. and not player.eliminated():
 				_heli_attack(u,sf)
 		"falling":
 			u.vel.y-=9.*dt
-			u.vel.x*=1.-dt*.5
-			u.vel.z*=1.-dt*.5
+			u.vel.x*=1.-dt*.25
+			u.vel.z*=1.-dt*.25
 			u.pos+=u.vel*dt
 			u.node.position=u.pos
 			u.node.rotate_y(float(u.spin)*dt)
-			u.node.rotation.z=lerpf(u.node.rotation.z,.6,dt*2.)
+			if is_instance_valid(u.get("airframe")):
+				u.airframe.rotation.z=lerpf(u.airframe.rotation.z,.9,dt*2.)
+				u.airframe.rotation.x+=dt*float(u.spin)*.15
 			if rng.randf()<.5: fx.smoke(u.pos,.07*sf,Color("3a3533"))
 			if u.pos.y<=world.height_at(u.pos.x,u.pos.z)+.02:
 				_crash(u)
+
+# Nose toward the giant, airframe pitched and rolled into the acceleration,
+# plus a wobble while it is out of control.
+func _pose_heli(u:Dictionary,dt:float,me:Vector2) -> void:
+	var look:=Vector2(me.x-u.pos.x,me.y-u.pos.z)
+	if Vector3(u.vel).length()>1.5 and float(u.stall)<=0. and not u.tethered:
+		look=look.lerp(Vector2(u.vel.x,u.vel.z),.35)
+	var target:=-look.angle()
+	u.heading=lerp_angle(float(u.heading),target,1.-exp(-dt*(1.2 if u.stall<=0. else .3)))
+	u.node.rotation=Vector3(0,u.heading,0)
+	if not is_instance_valid(u.get("airframe")): return
+	var local:Vector3=u.node.global_basis.inverse()*Vector3(u.accel)
+	var sf:float=player.size_factor
+	var tilt:=heli_max_accel(sf)
+	var pitch:=-clampf(local.x/tilt,-1.,1.)*.42
+	var roll:=clampf(local.z/tilt,-1.,1.)*.42
+	if u.stall>0.:
+		pitch+=sin(clock*9.+float(u.orbit))*.5*minf(1.,float(u.stall))
+		roll+=cos(clock*7.)*.6*minf(1.,float(u.stall))
+	u.airframe.rotation=u.airframe.rotation.lerp(Vector3(roll,0,pitch),1.-exp(-dt*6.))
 
 func _heli_attack(u:Dictionary,sf:float) -> void:
 	var dist:float=u.pos.distance_to(player.global_position+Vector3.UP*1.6*sf)
@@ -752,6 +850,28 @@ func _shot_hits(s:Dictionary,hit:Dictionary) -> void:
 				"hp":2.2 if s.kind=="harpoon" else 3.4,"node":node,"length":maxf(1.5,Vector3(owner.get("pos",hit.point)).distance_to(hit.point)+.3)})
 			if s.kind=="net": game.hud.say("그물에 걸렸어  ·  G 몸부림",1.6)
 
+# Cables are ropes: slack until stretched, then a stiff spring with damping
+# that pulls the helicopter toward the joint it is hooked into and the joint
+# back toward the helicopter. The anchor moves with the giant's real joint
+# (and the flailing arms while thrashing), so a lunge or a thrash whips the
+# machine: past its thrust budget it loses control, past the cable's strength
+# the cable parts and the helicopter flies off on its own momentum.
+const CABLE_STIFFNESS:=55.
+const CABLE_DAMPING:=7.
+const CABLE_BREAK:=11.
+const STALL_FACTOR:=1.8
+
+func tether_anchor(t:Dictionary,j:Dictionary) -> Vector3:
+	var anchor:Vector3=Vector3(j.center)+Vector3(t.offset).limit_length(float(j.radius))
+	if player.thrash_amount>.01:
+		# The thrashing arms and shoulders swing the hook point through a wide arc.
+		var sf:float=player.size_factor
+		var side:=Vector3(-player.facing.y,0,player.facing.x)
+		var reach:=1.3 if String(t.joint).contains("arm") or String(t.joint).contains("hand") or String(t.joint).contains("shoulder") else .9
+		var beat:=clock*15.+(2.3 if String(t.joint).begins_with("right") else 0.)
+		anchor+=(side*sin(beat)+Vector3.UP*.45*cos(beat*1.3))*reach*sf*player.thrash_amount
+	return anchor
+
 func _step_tethers(dt:float) -> void:
 	var sf:float=player.size_factor
 	pull_clock+=dt
@@ -761,7 +881,9 @@ func _step_tethers(dt:float) -> void:
 		if j.is_empty():
 			_snap(n,false)
 			continue
-		var anchor:Vector3=Vector3(j.center)+Vector3(t.offset).limit_length(float(j.radius))
+		var anchor:=tether_anchor(t,j)
+		var anchor_vel:Vector3=(anchor-Vector3(t.get("last_anchor",anchor)))/maxf(dt,.0001)
+		t.last_anchor=anchor
 		if t.kind=="net":
 			t.node.global_position=Vector3(j.center)
 			t.node.scale=Vector3.ONE*float(j.radius)*2.5
@@ -771,20 +893,37 @@ func _step_tethers(dt:float) -> void:
 			_snap(n,false)
 			continue
 		var d:Vector3=Vector3(h.pos)-anchor
-		var dist:=d.length()
-		var limit:float=t.length*1.25
-		if dist>limit:
-			# The giant drags the helicopter along on its cable.
-			h.pos=anchor+d.normalized()*limit
-			h.vel=h.vel.lerp(Vector3.ZERO,.3)
-			dist=limit
-		var tension:=.35+maxf(0.,dist-t.length)*2.
-		pull_axis+=Vector2(d.x,d.z).normalized()*tension*dt
-		var basis:=Basis()
-		var y:=d.normalized()
+		var dist:=maxf(d.length(),.0001)
+		if player.thrash_amount>.5:
+			# Thrashing winds the cable around the flailing limbs, taking up
+			# the slack so the whip reaches the machine.
+			t.length=maxf(.4*sf,float(t.length)*(1.-.9*dt))
+		var dir:=d/dist
+		var stretch:=dist-float(t.length)
+		var pull:=0.
+		if stretch>0.:
+			var separating:=(Vector3(h.vel)-anchor_vel).dot(dir)
+			pull=CABLE_STIFFNESS*stretch/sf+CABLE_DAMPING*maxf(0.,separating)
+			pull=maxf(0.,pull)
+			h.vel=Vector3(h.vel)-dir*pull*dt
+		var limit:=heli_max_accel(sf)
+		t.peak=maxf(float(t.get("peak",0.))*exp(-dt*4.),pull/limit)
+		if pull>limit*CABLE_BREAK:
+			# The cable parts; the machine keeps the velocity the whip gave it.
+			_snap(n,true)
+			continue
+		if pull>limit*STALL_FACTOR:
+			h.stall=maxf(float(h.stall),clampf(pull/limit*.08,.25,1.4))
+		# Never let the rope stretch absurdly between frames.
+		if stretch>float(t.length)*.6:
+			h.pos=anchor+dir*float(t.length)*1.6
+		if stretch>0.:
+			pull_axis+=Vector2(dir.x,dir.z)*(.35+stretch/sf*2.)*dt
+		var y:=dir
 		var x:=y.cross(Vector3.FORWARD if absf(y.z)<.9 else Vector3.RIGHT).normalized()
-		basis=Basis(x,y,x.cross(y))
-		t.node.global_transform=Transform3D(basis.scaled_local(Vector3(1,dist,1)),anchor+d*.5)
+		var basis:=Basis(x,y,x.cross(y))
+		var sag:=clampf(-stretch/maxf(.01,float(t.length)),0.,.4)
+		t.node.global_transform=Transform3D(basis.scaled_local(Vector3(1,dist,1)),anchor+d*.5+Vector3.DOWN*sag*dist*.25)
 	if pull_clock>=.1:
 		# Cable tension acts on the giant through the balance system at 10 Hz.
 		if pull_axis.length()>.001 and not player.grounded_target():
@@ -792,6 +931,32 @@ func _step_tethers(dt:float) -> void:
 			player.recoil+=pull_axis*.5
 		pull_axis=Vector2.ZERO
 		pull_clock=0.
+
+# Machines that touch each other in the air both go down, sharing momentum.
+func _step_air_collisions() -> void:
+	var air:Array[Dictionary]=[]
+	for u in units:
+		if u.kind=="heli" and u.state in ["fly","falling"]: air.append(u)
+	for u in flying: air.append(u)
+	for a in air.size():
+		for b in range(a+1,air.size()):
+			var p:Dictionary=air[a]
+			var q:Dictionary=air[b]
+			if p.state=="dead" or q.state=="dead": continue
+			var gap:Vector3=Vector3(q.pos)-Vector3(p.pos)
+			if gap.length()>float(p.radius)+float(q.radius): continue
+			var closing:=(Vector3(p.vel)-Vector3(q.vel)).dot(gap.normalized())
+			var wild:bool=p.state!="fly" or q.state!="fly" or float(p.get("stall",0.))>0. or float(q.get("stall",0.))>0.
+			if closing<.4 and not wild: continue
+			var mean:=(Vector3(p.vel)+Vector3(q.vel))*.5
+			fx.explosion((Vector3(p.pos)+Vector3(q.pos))*.5,.3*player.size_factor)
+			for pair in [[p,-gap],[q,gap]]:
+				var u:Dictionary=pair[0]
+				if u.state=="thrown": continue
+				if u.state=="falling":
+					u.vel=mean+Vector3(pair[1]).normalized()*1.5
+				else:
+					_kill(u,mean+Vector3(pair[1]).normalized()*1.5+Vector3.UP,true)
 
 func _step_held(dt:float,pose:Array[Dictionary]) -> void:
 	if held.is_empty(): return
