@@ -48,6 +48,14 @@ var wear_scale := 1.0
 # slower, so a 10 cm giant and a 3 m dinosaur share one world.
 var scaled_world := false
 var speed_scale := 1.0
+# Story bodies: drawn height (world units) per unit of size_factor for this body
+# plan, measured from its model. 0 keeps the plain size law.
+var height_per_size := 0.0
+const STORY_HEIGHT := .602 # world units at 1 kg (10 cm at .166 m per unit)
+
+static func story_height(kg:float) -> float:
+	return STORY_HEIGHT*pow(maxf(kg,.05),.4)
+
 var swallow_time := -1.
 var swallow_target:Node3D
 var swallow_from:=Vector3.ZERO
@@ -220,11 +228,15 @@ func refresh_size() -> void:
 	size_factor=pow(relative_mass,1./3.) if relative_mass<=1. else sqrt(relative_mass)
 	# Ease back into volume-based growth beyond a tonne so the world remains playable.
 	if relative_mass>10.: size_factor=sqrt(10.)*pow(relative_mass/10.,1./3.)
-	# Prologue: one size law from 10 cm to 3 m, steeper than volume so that a
-	# few times the mass reads as a clearly bigger body (1 kg = .215).
-	if scaled_world: size_factor=.215*pow(maxf(mass,.05),.4)
+	# Prologue: one height law from 10 cm (1 kg) to 3 m (5 t), steeper than volume
+	# so a few times the mass reads as a clearly bigger body. Each body plan is
+	# scaled so its drawn height follows that law: a heavier animal always stands
+	# taller than a lighter giant, however long and low its build.
+	var law_size:=.215*pow(maxf(mass,.05),.4)
+	if scaled_world:
+		size_factor=story_height(mass)/height_per_size if height_per_size>0. else law_size
 	if not arena_survival: size_factor=maxf(.12 if scaled_world else .40,size_factor)
-	speed_scale=clampf(.42+.58*size_factor/.6,.6,1.) if scaled_world else 1.
+	speed_scale=clampf(.42+.58*law_size/.6,.6,1.) if scaled_world else 1.
 	if body_shape != null:
 		update_terrain_shape()
 

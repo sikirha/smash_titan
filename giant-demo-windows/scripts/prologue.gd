@@ -6,7 +6,7 @@ extends RefCounted
 # 누가 언제 덤비는지는 dino_hunt.gd PROLOGUE의 ignore_ratio가 정한다. 여기서는 흐름과 안내만 맡는다.
 
 const AMBUSH_LIMIT := 40.0
-const METRES_PER_SIZE := .465 # size_factor .215 (1 kg) reads as a 10 cm giant
+const METRES_PER_UNIT := .166 # one world unit in metres (a 1 kg giant stands 10 cm)
 const REVENGE_RATIO := .9
 const BOSS_RATIO := .7
 
@@ -46,8 +46,10 @@ func remaining(game) -> int:
 		if not f.eliminated() and not f.get_meta("story_boss",false) and not f.get_meta("story_rat",false): count+=1
 	return count
 
-static func height_text(size:float) -> String:
-	var metres:=size*METRES_PER_SIZE
+# Shown height of a story body: its drawn height, which follows its mass.
+static func height_text(f) -> String:
+	var per_size:float=f.height_per_size if f.height_per_size>0. else 3.248
+	var metres:float=f.size_factor*per_size*METRES_PER_UNIT
 	return "%d cm" % roundi(metres*100.) if metres<1. else "%.1f m" % metres
 
 func crash(game) -> void:
@@ -77,7 +79,10 @@ func step(game, dt:float) -> void:
 			var unseen:bool=rat>0 and game.hunt.ignores(rat,game.fighters[rat],player)
 			if clock>2.5 and (unseen or clock>AMBUSH_LIMIT or not alive(game,rat)):
 				phase="forage"
-				if rat>0: game.hunt.forced_until[rat]=0.
+				if rat>0:
+					# It loses interest at once: no parting bites on a giant it no longer sees.
+					game.hunt.forced_until[rat]=0.
+					game.hunt.alerted_until[rat]=0.
 				game.hud.say("너무 작아져서 레페노마무스가 너를 못 본 척 지나간다. 열매를 깨서 다시 커져. F로 땅을 내려찍을 수 있어.",5.)
 		"forage":
 			if not alive(game,rat):
@@ -100,13 +105,13 @@ func step(game, dt:float) -> void:
 			if rival!=target and rival>0:
 				target=rival
 				var f=game.fighters[rival]
-				game.hud.say("다음 상대: %s   ·   키 %s" % [f.get_meta("opponent_name"),height_text(f.size_factor)],3.5)
-	var me:="키 %s · %s" % [height_text(player.size_factor),game.HUD.mass_units(player.mass)]
+				game.hud.say("다음 상대: %s   ·   키 %s" % [f.get_meta("opponent_name"),height_text(f)],3.5)
+	var me:="키 %s · %s" % [height_text(player),game.HUD.mass_units(player.mass)]
 	match phase:
 		"ambush": goal="뭔가 덮친다!   버텨 봐   ·   "+me
 		"forage":
 			var need:float=game.fighters[rat].mass*REVENGE_RATIO if rat>0 else 0.
-			goal="열매를 깨서 다시 커지기   %s / %s   ·   %s" % [game.HUD.mass_units(player.mass),game.HUD.mass_units(need),height_text(player.size_factor)]
+			goal="열매를 깨서 다시 커지기   %s / %s   ·   %s" % [game.HUD.mass_units(player.mass),game.HUD.mass_units(need),height_text(player)]
 		"revenge": goal="레페노마무스에게 복수하기   ·   "+me
 		"ladder":
 			var boss:=find(game,"story_boss")

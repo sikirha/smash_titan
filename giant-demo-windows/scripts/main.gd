@@ -856,6 +856,7 @@ func spawn_fighter(i:int) -> void:
 		var entry:Dictionary=hunt.roster[i]
 		f.position=Vector3(entry.home.x,0,entry.home.y)
 		f.scaled_world=hunt.story
+		if hunt.story: f.height_per_size=float(Hunt.HEIGHT_PER_SIZE.get(entry.species,0.))
 		f.configure(entry.mass,Vector2(1,-.24) if i==0 else Vector2.LEFT.rotated(i*.72))
 		hunt.prepare(f,i)
 	else:

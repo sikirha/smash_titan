@@ -4,6 +4,9 @@ const MODE := 7
 const CHALLENGE_MASS := 65.0
 const TERRITORY := Rect2(6.0,-9.0,9.0,11.0)
 const SUPPLY_CENTER:=Vector2(-14.,4.7)
+# Drawn height per size_factor of each story body plan, in world units, measured
+# standing idle (scale31 checks it against the models).
+const HEIGHT_PER_SIZE := {"":3.248,"repenomamus":1.665,"compsognathus":2.084,"raptor":2.164,"dilophosaurus":2.635}
 const STARTS := [
 	{"species":"", "mass":6.4, "home":Vector2(-11.2,5.1), "name":"내 거인"},
 	{"species":"raptor", "mass":8.0, "home":Vector2(-7.9,4.1), "name":"어린 랩터"},
