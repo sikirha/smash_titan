@@ -285,6 +285,14 @@ func make_wood_mesh() -> ArrayMesh:
 	builder.generate_normals()
 	return builder.commit()
 
+# Scale that makes a mesh hold the real volume of `kg` at `density`, given the
+# fraction of its bounding box it fills. One world unit is .166 m.
+static func real_volume_scale(mesh:Mesh, kg:float, density:float, fill:=.5) -> float:
+	var box:=mesh.get_aabb().size
+	var unit_volume:=maxf(.000001,box.x*box.y*box.z*fill)
+	var target:=kg/density/pow(.166,3.)
+	return pow(target/unit_volume,1./3.)
+
 func make_rubble_mesh(style:int) -> ArrayMesh:
 	# Broken sandstone corner, oblique stone wedge, and a shard of glazed roof tile.
 	var top := PackedVector3Array([
@@ -364,7 +372,11 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 		stone.mesh=wood_mesh if material=="wood" else rubble_meshes[i%rubble_meshes.size()]
 		var size:=rng.randf_range(.76,.96) if count>3 else rng.randf_range(.59,.79)
 		stone.scale=Vector3(size*1.12,size*.90,size)*(.6 if material=="wood" else 1.)
-		if scale_pieces: stone.scale*=piece_scale
+		if scale_pieces:
+			# Story: each piece is drawn at the real size of the mass it carries.
+			var share_kg:=amount/count
+			var shape:=pow(absf(stone.scale.x*stone.scale.y*stone.scale.z),1./3.)
+			stone.scale*=real_volume_scale(stone.mesh,share_kg,600. if material=="wood" else 2600.)/maxf(.01,shape)
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)
 		add_child(stone)
