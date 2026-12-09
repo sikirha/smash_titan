@@ -2716,17 +2716,27 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 		# A fist can stun the head without moving the entire body as far as
 		# a shoulder charge. Keep the attacker close enough to follow up.
 		impulse*=.35
-		severity=minf(.35,severity*.48)
+		# An even jab only jolts the body. The mass behind a fist or bite and its
+		# speed decide how far it rocks: a much heavier blow can take the feet away.
+		var ratio:=actor.mass/maxf(.01,victim.mass)
+		severity=minf(1.1,(.16+.05*speed)*clampf(pow(ratio,.6),.35,2.6))
 	if held:
 		actor.held_strike_spent=true
 	elif kind=="clothesline": actor.clothesline_targets.append(victim.get_instance_id())
 	else: actor.hand_spent=true
+	# The power band only gates mass loss. A blow that lands still jolts the
+	# body it lands on, scaled by the mass behind it.
+	var sway:=effect
+	if effect<=0.0 and kind!="stomp" and actor.attack_ratio_against(victim)>0.:
+		sway=.55*clampf(sqrt(actor.mass/maxf(.01,victim.mass)),.3,1.)
 	if not held:
-		if effect>0.0:
-			_unbalance(victim,actor,direction,joint,impulse*local_weight*effect,severity*effect,victim.state=="jump")
+		if sway>0.0:
+			_unbalance(victim,actor,direction,joint,impulse*local_weight*sway,severity*sway,victim.state=="jump")
 		actor.recoil-=direction*impulse*(1.0-local_weight)*(.65 if kind=="clothesline" else .28)
 		if kind=="clothesline":
 			actor.move_speed=maxf(0.0,actor.move_speed-impulse*(1.0-local_weight)*.35)
+	if effect<=0.0 and sway>0.0:
+		victim.record_joint_contact(joint.id,where,normal,severity*sway)
 	if effect>0.0:
 		victim.record_impact(direction,joint.part)
 		victim.record_joint_contact(joint.id,where,normal,severity*effect)

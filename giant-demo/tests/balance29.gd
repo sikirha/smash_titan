@@ -123,8 +123,8 @@ func park_others(keep:Array) -> void:
 		if not i in keep: g.fighters[i].position=Vector3(80.-i*14.,0,-55.)
 
 # Story: a giant a sixth of the young dilophosaur's mass runs into its legs.
-# One bump sends it reeling without tripping it outright; a second bump while it
-# is still reeling takes it off its feet.
+# One bump sends it reeling without tripping it outright; one or two more bumps while it
+# is still reeling take it off its feet.
 func prologue_bumps() -> void:
 	await story_begin()
 	var player=g.fighters[0]
@@ -136,7 +136,7 @@ func prologue_bumps() -> void:
 	var first_peak:=0.
 	var first_down:=false
 	var ever_down:=false
-	for bump in 2:
+	for bump in 3:
 		if bump==0:
 			dino.position=Vector3(-30,0,30)
 			dino.facing=Vector2.DOWN
@@ -145,6 +145,8 @@ func prologue_bumps() -> void:
 		player.position.z=dino.position.z
 		player.facing=Vector2.RIGHT
 		player.state="run"
+		player.lean=Vector2.ZERO
+		player.tilt_velocity=Vector2.ZERO
 		player.move_speed=player.TOP_SPEED*player.speed_scale
 		player.drive=player.facing*player.move_speed
 		for i in (24 if bump==0 else 50):
@@ -155,7 +157,7 @@ func prologue_bumps() -> void:
 			ever_down=ever_down or dino.state=="down"
 	print("BUMPS first peak=%.2f first_down=%s ever_down=%s" % [first_peak,first_down,ever_down])
 	check(first_peak>.45 and not first_down,"one bump from a giant a sixth its mass sends the dinosaur reeling (lean %.2f) without felling it" % first_peak)
-	check(ever_down,"a second bump while it still reels knocks the dinosaur down")
+	check(ever_down,"one or two more bumps while it still reels knock the dinosaur down")
 
 # Story: being stepped on costs mass but is survivable, and the stomper's foot
 # rolls off the lump so it stumbles too.

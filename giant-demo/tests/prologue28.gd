@@ -125,9 +125,10 @@ func run() -> void:
 	step(2)
 	check(dropped>0. and is_equal_approx(player.mass,held),"the giant cannot re-eat what was knocked off it")
 	step(130)
+	# Later bites may knock off fresh pieces; none may outlive its fade.
 	var own_left:=0
 	for d in g.drops:
-		if d.owner==player: own_left+=1
+		if d.owner==player and d.age>2.05: own_left+=1
 	check(own_left==0,"knocked-off pieces fade away instead of lying there uncollectable")
 	var food:=MeshInstance3D.new()
 	g.add_child(food)
