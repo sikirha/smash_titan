@@ -620,6 +620,7 @@ func _ready() -> void:
 	hud.growth=growth
 	hud.growth_unlock_requested.connect(unlock_growth_node)
 	hud.prologue_requested.connect(start_prologue)
+	hud.city_requested.connect(start_city)
 	add_child(city)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
