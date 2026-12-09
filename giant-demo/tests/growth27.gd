@@ -43,7 +43,7 @@ func data_rules() -> void:
 	var data:=Growth.new()
 	data.persist=false
 	check(not data.can_unlock("reach_1"),"node stays locked without materials")
-	data.add("wood",30.)
+	data.add("wood",25.)
 	check(data.can_unlock("reach_1") and not data.can_unlock("reach_2"),"cost met opens tier 1 only; tier 2 needs its prerequisite")
 	check(data.unlock("reach_1") and is_equal_approx(data.totals.wood,0.) and data.has("reach_1"),"unlock spends accumulated wood and records the node")
 	check(not data.unlock("reach_1"),"an owned node cannot be bought twice")
@@ -54,14 +54,24 @@ func data_rules() -> void:
 	data.add("protein",500.)
 	check(data.has("quake") and data.has_skill("quake") and not data.can_unlock("quake") and not "quake" in data.unlocked,"ground slam is equipped from the start, never bought or saved")
 	check(data.unlock("quake_plus") and is_equal_approx(data.totals.special,4.),"special ore buys the amplified shockwave")
-	check(not data.can_unlock("eye_laser") and not data.unlock("inhale"),"planned skills are listed but never purchasable")
+	check(not data.can_unlock("eye_laser"),"eye laser needs special ore after the hide branch opens (%s)" % data.node_state("eye_laser"))
+	for id in ["inhale","hide_1","flex_1","headbutt"]: data.unlock(id)
+	data.add("special",10.)
+	check(data.unlock("eye_laser") and data.has_skill("laser") and data.has_skill("inhale") and data.has_skill("headbutt"),"every skill node can be bought once its branch is open")
+	var cells:={}
+	for n in Growth.NODES:
+		var cell:=Vector2i(n.col,n.tier)
+		if cells.has(cell): check(false,"tree cell %s holds one node (%s)" % [cell,n.id])
+		cells[cell]=n.id
+		for r in n.requires: assert(not Growth.node_by_id(r).is_empty())
+	check(cells.size()==Growth.NODES.size(),"every node has its own tree cell")
 	data.save_path="user://growth_test.save"
 	data.persist=true
 	data.save()
 	var loaded:=Growth.new()
 	loaded.save_path=data.save_path
 	loaded.load_saved()
-	check(loaded.unlocked==data.unlocked and is_equal_approx(loaded.totals.wood,data.totals.wood) and is_equal_approx(loaded.totals.special,4.),"nodes and totals survive a save and reload")
+	check(loaded.unlocked==data.unlocked and is_equal_approx(loaded.totals.wood,data.totals.wood) and is_equal_approx(loaded.totals.special,data.totals.special),"nodes and totals survive a save and reload")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(data.save_path))
 
 func materials() -> void:
@@ -177,14 +187,122 @@ func quake() -> void:
 	if prop!=null: prop.position=prop_was
 	g.hud.show_growth(true)
 	await process_frame
-	var rows:int=g.hud.growth_list.get_child_count()
-	var open_buttons:=0
-	for line in g.hud.growth_list.get_children():
-		var button:Button=line.get_child(2)
-		if not button.disabled: open_buttons+=1
-	check(g.hud.growth_view.visible and rows==Growth.NODES.size() and g.hud.growth_totals.text.contains("특수광물"),"menu lists every node with material totals")
-	check(open_buttons==data.NODES.filter(func(n): return data.can_unlock(n.id)).size(),"only affordable nodes have an active unlock button")
+	check(g.hud.growth_view.visible and g.hud.growth_tree.tiles.size()==Growth.NODES.size() and g.hud.growth_totals.text.contains("특수광물"),"tree shows every node with material totals")
+	data.add("wood",30.)
+	g.hud.growth_tree.choose("reach_1")
+	check(not g.hud.growth_unlock.disabled and g.hud.growth_unlock.text=="개방하기","an affordable node offers its unlock button")
+	g.hud.growth_unlock.pressed.emit()
+	check(data.has("reach_1") and g.hud.growth_unlock.disabled and g.hud.growth_tree.tiles.reach_1.text.contains("개방됨"),"pressing unlock buys the node and the tile shows it owned")
+	g.hud.growth_tree.choose("reach_2")
+	check(g.hud.growth_unlock.disabled and g.hud.growth_unlock.text=="재료 부족","a node short of wood stays closed")
 	g.hud.show_growth(false)
+
+func skill_setup(ids:Array) -> Array:
+	await start_hunt()
+	var data:=fresh_growth()
+	for m in ["wood","mineral","protein"]: data.add(m,5000.)
+	data.add("special",20.)
+	for id in ids: data.unlock(id)
+	g.growth.apply_to(g.fighters[0])
+	var player=g.fighters[0]
+	player.configure(60.,Vector2.RIGHT)
+	player.grace=0.
+	var raptor=g.fighters[1]
+	raptor.grace=0.
+	raptor.state="idle"
+	for f in g.fighters.slice(2): f.position=player.position+Vector3(0,0,30)
+	return [data,player,raptor]
+
+func inhale() -> void:
+	var setup:Array=await skill_setup(["inhale"])
+	var player=setup[1]
+	var raptor=setup[2]
+	raptor.configure(15.,Vector2.LEFT)
+	raptor.position=player.position+Vector3(4.5*player.size_factor,0,0)
+	var gap_before:float=raptor.planar_position().distance_to(player.planar_position())
+	g.field.spawn_rubble(player.position+Vector3(3.5*player.size_factor,0,0),6.,3,"wood")
+	for piece in g.field.rubble: piece.age=5.
+	var rubble_before:Array=g.field.rubble.map(func(p): return p.landing.distance_to(player.position))
+	key(KEY_V,true)
+	check(g.skills.inhaling,"V starts inhaling once the node is open")
+	step(50)
+	var gap_mid:float=raptor.planar_position().distance_to(player.planar_position())
+	check(gap_mid<gap_before-.3,"inhaling drags a lighter raptor toward the giant (%.2f -> %.2f)" % [gap_before,gap_mid])
+	var drawn:bool=g.field.rubble.size()<rubble_before.size()
+	for i in g.field.rubble.size(): drawn=drawn or g.field.rubble[i].landing.distance_to(player.position)<rubble_before[i]-.3
+	check(drawn,"loose rubble streams into the mouth")
+	key(KEY_V,false)
+	check(player.state=="stomp" and g.skills.inhale_slam,"letting go of V turns the breath into a slam")
+	var hit:=false
+	for i in 40:
+		step(1)
+		if not g.skills.inhale_slam: hit=true
+	check(hit and (raptor.state in ["stagger","launched","down"] or raptor.recoil.length()>.5),"the slam lands on what was pulled in (%s)" % raptor.state)
+	check(g.skills.inhale_cd>0. and not g.skills.begin_inhale(),"inhale has a cooldown")
+
+func headbutt() -> void:
+	var setup:Array=await skill_setup(["flex_1","headbutt"])
+	var player=setup[1]
+	var raptor=setup[2]
+	raptor.configure(30.,Vector2.LEFT)
+	raptor.position=player.position+Vector3(1.2*player.size_factor,0,0)
+	await physics_frame
+	var link
+	for pair in g.pairs:
+		if g.fighters[pair.i]==player and g.fighters[pair.j]==raptor: link=pair.node
+	link._catch(player,raptor,Vector2.RIGHT)
+	check(player.state=="holding","test hold is set up (%s)" % player.state)
+	var before:float=raptor.mass
+	key(KEY_F,true)
+	key(KEY_F,false)
+	step(4)
+	check(player.held_strike=="head","F while holding starts a headbutt, not the stomp (%s)" % player.held_strike)
+	var landed:=false
+	for i in 50:
+		step(1)
+		if raptor.mass<before: landed=true
+	check(landed,"the forehead meets the captive and takes mass (%.2f -> %.2f)" % [before,raptor.mass])
+	check(raptor.stun_left>0. or raptor.state in ["stagger","launched","down"] or raptor.link_owner!=null,"the captive is left reeling")
+
+func laser() -> void:
+	var setup:Array=await skill_setup(["hide_1","eye_laser","laser_plus"])
+	var player=setup[1]
+	var raptor=setup[2]
+	raptor.configure(40.,Vector2.LEFT)
+	raptor.position=player.position+Vector3(4.*player.size_factor,0,0)
+	await physics_frame
+	g.has_pointer_aim=true
+	g.aim_world=raptor.position+Vector3(.5,0,0)
+	var before:float=raptor.mass
+	key(KEY_C,true)
+	key(KEY_C,false)
+	check(g.skills.laser_left>0.,"C fires the eye laser")
+	var touched:=false
+	for i in 30:
+		step(1)
+		if str(g.skills.laser_hit.get("kind",""))=="fighter": touched=true
+	check(touched,"the beam stops on the raptor's joints")
+	check(raptor.mass<before,"the beam burns mass off the raptor (%.2f -> %.2f)" % [before,raptor.mass])
+	check(g.skills.beam.visible,"the beam is drawn while firing")
+	step(60)
+	check(not g.skills.beam.visible and g.skills.laser_cd>0.,"the beam stops and the laser cools down")
+	raptor.position=player.position+Vector3(0,0,25)
+	var prop
+	for p in g.arena.structures:
+		if not p.broken and p.size_box.y>.5:
+			prop=p
+			break
+	if prop!=null:
+		prop.position=player.position+Vector3(4.*player.size_factor,0,0)
+		g.skills.laser_cd=0.
+		g.aim_world=prop.position
+		var hp:float=prop.hp
+		g.skills.fire_laser()
+		for i in 70: step(1)
+		check(prop.broken or prop.hp<hp,"the beam wears down a prop in its path")
+	g.has_pointer_aim=false
+	var slots:Array=g.skills.slots()
+	check(slots.map(func(s): return s.key)==["F","C"],"the skill bar lists only owned skills in key order")
 
 func run() -> void:
 	g=load("res://arena.tscn").instantiate()
@@ -194,5 +312,8 @@ func run() -> void:
 	await materials()
 	await effects()
 	await quake()
+	await inhale()
+	await headbutt()
+	await laser()
 	print("GROWTH27 %d checks / %d failures" % [checks,failures])
 	quit(failures)
