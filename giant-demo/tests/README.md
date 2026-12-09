@@ -31,7 +31,10 @@ Windows는 `set GODOT=C:\...\Godot_v4.7.2-stable_win64_console.exe` 후 `giant-d
 | natural_fall30 | 5 | 강한 공격: 무게에 따라 휘청·쓰러짐, 넘어질 때 몸이 튀지 않음 |
 | scale31 | 11 | 크기 비율: 그려진 키가 질량을 따름(1 kg 10 cm ~ 5 t 3 m), 무거운 쪽이 항상 더 큼, 나무·소품 실제 크기와 실제 질량, 구역별 먹이량 |
 | thrash32 | 5 | 쓰러진 공룡: 70% 미만 무게가 올라타면 몸부림쳐 떨쳐내고 일어남, 무거우면 계속 눌림 |
+| city33 | 25 | 도시 파괴 데모: 10만 채 생성, 걷기로 집 부수기, 고층 빌딩 몇 대에 붕괴, 미사일 살점·휘청·쓰러짐, 작살·그물 감속과 G 몸부림, R 헬기 낚아채기·던지기, 탱크 밟기, F 충격파, 성장 상한 |
 
 ## 새 테스트 규칙
 
 `extends SceneTree`, `res://arena.tscn`을 직접 띄우고 `PASS `/`FAIL ` 줄을 출력한 뒤 `quit(failures)`로 끝낸다. 새 변경은 이 폴더에 작은 재현 테스트를 먼저 추가하고 `run_all.sh`의 목록에 넣는다. `tests/*`는 PCK 내보내기에서 제외된다.
+
+`city_bench.gd`는 회귀 목록에 없는 성능 측정 스크립트다. 도시 크기별 건물 수·생성 시간, 150초 데모 시뮬레이션의 틱 비용, 강체 파편 150/400/800개의 물리 프레임 시간을 출력한다. 물리 엔진 비교는 `giant-demo/override.cfg`에 `[physics]` `3d/physics_engine="GodotPhysics3D"`를 적고 다시 돌린다.
