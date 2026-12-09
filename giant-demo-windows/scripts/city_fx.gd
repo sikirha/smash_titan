@@ -62,6 +62,34 @@ func explosion(at:Vector3,size:float) -> void:
 		var d:=Vector3(rng.randf_range(-1,1),rng.randf_range(0,1),rng.randf_range(-1,1)).normalized()
 		_add(at+d*size*.2,d*size*rng.randf_range(.5,1.4),size*.4,size*1.3,rng.randf_range(1.,2.),Color("4a4644").lerp(Color("7a746c"),rng.randf()),false,.3,2.)
 
+# Nuclear blast: a white-hot fireball that rises on a dust stem and spreads
+# into a cap. `size` is the fireball radius in world units.
+func fireball(at:Vector3,size:float) -> void:
+	for i in 70:
+		var d:=Vector3(rng.randf_range(-1,1),rng.randf_range(-.3,1),rng.randf_range(-1,1)).normalized()
+		_add(at+d*size*.3,d*size*rng.randf_range(.6,1.6),size*.5,size*1.2,rng.randf_range(1.4,2.6),Color("fff6d8").lerp(Color("ff8a2a"),rng.randf()),true,size*.5,1.2)
+	# Ground surge: a ring of dust racing outward.
+	for i in 90:
+		var a:=TAU*i/90.+rng.randf_range(-.05,.05)
+		var d:=Vector3(cos(a),0,sin(a))
+		_add(Vector3(at.x,0.,at.z)+d*size*.4,d*size*rng.randf_range(4.,6.5)+Vector3.UP*size*.2,size*.45,size*1.6,rng.randf_range(2.5,4.),Color("b8a58e").lerp(Color("8a7d6c"),rng.randf()),false,0.,.55)
+
+func mushroom(at:Vector3,size:float,rise:float) -> void:
+	# One pulse of the column: called every few frames while the cloud climbs.
+	var ground:=Vector3(at.x,0.,at.z)
+	for i in 4:
+		var r:=size*rng.randf_range(0.,.35)
+		var a:=rng.randf()*TAU
+		var p:=ground+Vector3(cos(a)*r,rise*rng.randf_range(.1,.8),sin(a)*r)
+		_add(p,Vector3(0,size*.25,0),size*.45,size*.5,rng.randf_range(4.,6.),Color("6d625a").lerp(Color("a2958a"),rng.randf()),false,0.,.8)
+	for i in 6:
+		var a:=rng.randf()*TAU
+		var d:=Vector3(cos(a),0,sin(a))
+		var p:=ground+Vector3(0,rise,0)+d*size*rng.randf_range(.1,.9)
+		var hot:=rng.randf()<.25
+		var c:=Color("ffb070").lerp(Color("ff6a2a"),rng.randf()) if hot else Color("8a7a70").lerp(Color("c9b8a8"),rng.randf())
+		_add(p,d*size*rng.randf_range(.5,1.4)+Vector3.UP*size*.1,size*.7,size*1.3,rng.randf_range(4.5,7.) if not hot else 1.6,c,hot,0.,.5)
+
 func spark(at:Vector3,velocity:Vector3,size:=.03,color:=Color("ffe9a0"),life:=.12) -> void:
 	_add(at,velocity,size,0.,life,color,true,0.,0.)
 

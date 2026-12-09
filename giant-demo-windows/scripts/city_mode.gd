@@ -44,6 +44,30 @@ var hint_clock:=0.
 var active:=false
 # K: filming mode keeps the giant from wasting away while a video is recorded.
 var film_mode:=false
+# Ending: once the giant stands this tall the government answers with a nuclear
+# strike. The giant is blown apart and wakes again in the Jurassic (the prologue).
+const NUKE_HEIGHT:=1000.
+const NUKE_WARN:=2.5
+const NUKE_FLIGHT:=3.0
+const NUKE_CARD:=9.5
+const NUKE_HANDOFF:=14.
+var nuke_clock:=-1.
+var nuke_from:=Vector3.ZERO
+var nuke_at:=Vector3.ZERO
+var nuke_size:=1.
+var nuke_missile:Node3D
+var nuke_puff:=0.
+var nuke_handing_off:=false
+# The blast front sweeps outward over a couple of seconds, breaking the city ring
+# by ring (one pass at detonation sorts the buildings into rings).
+const NUKE_RINGS:=48
+const NUKE_FRONT_TIME:=2.4
+var nuke_rings:Array=[]
+var nuke_ring:=0
+var overlay:CanvasLayer
+var flash:ColorRect
+var card:Label
+var overlay_tween:Tween
 const FILM_FLOOR:=.6
 var mats:Dictionary={}
 var meshes:Dictionary={}
@@ -88,6 +112,15 @@ func clear() -> void:
 		player.thrash_amount=0.
 		player.display_mass_scale=1.
 	if fx!=null: fx.clear()
+	nuke_clock=-1.
+	nuke_rings.clear()
+	if is_instance_valid(nuke_missile): nuke_missile.queue_free()
+	nuke_missile=null
+	if overlay!=null and not nuke_handing_off:
+		if overlay_tween: overlay_tween.kill()
+		flash.color.a=0.
+		card.modulate.a=0.
+	nuke_handing_off=false
 	active=false
 
 func live_radius() -> float:
@@ -468,6 +501,9 @@ func step(dt:float) -> void:
 	was_jumping=player.state=="jump"
 	player.display_mass_scale=real_mass_kg()/maxf(player.mass,.001)
 	player.thrash_amount=move_toward(player.thrash_amount,1. if thrash_left>0. else 0.,dt*(8. if thrash_left>0. else 3.))
+	if nuke_clock<0. and height_meters()>=NUKE_HEIGHT: _begin_nuke()
+	if nuke_clock>=0.: _step_nuke(dt)
+	if not active: return
 	if clock>=next_wave: start_wave()
 	thrash_cool=maxf(0.,thrash_cool-dt)
 	snatch_left=maxf(0.,snatch_left-dt)
@@ -1124,6 +1160,146 @@ func quake(center:Vector3,radius:float) -> void:
 			var away:=(Vector2(u.pos.x,u.pos.z)-flat).normalized()
 			_kill(u,Vector3(away.x,1.,away.y)*3.*falloff,true)
 	world.blast(center,radius*.85,60.*pow(player.mass/100.,.48),player)
+
+# --- Nuclear ending ----------------------------------------------------------------
+
+func _overlay() -> void:
+	if overlay!=null: return
+	overlay=CanvasLayer.new()
+	overlay.layer=50
+	add_child(overlay)
+	flash=ColorRect.new()
+	flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	flash.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	flash.color=Color(1,1,1,0)
+	overlay.add_child(flash)
+	card=Label.new()
+	card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	card.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	card.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	card.add_theme_font_size_override("font_size",30)
+	card.add_theme_color_override("font_color",Color("f2ead8"))
+	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	card.modulate.a=0.
+	overlay.add_child(card)
+
+func nuking() -> bool:
+	return nuke_clock>=0.
+
+func _begin_nuke() -> void:
+	_overlay()
+	nuke_clock=0.
+	next_wave=INF
+	var sf:float=player.size_factor
+	nuke_size=sf
+	var side:=Vector2.from_angle(rng.randf()*TAU)
+	nuke_from=player.global_position+Vector3(side.x*18.*sf,30.*sf,side.y*18.*sf)
+	nuke_missile=Node3D.new()
+	var body:=MeshInstance3D.new()
+	var tube:=CylinderMesh.new()
+	tube.top_radius=.05*sf
+	tube.bottom_radius=.08*sf
+	tube.height=1.2*sf
+	body.mesh=tube
+	body.material_override=_mat(Color("e9e6df"))
+	body.rotation.z=-PI*.5
+	nuke_missile.add_child(body)
+	var nose:=MeshInstance3D.new()
+	var cone:=CylinderMesh.new()
+	cone.top_radius=0.
+	cone.bottom_radius=.08*sf
+	cone.height=.3*sf
+	nose.mesh=cone
+	nose.material_override=_mat(Color("c2412d"))
+	nose.rotation.z=-PI*.5
+	nose.position.x=.75*sf
+	nuke_missile.add_child(nose)
+	nuke_missile.hide()
+	add_child(nuke_missile)
+	game.hud.say("키 %s 돌파  ·  정부가 핵 공격을 승인했다.  하늘을 봐." % ("%.1f km" % (height_meters()/1000.)),NUKE_WARN+NUKE_FLIGHT)
+
+func _step_nuke(dt:float) -> void:
+	var before:=nuke_clock
+	nuke_clock+=dt
+	var t:=nuke_clock
+	var sf:=nuke_size
+	if t>=NUKE_WARN and t<NUKE_WARN+NUKE_FLIGHT:
+		# The warhead falls on the giant's chest from high above.
+		var target:=player.global_position+Vector3.UP*1.6*sf
+		var k:=(t-NUKE_WARN)/NUKE_FLIGHT
+		var at:=nuke_from.lerp(target,k*k)
+		nuke_missile.show()
+		nuke_missile.global_position=at
+		var heading:=(target-nuke_from).normalized()
+		_face(nuke_missile,heading)
+		fx.smoke(at-heading*.6*sf,.25*sf,Color("d8d4cc"))
+		fx.spark(at-heading*.7*sf,-heading*sf,.18*sf,Color("fff1b0"),.15)
+	if before<NUKE_WARN+NUKE_FLIGHT and t>=NUKE_WARN+NUKE_FLIGHT: _detonate()
+	var since:=t-(NUKE_WARN+NUKE_FLIGHT)
+	if since>=0.:
+		var front:=mini(NUKE_RINGS,ceili(since/NUKE_FRONT_TIME*NUKE_RINGS))
+		while nuke_ring<front:
+			world.blast_sweep=nuke_ring>=4
+			for i in nuke_rings[nuke_ring]:
+				var away:=Vector2(world.px[i]-nuke_at.x,world.pz[i]-nuke_at.z).normalized()
+				world.break_building(i,Vector3(world.px[i],0.,world.pz[i]),null,away)
+			nuke_ring+=1
+		world.blast_sweep=false
+	if since>=0. and since<6.:
+		nuke_puff-=dt
+		if nuke_puff<=0.:
+			nuke_puff=.05
+			fx.mushroom(nuke_at,2.2*sf,minf(1.,since/4.)*12.*sf)
+		# The giant burns away in the heat: its body shrinks while it lies there.
+		if player.mass>START_MASS*.8:
+			player.mass*=exp(-dt*.35)
+			player.refresh_size()
+		player.stun_left=maxf(player.stun_left,1.)
+	if before<NUKE_CARD and t>=NUKE_CARD:
+		card.text="핵폭발 속에서 거인의 몸이 흩어졌다…\n\n\n1억 5천만 년 전  ·  쥬라기"
+		if overlay_tween: overlay_tween.kill()
+		overlay_tween=create_tween().set_parallel(true)
+		overlay_tween.tween_property(flash,"color",Color(0,0,0,1),2.)
+		overlay_tween.tween_property(card,"modulate:a",1.,1.5).set_delay(1.2)
+	if t>=NUKE_HANDOFF:
+		# Hand over after this physics step: the prologue rebuilds every body.
+		nuke_handing_off=true
+		active=false
+		game.camera_bias=0.
+		game.call_deferred("start_prologue")
+		if overlay_tween: overlay_tween.kill()
+		overlay_tween=create_tween().set_parallel(true)
+		overlay_tween.tween_property(card,"modulate:a",0.,1.)
+		overlay_tween.tween_property(flash,"color",Color(0,0,0,0),2.).set_delay(.6)
+
+func _detonate() -> void:
+	var sf:=nuke_size
+	nuke_at=player.global_position+Vector3.UP*1.6*sf
+	if is_instance_valid(nuke_missile): nuke_missile.hide()
+	flash.color=Color(1,1,1,1)
+	if overlay_tween: overlay_tween.kill()
+	overlay_tween=create_tween()
+	overlay_tween.tween_property(flash,"color",Color(1,.93,.8,0),2.2).set_ease(Tween.EASE_IN)
+	fx.fireball(nuke_at,2.*sf)
+	for u in units.duplicate():
+		var away:=Vector2(u.pos.x-nuke_at.x,u.pos.z-nuke_at.z).normalized()
+		_kill(u,Vector3(away.x,1.2,away.y)*6.,true)
+	for t in tethers: if is_instance_valid(t.get("node")): t.node.queue_free()
+	tethers.clear()
+	held={}
+	var reach:=10.*sf
+	nuke_rings.clear()
+	for i in NUKE_RINGS: nuke_rings.append(PackedInt32Array())
+	for i in world.buildings_near(Vector3(nuke_at.x,0.,nuke_at.z),reach):
+		var gap:=Vector2(world.px[i]-nuke_at.x,world.pz[i]-nuke_at.z).length()
+		if gap<reach: nuke_rings[mini(NUKE_RINGS-1,int(gap/reach*NUKE_RINGS))].append(i)
+	nuke_ring=0
+	var fall_dir:=Vector2(player.global_position.x-nuke_from.x,player.global_position.z-nuke_from.z).normalized()
+	player.fall(fall_dir if not fall_dir.is_zero_approx() else player.facing,6.)
+	player.stun_left=8.
+	game.camera_bias=maxf(game.camera_bias,22.)
+	game.impact_feedback(fall_dir,1.6)
+	game.hud.say("",.1)
 
 func status_line() -> String:
 	var line:="탱크 %d · 헬기 %d · 전투기 %d   ·   격파 %d" % [count("tank"),count("heli"),count("jet"),kills.tank+kills.heli+kills.jet]

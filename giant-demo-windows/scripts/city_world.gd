@@ -72,6 +72,9 @@ var collapsing:Array[Dictionary]=[]
 var debris:Array[Dictionary]=[]
 var debris_pool:Array[RigidBody3D]=[]
 var rigid_debris:=true
+# Set while a nuclear blast front sweeps the city: thousands of buildings fall
+# at once, so they drop fast with no per-building dust or rigid debris.
+var blast_sweep:=false
 var debris_limit:=150
 var debris_material:=StandardMaterial3D.new()
 var rubble_buckets:Dictionary={}
@@ -517,11 +520,11 @@ func _collapse(i:int,point:Vector3,source:Node,dir:Vector2) -> void:
 		return
 	var tilt:=dir.normalized() if not dir.is_zero_approx() else Vector2.RIGHT.rotated(rng.randf()*TAU)
 	tilt=tilt.rotated(rng.randf_range(-.5,.5))
-	collapsing.append({"i":i,"t":0.,"dur":clampf(.35+hh[i]*1.1,.35,1.9),"tilt":tilt,"lean":rng.randf_range(.25,.7) if kinds[i]==2 else rng.randf_range(.1,.3)})
+	collapsing.append({"i":i,"t":0.,"dur":clampf(.35+hh[i]*1.1,.35,1.9)*(.35 if blast_sweep else 1.),"tilt":tilt,"lean":rng.randf_range(.25,.7) if kinds[i]==2 else rng.randf_range(.1,.3)})
 	building_fell.emit(Vector3(px[i],0,pz[i]),hh[i],kinds[i])
-	if fx!=null:
+	if fx!=null and not blast_sweep:
 		fx.dust(Vector3(px[i],hh[i]*.4,pz[i]),tilt,clampf(.4+hh[i]*1.4,.4,2.4),Color("a39d91"))
-	if rigid_debris and kinds[i]>=1 and hh[i]>.18: _spawn_debris(i,tilt)
+	if rigid_debris and not blast_sweep and kinds[i]>=1 and hh[i]>.18: _spawn_debris(i,tilt)
 	if is_instance_valid(source) and source.has_method("gain_mass"):
 		_emit_rubble(Vector3(px[i],0,pz[i]),m*ABSORB,source)
 

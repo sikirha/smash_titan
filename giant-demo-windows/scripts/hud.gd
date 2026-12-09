@@ -856,8 +856,8 @@ func build_modal() -> void:
 	growth_btn=button_for("성장 노드")
 	actions.add_child(growth_btn)
 	growth_btn.pressed.connect(func(): show_growth(not growth_view.visible))
-	var prologue_btn:=button_for("추락 프롤로그")
-	prologue_btn.tooltip_text="외계에서 떨어진 거인 · 작은 공룡 무리에게 당한 뒤 다시 커져 복수하기"
+	var prologue_btn:=button_for("쥬라기 튜토리얼")
+	prologue_btn.tooltip_text="핵을 맞고 흩어진 거인이 쥬라기 숲에서 깨어난다 · 쥐에게 날려 작아진 뒤 자원을 흡수해 복수하기"
 	actions.add_child(prologue_btn)
 	prologue_btn.pressed.connect(func(): prologue_requested.emit())
 	var city_btn:=button_for("도시 파괴 데모   F9")

@@ -127,6 +127,8 @@ var contact_strength := 0.0
 var contact_twist := 0.0
 # 0..1 while the giant thrashes against cables and nets (set by the city).
 var thrash_amount := 0.0
+# 0..1 while the giant shakes a dizzy head after the crash (set by the prologue).
+var dizzy_amount := 0.0
 # Real kilograms per unit of `mass`, for display. The city draws a 100-unit
 # giant about 300 m tall, which really weighs hundreds of thousands of tonnes.
 var display_mass_scale := 1.0
