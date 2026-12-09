@@ -8,8 +8,14 @@ extends "res://scripts/prehistoric_world.gd"
 const MAP_SCALE := 1.5
 const HALF := Vector2(60.,42.)*MAP_SCALE
 const CRASH_SITE := Vector3(-52.,0.,14.)*MAP_SCALE
-# Rough world length of one unit, used for on-screen heights (10 cm giant = .215 size).
+# World length of one unit, used for on-screen heights (a 1 kg giant stands 10 cm).
 const METRES_PER_UNIT := .166
+# Plants at true size everywhere (one unit = .166 m), not shrunk near the crash
+# site: a 10 cm giant walks among horsetails and under ferns and trees.
+const TREE_FERN_SCALE := 9.0 # about 4 m
+const GINKGO_SCALE := 16.0 # about 9 m
+const CONIFER_SCALE := 17.0 # about 11 m
+const HORSETAIL_SCALE := 5.0 # .4 to 1 m
 
 func _init() -> void:
 	half_extent=HALF
@@ -39,16 +45,18 @@ func _ready() -> void:
 	volcano(Vector3(30.,-.5,-HALF.y-36.),3.)
 	for i in 45:
 		var at:=edge_point(4.)
-		tree_fern(at,rng.randf_range(.8,1.2)*scenery_scale(at.x))
+		if camera_side(at): continue
+		tree_fern(at,rng.randf_range(.8,1.2)*TREE_FERN_SCALE)
 	for i in 22:
 		var at:=edge_point(8.)
-		ginkgo(at,rng.randf_range(.9,1.2)*scenery_scale(at.x))
+		if camera_side(at): continue
+		ginkgo(at,rng.randf_range(.9,1.2)*GINKGO_SCALE)
 	for i in 60:
 		var z:=rng.randf_range(-HALF.y+2.,HALF.y-2.)
 		var side:=-1. if i%2==0 else 1.
 		var x:=river_x(z)+side*(river_width(z)+rng.randf_range(.2,.9))
 		if absf(z-6.)<2.5: continue
-		horsetail(Vector3(x,0,z),rng.randf_range(.8,1.3))
+		horsetail(Vector3(x,0,z),rng.randf_range(.8,1.3)*HORSETAIL_SCALE)
 	rng.state=kept
 	scatter_floor()
 	glade_litter()
@@ -58,6 +66,11 @@ func _ready() -> void:
 	walls()
 	stock_forest()
 	build_crater()
+
+# The camera looks north-west from the south-east, so full-size trees stand
+# only along the far edges where they frame the view instead of hiding the giant.
+func camera_side(at:Vector3) -> bool:
+	return at.z>HALF.y*.5 or at.x>HALF.x*.6 and at.z>-HALF.y*.3
 
 func edge_point(depth:float) -> Vector3:
 	# Somewhere in the band just outside the playable rectangle.
@@ -109,7 +122,8 @@ func borders() -> void:
 		geometry.bulb(p,Vector3(rng.randf_range(2.,5.),rng.randf_range(1.4,4.6),rng.randf_range(1.8,3.4)),Color("768375").lerp(Color("8e8c79"),rng.randf()),7,3,rng.randf())
 	for i in 170:
 		var at:=edge_point(6.)
-		conifer(at,rng.randf_range(.75,1.2)*scenery_scale(at.x))
+		if camera_side(at): continue
+		conifer(at,rng.randf_range(.75,1.2)*CONIFER_SCALE)
 
 func scatter_floor() -> void:
 	for i in 1600:
@@ -180,8 +194,6 @@ func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
 	prop.hp=prop.max_hp
 
 # Scenery grows with the animals of each band: small near the crash, huge in the east.
-func scenery_scale(x:float) -> float:
-	return lerpf(.9,5.,smoothstep(-HALF.x,HALF.x,x))
 
 func cluster(kind:String,center:Vector2,spread:Vector2,count:int,size_min:float,size_max:float) -> void:
 	for i in count:
