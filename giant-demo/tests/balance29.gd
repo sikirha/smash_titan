@@ -70,6 +70,9 @@ func slide_into(player_mass:float, true_size:=false) -> Dictionary:
 
 func run() -> void:
 	g=load("res://arena.tscn").instantiate()
+	# These checks drive bodies with the old auto-run steering at full speed.
+	g.click_controls_allowed=false
+	g.tutorial_pace_allowed=false
 	root.add_child(g)
 	current_scene=g
 	var small:Dictionary=await slide_into(20.)

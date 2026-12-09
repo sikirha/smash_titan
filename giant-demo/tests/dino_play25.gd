@@ -102,6 +102,9 @@ func sample():
 
 func run():
 	g=load("res://arena.tscn").instantiate()
+	# These checks drive bodies with the old auto-run steering at full speed.
+	g.click_controls_allowed=false
+	g.tutorial_pace_allowed=false
 	root.add_child(g)
 	current_scene=g
 	for scenario in ["forage_and_chase","bite","rex_tail","rex_bite","rex_tow"]:

@@ -81,7 +81,7 @@ func run() -> void:
 	p.stun_left=0.
 	for t in 30: await tick()
 	check(p.mass>before,"walking onto a resource absorbs it (%.3f -> %.3f kg)" % [before,p.mass])
-	check(g.prologue.lesson>=2 and g.hud.feedback.text.contains("흡수"),"the tutorial explains absorbing")
+	check(g.prologue.lesson_id()=="move" and g.guide.box.visible and g.guide.goal_panel.visible,"the tutorial opens with its first lesson on screen")
 
 	# --- Nuclear ending in the city ------------------------------------------------
 	g.start_city()

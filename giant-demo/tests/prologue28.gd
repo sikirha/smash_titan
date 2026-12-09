@@ -147,7 +147,8 @@ func run() -> void:
 	var ai:Dictionary=g.hunt.intent(rat_i,g)
 	check(not ai.has("punch") and ai.get("speed_limit",9.)<2.,"the shrunken giant is beneath the rat's notice")
 
-	# Regrow on fruit, then revenge.
+	# Regrow on fruit, then revenge (once the lessons reach the regrowth step).
+	g.prologue.skip_to(g,"grow")
 	player.mass=rat.mass*.92
 	g.prologue.step(g,DT)
 	check(g.prologue.phase=="revenge" and g.hunt.forced_until[rat_i]>g.elapsed,"regrowing near the rat's size starts the revenge")
