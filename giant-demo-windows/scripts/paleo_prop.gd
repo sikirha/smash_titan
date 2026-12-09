@@ -77,6 +77,19 @@ func setup(kind:String, at:Vector3, yaw:float, s:=1.0, visual:Mesh=null) -> void
 		foliage_picker.add_child(surface)
 		add_child(foliage_picker)
 
+# Lengthen the prop along its own x axis (a log becomes a trunk) after setup.
+func stretch_length(factor:float) -> void:
+	if factor==1.: return
+	reshape_box(size_box*Vector3(factor,1,1))
+	body_mesh.scale.x*=factor
+
+# Fit the collision box to a mesh built at its own proportions.
+func reshape_box(box:Vector3) -> void:
+	size_box=box
+	height=box.y
+	(collision.shape as BoxShape3D).size=size_box*Vector3(.94,1.0,.94)
+	collision.position.y=height*.5
+
 func make_mesh(kind:String) -> Mesh:
 	var geo:=Geometry.new()
 	match kind:

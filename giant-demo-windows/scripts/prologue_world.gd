@@ -193,51 +193,75 @@ func place(kind:String,x:float,z:float,s:=1.0,visual:Mesh=null) -> void:
 	prop.max_hp=maxf(4.,prop.max_hp)
 	prop.hp=prop.max_hp
 
-# Scenery grows with the animals of each band: small near the crash, huge in the east.
+# Every prop is real size, and breaking it yields its real mass: a berry is a
+# few centimetres and grams, a boulder a tonne or more. Bigger things simply lie
+# further east, so each next meal fits the giant that reaches it.
+# kind: [density kg/m3, share of the bounding box it fills]
+const REAL_MASS := {"fruit":[950.,.35],"cone":[500.,.4],"fern":[300.,.01],"log":[700.,.5],
+	"stone":[2600.,.5],"amber":[1100.,.5],"cycad":[600.,.3],"bones":[1800.,.2]}
 
-func cluster(kind:String,center:Vector2,spread:Vector2,count:int,size_min:float,size_max:float) -> void:
+func real_mass(box:Vector3, kind:String) -> float:
+	var m:=box*METRES_PER_UNIT
+	return m.x*m.y*m.z*float(REAL_MASS[kind][0])*float(REAL_MASS[kind][1])
+
+# Place a prop by its real height in metres; length stretches logs into trunks.
+func place_real(kind:String,x:float,z:float,height_m:float,length_m:=0.) -> void:
+	var box:Vector3=Prop.DEFINITIONS[kind][1]
+	var s:=height_m/METRES_PER_UNIT/box.y
+	match kind:
+		"fern":
+			# An upright fern: fronds rise about as high as they spread.
+			var h:=height_m/METRES_PER_UNIT
+			var leaves:=Geometry.new()
+			var tint:Color=plant_colors[rng.randi_range(0,3)]
+			var offset:=rng.randf_range(-PI,PI)
+			for i in 9:
+				frond(Vector3.ZERO,offset+TAU*i/9,h*rng.randf_range(.42,.6),h*rng.randf_range(.66,.8),tint,leaves)
+			place("fern",x,z,s,leaves.finish())
+			structures.back().reshape_box(Vector3(1.1*h,h,1.1*h))
+		"cycad":
+			var crown:=Geometry.new()
+			cycad(Vector3.ZERO,s/1.25,crown)
+			place("cycad",x,z,s,crown.finish())
+		_: place(kind,x,z,s)
+	var prop=structures.back()
+	if length_m>0.: prop.stretch_length(length_m/METRES_PER_UNIT/prop.size_box.x)
+	prop.reward=real_mass(prop.size_box,kind)
+	prop.set_meta("structure_mass",prop.reward)
+
+func cluster(kind:String,center:Vector2,spread:Vector2,count:int,h_min:float,h_max:float,len_min:=0.,len_max:=0.) -> void:
 	for i in count:
 		var p:=free_spot(center*MAP_SCALE,spread*1.25)
-		var size:=rng.randf_range(size_min,size_max)
-		match kind:
-			"fern":
-				var terrain_builder:=geometry
-				geometry=Geometry.new()
-				fern(Vector3.ZERO,size,plant_colors[rng.randi_range(0,3)])
-				var mesh:=geometry.finish()
-				geometry=terrain_builder
-				place("fern",p.x,p.y,size,mesh)
-			"cycad":
-				var crown:=Geometry.new()
-				cycad(Vector3.ZERO,size,crown)
-				place("cycad",p.x,p.y,size,crown.finish())
-			_: place(kind,p.x,p.y,size)
+		var h:=rng.randf_range(h_min,h_max)
+		place_real(kind,p.x,p.y,h,rng.randf_range(len_min,len_max) if len_max>0. else 0.)
 
 func stock_forest() -> void:
-	# Band 1, the crash glade: berries a little smaller than the giant.
-	cluster("fruit",Vector2(-50,10),Vector2(3,3),10,.2,.3)
-	cluster("fruit",Vector2(-46,18),Vector2(3,2),7,.2,.3)
-	cluster("fern",Vector2(-48,6),Vector2(4,3),8,.12,.2)
-	cluster("cone",Vector2(-44,13),Vector2(3,3),5,.28,.36)
-	cluster("cone",Vector2(-49,20),Vector2(3,3),5,.3,.4)
-	cluster("fruit",Vector2(-42,6),Vector2(3,3),8,.28,.36)
-	# Band 2, toward the compsognathus: full fruit, cones and fallen sticks.
-	cluster("fruit",Vector2(-38,2),Vector2(4,4),8,.55,.8)
-	cluster("cone",Vector2(-34,-6),Vector2(4,4),8,.75,1.)
-	cluster("log",Vector2(-30,6),Vector2(5,4),4,.45,.6)
-	cluster("fern",Vector2(-34,0),Vector2(6,6),8,.4,.7)
-	# Band 3, raptor country: logs, cycads and boulders.
-	cluster("log",Vector2(-14,10),Vector2(6,6),5,1.,1.3)
-	cluster("cycad",Vector2(-10,-8),Vector2(7,6),6,1.,1.3)
-	cluster("stone",Vector2(-6,28),Vector2(6,4),4,.9,1.1)
-	cluster("cone",Vector2(-18,-2),Vector2(5,5),5,1.2,1.5)
-	# Band 4, the young dilophosaurus: big cycads, rocks and amber.
-	cluster("cycad",Vector2(14,14),Vector2(6,8),5,1.9,2.3)
-	cluster("stone",Vector2(18,-12),Vector2(6,6),4,1.7,2.)
-	cluster("log",Vector2(8,-24),Vector2(6,5),3,2.,2.4)
-	place("amber",28.*MAP_SCALE,22.*MAP_SCALE,2.)
-	# Band 5, the leader's ground: tree-sized cycads and house-sized boulders.
-	cluster("cycad",Vector2(42,8),Vector2(8,10),5,3.4,4.2)
-	cluster("stone",Vector2(50,-30),Vector2(5,5),3,3.5,4.3)
-	cluster("log",Vector2(36,-6),Vector2(6,6),2,3.6,4.2)
-	place("amber",54.*MAP_SCALE,20.*MAP_SCALE,3.4)
+	# Heights and lengths in metres. Band 1, the crash glade (giant 7-16 cm):
+	# berries and seed cones of a few centimetres under knee-high ferns.
+	cluster("fruit",Vector2(-50,10),Vector2(3,3),12,.05,.08)
+	cluster("fruit",Vector2(-46,18),Vector2(3,2),10,.05,.08)
+	cluster("fern",Vector2(-48,6),Vector2(4,3),8,.25,.45)
+	cluster("cone",Vector2(-44,13),Vector2(3,3),5,.06,.09)
+	cluster("cone",Vector2(-49,20),Vector2(3,3),5,.07,.1)
+	cluster("fruit",Vector2(-42,6),Vector2(3,3),10,.09,.13)
+	# Band 2, toward the compsognathus (giant 16-33 cm): big fruit, araucaria
+	# cones and fallen branches.
+	cluster("fruit",Vector2(-38,2),Vector2(4,4),8,.14,.18)
+	cluster("cone",Vector2(-34,-6),Vector2(4,4),8,.18,.25)
+	cluster("log",Vector2(-30,6),Vector2(5,4),4,.08,.12,.8,1.2)
+	cluster("fern",Vector2(-34,0),Vector2(6,6),8,.5,.9)
+	# Band 3, raptor country (giant 33-74 cm): logs, young cycads and rocks.
+	cluster("log",Vector2(-14,10),Vector2(6,6),5,.2,.3,1.5,2.5)
+	cluster("cycad",Vector2(-10,-8),Vector2(7,6),6,.8,1.2)
+	cluster("stone",Vector2(-6,28),Vector2(6,4),4,.35,.5)
+	cluster("cone",Vector2(-18,-2),Vector2(5,5),5,.22,.28)
+	# Band 4, the young dilophosaurus (giant .7-1.5 m): cycads, boulders, trunks, amber.
+	cluster("cycad",Vector2(14,14),Vector2(6,8),5,1.5,2.)
+	cluster("stone",Vector2(18,-12),Vector2(6,6),4,.7,.9)
+	cluster("log",Vector2(8,-24),Vector2(6,5),3,.4,.5,3.,4.)
+	place_real("amber",28.*MAP_SCALE,22.*MAP_SCALE,.12)
+	# Band 5, the leader's ground (giant 1.5-3 m): tall cycads, big boulders, trunks.
+	cluster("cycad",Vector2(42,8),Vector2(8,10),5,2.5,3.2)
+	cluster("stone",Vector2(50,-30),Vector2(5,5),3,1.2,1.6)
+	cluster("log",Vector2(36,-6),Vector2(6,6),2,.6,.75,5.,6.)
+	place_real("amber",54.*MAP_SCALE,20.*MAP_SCALE,.18)
