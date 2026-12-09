@@ -1,128 +1,197 @@
 extends CanvasLayer
-# 쥬라기 튜토리얼 화면 안내: 아래쪽 대사 상자(타자 효과), 왼쪽 위 목표 패널,
-# 대사 위 키 안내, 목표 지점의 바닥 표지와 화면 밖 방향 화살표.
+# 쥬라기 튜토리얼 화면 안내 (요즘 액션 게임 방식).
+#   위 가운데: 얇은 반투명 목표 띠. 완료하면 ✓로 반짝이고 다음 목표가 미끄러져 들어온다.
+#   그 아래: 한 줄 자막. 게임을 멈추지 않고 잠깐 떴다 사라진다.
+#   대상 옆: 마우스·키 아이콘 안내. 대상(또는 거인)을 따라다니고 버튼이 눌리는 애니메이션.
+#   오른쪽: 새 기술 카드 (아이콘·이름·키·한 줄 설명) 몇 초.
+#   월드: 대상 바닥의 얇은 링, 화면 밖이면 가장자리 작은 방향 표시.
 # 무엇을 언제 보여 줄지는 prologue.gd의 LESSONS 표가 정한다.
 
-const TYPE_SPEED := 38.0 # characters per second
-const BOX := Color(.06,.07,.06,.86)
-const GOLD := Color("ffd36b")
-const MINT := Color("9dffc4")
+const GOLD := Color("f3c460")
+const INK := Color(.05,.055,.06,.62)
+const TEXT := Color("f5f1e8")
+const DIM := Color(1,1,1,.55)
 
+var font: SystemFont
 var queue:Array[Dictionary]=[]
 var line:Dictionary={}
 var shown := 0.0
 var hold := 0.0
-var box: PanelContainer
+var root: Control
+var box: Control # subtitle
 var speaker: Label
 var words: Label
-var more: Label
 var goal_panel: PanelContainer
 var goal_title: Label
-var goal_list: VBoxContainer
-var keys_row: HBoxContainer
-var arrow: Label
+var goal_text: Label
+var goal_tween: Tween
+var keys_row: PanelContainer
+var keys_list: VBoxContainer
+var keys_alpha := 0.0
+var card: PanelContainer
+var card_icon: Label
+var card_name: Label
+var card_desc: Label
+var card_left := 0.0
+var arrow: Control
 var beacon: Node3D
+# Built on first use: making meshes at start-up shifts physics resource ids,
+# which other modes' recorded results depend on.
+var beacon_parent: Node3D
 var beacon_at := Vector3.INF
 var beacon_scale := 1.0
-var done_flash := 0.0
+var player_at := Vector3.INF
+var clock := 0.0
+
+# --- Small drawn icons ---------------------------------------------------------
+
+# Drawn icons live in their own scripts, loaded with the overlay (see _ensure).
+var MouseIcon: GDScript
+var KeyCap: GDScript
+
+# --- Layout --------------------------------------------------------------------
 
 func _ready() -> void:
 	layer=20
-	var root:=Control.new()
+
+# The whole overlay is built the first time the tutorial uses it: creating
+# fonts, styles and meshes at start-up shifts resource ids, and other modes'
+# recorded physics results depend on those.
+var built := false
+func _ensure() -> void:
+	if built: return
+	built=true
+	MouseIcon=load("res://scripts/ui_mouse_icon.gd")
+	KeyCap=load("res://scripts/ui_key_cap.gd")
+	font=SystemFont.new()
+	font.font_names=PackedStringArray(["Pretendard","Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR","Noto Sans KR","sans-serif"])
+	font.font_weight=600
+	root=Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	add_child(root)
-	# Dialogue box along the bottom.
-	box=PanelContainer.new()
-	box.add_theme_stylebox_override("panel",_style(BOX,GOLD.darkened(.35)))
-	box.anchor_left=.5
-	box.anchor_right=.5
-	box.anchor_top=1.
-	box.anchor_bottom=1.
-	box.offset_left=-430
-	box.offset_right=430
-	box.offset_top=-150
-	box.offset_bottom=-24
-	box.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	root.add_child(box)
-	var inner:=VBoxContainer.new()
-	inner.add_theme_constant_override("separation",6)
-	box.add_child(inner)
-	speaker=_label(17,GOLD)
-	inner.add_child(speaker)
-	words=_label(21,Color("f4efe2"))
-	words.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-	words.size_flags_vertical=Control.SIZE_EXPAND_FILL
-	inner.add_child(words)
-	more=_label(14,Color(1,1,1,.6))
-	more.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
-	more.text="클릭 또는 Enter ▶"
-	inner.add_child(more)
-	# Key prompts just above the box.
-	keys_row=HBoxContainer.new()
-	keys_row.alignment=BoxContainer.ALIGNMENT_CENTER
-	keys_row.add_theme_constant_override("separation",10)
-	keys_row.anchor_left=0.
-	keys_row.anchor_right=1.
-	keys_row.anchor_top=1.
-	keys_row.anchor_bottom=1.
-	keys_row.offset_top=-200
-	keys_row.offset_bottom=-160
-	keys_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	root.add_child(keys_row)
-	# Objective panel, top left under the HUD's own line.
+	# Objective strip, top centre.
 	goal_panel=PanelContainer.new()
-	goal_panel.add_theme_stylebox_override("panel",_style(Color(.05,.06,.05,.78),MINT.darkened(.4)))
-	goal_panel.position=Vector2(18,118)
-	goal_panel.custom_minimum_size=Vector2(330,0)
+	goal_panel.add_theme_stylebox_override("panel",_pill(INK,Color(1,1,1,.10),18))
+	goal_panel.anchor_left=.5
+	goal_panel.anchor_right=.5
+	goal_panel.grow_horizontal=Control.GROW_DIRECTION_BOTH
+	goal_panel.offset_top=16
 	goal_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	root.add_child(goal_panel)
-	var g:=VBoxContainer.new()
-	g.add_theme_constant_override("separation",4)
+	var g:=HBoxContainer.new()
+	g.add_theme_constant_override("separation",12)
 	goal_panel.add_child(g)
-	goal_title=_label(15,MINT)
+	goal_title=_label(13,GOLD)
 	g.add_child(goal_title)
-	goal_list=VBoxContainer.new()
-	g.add_child(goal_list)
-	# Off-screen pointer toward the beacon.
-	arrow=_label(34,MINT)
-	arrow.text="➤"
-	arrow.pivot_offset=Vector2(14,22)
+	goal_text=_label(17,TEXT)
+	g.add_child(goal_text)
+	# Subtitle, upper third, no box: just shadowed text.
+	box=VBoxContainer.new()
+	box.anchor_left=.5
+	box.anchor_right=.5
+	box.anchor_top=.17
+	box.anchor_bottom=.17
+	box.offset_left=-460
+	box.offset_right=460
+	box.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+	speaker=_label(13,GOLD)
+	speaker.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(speaker)
+	words=_label(21,TEXT)
+	words.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	words.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	words.add_theme_constant_override("shadow_offset_y",2)
+	words.add_theme_color_override("font_shadow_color",Color(0,0,0,.75))
+	words.add_theme_constant_override("shadow_outline_size",8)
+	box.add_child(words)
+	# Context prompt that follows the target in the world.
+	keys_row=PanelContainer.new()
+	keys_row.add_theme_stylebox_override("panel",_pill(Color(.05,.055,.06,.55),Color(1,1,1,.12),12))
+	keys_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	root.add_child(keys_row)
+	keys_list=VBoxContainer.new()
+	keys_list.add_theme_constant_override("separation",6)
+	keys_row.add_child(keys_list)
+	# New-skill card, right side.
+	card=PanelContainer.new()
+	card.add_theme_stylebox_override("panel",_pill(INK,Color(GOLD,.5),14))
+	card.anchor_left=1.
+	card.anchor_right=1.
+	card.anchor_top=.30
+	card.anchor_bottom=.30
+	card.offset_left=-300
+	card.offset_right=-24
+	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	root.add_child(card)
+	var c:=HBoxContainer.new()
+	c.add_theme_constant_override("separation",12)
+	card.add_child(c)
+	card_icon=_label(30,GOLD)
+	c.add_child(card_icon)
+	var cv:=VBoxContainer.new()
+	c.add_child(cv)
+	var new_tag:=_label(11,GOLD)
+	new_tag.text="새 기술"
+	cv.add_child(new_tag)
+	card_name=_label(18,TEXT)
+	cv.add_child(card_name)
+	card_desc=_label(13,DIM)
+	card_desc.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	card_desc.custom_minimum_size=Vector2(190,0)
+	cv.add_child(card_desc)
+	# Small chevron at the screen edge toward an off-screen target.
+	arrow=_label(26,GOLD)
+	arrow.text="›"
 	root.add_child(arrow)
-	clear()
+	_hide_all()
 
-func _style(fill:Color,edge:Color) -> StyleBoxFlat:
+func _pill(fill:Color,edge:Color,radius:int) -> StyleBoxFlat:
 	var s:=StyleBoxFlat.new()
 	s.bg_color=fill
 	s.border_color=edge
-	s.set_border_width_all(2)
-	s.set_corner_radius_all(10)
-	s.content_margin_left=18
-	s.content_margin_right=18
-	s.content_margin_top=10
-	s.content_margin_bottom=10
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left=16
+	s.content_margin_right=16
+	s.content_margin_top=7
+	s.content_margin_bottom=7
+	s.shadow_color=Color(0,0,0,.25)
+	s.shadow_size=6
 	return s
 
 func _label(size:int,color:Color) -> Label:
 	var l:=Label.new()
+	l.add_theme_font_override("font",font)
 	l.add_theme_font_size_override("font_size",size)
 	l.add_theme_color_override("font_color",color)
-	l.add_theme_color_override("font_outline_color",Color(0,0,0,.8))
-	l.add_theme_constant_override("outline_size",4)
 	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	return l
 
 func clear() -> void:
 	queue.clear()
 	line={}
-	box.hide()
-	keys_row.hide()
-	goal_panel.hide()
-	arrow.hide()
-	set_beacon(Vector3.INF)
+	player_at=Vector3.INF
+	beacon_at=Vector3.INF
+	if beacon!=null: beacon.hide()
+	if built: _hide_all()
 
-# Queue a line. wait=true holds it until the player clicks or presses Enter.
+func _hide_all() -> void:
+	box.hide()
+	box.modulate.a=0.
+	keys_row.hide()
+	keys_alpha=0.
+	goal_panel.hide()
+	card.hide()
+	card_left=0.
+	arrow.hide()
+
+# --- Subtitles -------------------------------------------------------------------
+# Lines never stop the game. `wait` only keeps an important line up longer.
+
 func say(who:String,text:String,wait:=false) -> void:
+	_ensure()
 	queue.append({"who":who,"text":text,"wait":wait})
 	if line.is_empty(): _next()
 
@@ -135,140 +204,206 @@ func busy() -> bool:
 	return not line.is_empty() or not queue.is_empty()
 
 func waiting() -> bool:
-	return not line.is_empty() and bool(line.wait)
+	return false
 
-# A click or Enter: finish typing, or move on from a held line.
+# Enter skips to the next line.
 func advance() -> void:
-	if line.is_empty(): return
-	if shown<String(line.text).length(): shown=String(line.text).length()
-	else: _next()
+	if not line.is_empty(): _next()
 
 func _next() -> void:
 	if queue.is_empty():
 		line={}
-		box.hide()
 		return
 	line=queue.pop_front()
 	shown=0.
 	hold=0.
-	speaker.text=line.who
-	speaker.visible=line.who!=""
-	words.text=line.text
-	words.visible_characters=0
+	speaker.text=line.who if line.who!="안내" else ""
+	speaker.visible=speaker.text!=""
+	var text:String=line.text
+	words.text=("“%s”" % text) if line.who=="거인" else text
+	words.add_theme_font_size_override("font_size",24 if line.who=="" else 21)
+	words.add_theme_color_override("font_color",GOLD.lightened(.35) if line.who=="거인" else TEXT)
 	box.show()
 
+# --- Objective strip -------------------------------------------------------------
+
 func set_goal(title:String,items:Array) -> void:
-	# items: [[text, done:bool], ...]
-	goal_title.text="목표 · "+title
-	for c in goal_list.get_children(): c.queue_free()
-	for item in items:
-		var l:=_label(16,Color("e9e6dc"))
-		l.text=("✔ " if item[1] else "□ ")+String(item[0])
-		if item[1]: l.add_theme_color_override("font_color",MINT)
-		goal_list.add_child(l)
+	_ensure()
+	var text:String=items[0][0] if not items.is_empty() else ""
+	var changed:=goal_text.text!=text or goal_title.text!=title.to_upper()
+	goal_title.text=title.to_upper()
+	goal_text.text=text
 	goal_panel.show()
+	if changed and goal_title.text!="":
+		if goal_tween: goal_tween.kill()
+		goal_panel.modulate.a=0.
+		goal_panel.offset_top=-10
+		goal_tween=create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		goal_tween.tween_property(goal_panel,"modulate:a",1.,.35)
+		goal_tween.tween_property(goal_panel,"offset_top",16.,.35)
 
 func complete_flash() -> void:
-	done_flash=.6
+	if not built: return
+	goal_text.text="✓  "+goal_text.text
+	if goal_tween: goal_tween.kill()
+	goal_panel.modulate=Color(1.5,1.4,1.,1.)
+	goal_tween=create_tween()
+	goal_tween.tween_property(goal_panel,"modulate",Color.WHITE,.5)
+	keys_alpha=0.
+
+# --- Context prompts -------------------------------------------------------------
+# prompts: ["키|설명", ...]. 좌클릭/우클릭(+유지) become mouse icons, the rest key caps.
 
 func set_keys(prompts:Array) -> void:
-	# prompts: ["키|설명", ...]
-	for c in keys_row.get_children(): c.queue_free()
+	_ensure()
+	for c in keys_list.get_children():
+		keys_list.remove_child(c)
+		c.queue_free()
 	for p in prompts:
 		var parts:=String(p).split("|")
-		var chip:=PanelContainer.new()
-		chip.add_theme_stylebox_override("panel",_style(Color(.08,.09,.08,.82),Color(1,1,1,.25)))
+		var key:=parts[0].strip_edges()
 		var row:=HBoxContainer.new()
 		row.add_theme_constant_override("separation",8)
-		chip.add_child(row)
-		var key:=_label(16,Color("1b1b1b"))
-		key.text=" "+parts[0]+" "
-		var cap:=StyleBoxFlat.new()
-		cap.bg_color=Color("f2ead8")
-		cap.set_corner_radius_all(5)
-		cap.content_margin_left=4
-		cap.content_margin_right=4
-		var key_box:=PanelContainer.new()
-		key_box.add_theme_stylebox_override("panel",cap)
-		key_box.add_child(key)
-		row.add_child(key_box)
+		row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		for token in key.split("→"):
+			token=token.strip_edges()
+			if token.begins_with("좌클릭") or token.begins_with("우클릭"):
+				row.add_child(MouseIcon.new(1 if token.begins_with("좌") else 2,token.contains("유지")))
+				if token.contains("유지"):
+					var hold_tag:=_label(12,DIM)
+					hold_tag.text="길게"
+					row.add_child(hold_tag)
+			elif token=="떼기":
+				var tag:=_label(12,DIM)
+				tag.text="→ 떼기"
+				row.add_child(tag)
+			elif token=="커서":
+				var fist:=_label(20,TEXT)
+				fist.text="✊"
+				row.add_child(fist)
+			else:
+				row.add_child(KeyCap.new(token.replace(" 유지","").replace("스페이스","Space"),font))
+				if token.contains("유지"):
+					var held:=_label(12,DIM)
+					held.text="길게"
+					row.add_child(held)
 		if parts.size()>1:
-			var what:=_label(16,Color("f4efe2"))
+			var what:=_label(15,TEXT)
 			what.text=parts[1]
 			row.add_child(what)
-		keys_row.add_child(chip)
+		keys_list.add_child(row)
 	keys_row.visible=not prompts.is_empty()
+	keys_row.reset_size()
+	keys_alpha=0.
+
+func show_card(icon:String,title:String,key:String,desc:String) -> void:
+	_ensure()
+	card_icon.text=icon
+	card_name.text="%s   [%s]" % [title,key]
+	card_desc.text=desc
+	card_left=4.
+	card.show()
+	card.modulate.a=0.
+	card.offset_left=-260
+	var t:=create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	t.tween_property(card,"modulate:a",1.,.3)
+	t.tween_property(card,"offset_left",-300.,.3)
+
+# --- World marker ----------------------------------------------------------------
 
 func set_beacon(at:Vector3,scale:=1.0) -> void:
 	beacon_at=at
 	beacon_scale=scale
-	if beacon==null: return
-	beacon.visible=at!=Vector3.INF
+	if at!=Vector3.INF: _build_beacon()
+	if beacon!=null: beacon.visible=at!=Vector3.INF
 
-# A tall soft light column with a ring on the floor, at the giant's scale.
+# A thin ring on the floor with a soft inner disc, at the giant's scale.
 func make_beacon(parent:Node3D) -> void:
-	if beacon!=null: return
+	beacon_parent=parent
+
+func _build_beacon() -> void:
+	if beacon!=null or beacon_parent==null: return
+	var parent:=beacon_parent
 	beacon=Node3D.new()
 	var mat:=StandardMaterial3D.new()
 	mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color=Color(.6,1.,.78,.28)
-	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
-	var column:=MeshInstance3D.new()
-	var tube:=CylinderMesh.new()
-	tube.top_radius=.18
-	tube.bottom_radius=.3
-	tube.height=3.
-	tube.cap_top=false
-	tube.cap_bottom=false
-	column.mesh=tube
-	column.position.y=1.5
-	column.material_override=mat
-	column.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	beacon.add_child(column)
+	mat.albedo_color=Color(GOLD,.85)
+	mat.no_depth_test=true
 	var ring:=MeshInstance3D.new()
 	var torus:=TorusMesh.new()
-	torus.inner_radius=.42
-	torus.outer_radius=.55
+	torus.inner_radius=.46
+	torus.outer_radius=.5
+	torus.rings=48
+	torus.ring_segments=4
 	ring.mesh=torus
-	var solid:=mat.duplicate()
-	solid.albedo_color=Color(.6,1.,.78,.85)
-	ring.material_override=solid
-	ring.position.y=.02
+	ring.material_override=mat
+	ring.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	beacon.add_child(ring)
+	var disc:=MeshInstance3D.new()
+	var plane:=CylinderMesh.new()
+	plane.top_radius=.46
+	plane.bottom_radius=.46
+	plane.height=.002
+	disc.mesh=plane
+	var soft:StandardMaterial3D=mat.duplicate()
+	soft.albedo_color=Color(GOLD,.12)
+	disc.material_override=soft
+	disc.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beacon.add_child(disc)
 	parent.add_child(beacon)
 	beacon.visible=beacon_at!=Vector3.INF
 
+# --- Per frame -------------------------------------------------------------------
+
 func tick(dt:float,camera:Camera3D) -> void:
+	if not built: return
+	clock+=dt
+	# Subtitle: fade in, hold for its reading time, fade out.
 	if not line.is_empty():
+		hold+=dt
 		var length:=String(line.text).length()
-		if shown<length:
-			shown=minf(length,shown+dt*TYPE_SPEED)
-			words.visible_characters=int(shown)
+		var life:=(2.6 if line.wait else 1.6)+length*.055
+		shown=length
+		box.modulate.a=clampf(minf(hold/.25,(life-hold)/.35),0.,1.)
+		if hold>=life: _next()
+	if line.is_empty(): box.modulate.a=0.
+	box.visible=box.modulate.a>.01
+	if card_left>0.:
+		card_left-=dt
+		if card_left<=.4: card.modulate.a=maxf(0.,card_left/.4)
+		if card_left<=0.: card.hide()
+	if camera==null: return
+	var view:=get_viewport().get_visible_rect().size
+	# The prompt sits beside its target (or the giant) and eases toward it.
+	if keys_row.visible:
+		# Beside the target while it is on screen, otherwise beside the giant.
+		var anchor:=beacon_at
+		if anchor==Vector3.INF or not Rect2(Vector2.ZERO,view).grow(-40.).has_point(camera.unproject_position(anchor)): anchor=player_at
+		keys_alpha=minf(1.,keys_alpha+dt*3.)
+		keys_row.modulate.a=keys_alpha
+		if anchor!=Vector3.INF:
+			var at:=camera.unproject_position(anchor)+Vector2(34,-keys_row.size.y*.5)
+			at=at.clamp(Vector2(12,80),view-keys_row.size-Vector2(12,12))
+			keys_row.position=keys_row.position.lerp(at,1.-exp(-dt*10.)) if keys_alpha>.1 else at
 		else:
-			hold+=dt
-			if not line.wait and hold>1.6+length*.035: _next()
-		more.visible=not line.is_empty() and bool(line.get("wait",false)) and shown>=String(line.get("text","")).length()
-	if done_flash>0.:
-		done_flash-=dt
-		goal_panel.modulate=Color(1,1,1).lerp(Color(1.6,2.,1.6),clampf(done_flash/.6,0.,1.))
-	else: goal_panel.modulate=Color.WHITE
-	if beacon==null or camera==null: return
+			keys_row.position=Vector2(view.x*.5-keys_row.size.x*.5,view.y*.72)
+	if beacon==null: return
 	if beacon_at==Vector3.INF:
 		beacon.hide()
 		arrow.hide()
 		return
 	beacon.show()
-	beacon.position=beacon_at
-	beacon.scale=Vector3.ONE*beacon_scale*(1.+.06*sin(Time.get_ticks_msec()*.006))
-	var view:=get_viewport().get_visible_rect().size
-	var screen:=camera.unproject_position(beacon_at+Vector3.UP*.5*beacon_scale)
-	var margin:=48.
+	beacon.position=beacon_at+Vector3.UP*.01*beacon_scale
+	beacon.scale=Vector3(1,.3,1)*beacon_scale*(1.+.05*sin(clock*3.))
+	var screen:=camera.unproject_position(beacon_at)
+	var margin:=40.
 	var inside:=Rect2(Vector2(margin,margin),view-Vector2(margin,margin)*2.).has_point(screen)
 	arrow.visible=not inside
 	if not inside:
 		var centre:=view*.5
 		var dir:=(screen-centre).normalized()
 		var edge:=centre+dir*minf((view.x*.5-margin)/maxf(.001,absf(dir.x)),(view.y*.5-margin)/maxf(.001,absf(dir.y)))
-		arrow.position=edge-arrow.pivot_offset
+		arrow.pivot_offset=arrow.size*.5
+		arrow.position=edge-arrow.size*.5
 		arrow.rotation=dir.angle()

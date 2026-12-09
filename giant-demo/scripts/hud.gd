@@ -508,6 +508,8 @@ var select: OptionButton
 var trial_description: Label
 var restart_btn: Button
 var meters: Array[Dictionary] = []
+# The Jurassic tutorial hides the stat panels and the old key ribbon.
+var clean_view := false
 var form: Label
 var feedback: Label
 var feed_time := 0.0
@@ -623,7 +625,7 @@ func make_fighter_hud(right:bool) -> Dictionary:
 	var balance_text := label_for("",14,CREAM)
 	readout_column.add_child(balance_text)
 	var risk := meter(col,RED,4)
-	return {"nameplate":who,"mass":mass_label,"hp":massbar,"stat":stat,"matchup":matchup,"state":status_label,"body":body,"ratio":ratio,"readout":balance_text,"risk":risk,"fighter_id":0}
+	return {"box":box,"nameplate":who,"mass":mass_label,"hp":massbar,"stat":stat,"matchup":matchup,"state":status_label,"body":body,"ratio":ratio,"readout":balance_text,"risk":risk,"fighter_id":0}
 
 func button_for(words:String, bright:=false) -> Button:
 	var b:=Button.new()
@@ -985,7 +987,8 @@ func refresh(dt:float,a,b,trial:int,remaining_enemies:int=1,auto_move:bool=true,
 		meters[1].matchup.text="티라노에 매달림" if a.link_owner!=null and a.link_owner.partner==b else "빨강 · 티라노가 나를 알아채지 못함"
 	meters[1].matchup.add_theme_color_override("font_color",MATCH_COLORS[band])
 	meters[1].nameplate.text=str(b.get_meta("opponent_name","청록 거인")) + ("  ·  %d인 대련" % (remaining_enemies+1) if trial in [0,5] else "  ·  상대")
-	ribbon.visible=trial!=6
+	ribbon.visible=trial!=6 and not clean_view
+	for m in meters: m.box.visible=not clean_view
 	lesson_box.visible=trial==6
 	map_box.visible=trial==Hunt.MODE and not shade.visible
 	var movement:="자동 달리기" if auto_move else ("제동 중" if a.move_speed>.12 else "정지")

@@ -82,7 +82,7 @@ func run() -> void:
 		await tick()
 		if g.prologue.phase=="forage": break
 	check(g.click.enabled and g.prologue.lesson_id()=="move","the tutorial starts on click controls with the walking lesson")
-	check(g.guide.box.visible and g.guide.goal_panel.visible and g.guide.keys_row.visible,"dialogue box, objective panel and key prompts are on screen")
+	check(g.guide.goal_panel.visible and g.guide.keys_row.visible and g.hud.clean_view,"objective strip and context prompt are on screen, stat panels hidden")
 	await read_on()
 	check(not g.guide.waiting(),"a click moves past a held line")
 	await steps(60)

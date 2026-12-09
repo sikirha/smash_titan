@@ -824,6 +824,7 @@ func build_round() -> void:
 	select_world()
 	click.reset(click_controls_allowed and trial==Hunt.MODE)
 	guide.clear()
+	hud.clean_view=trial==Hunt.MODE and hunt.story
 	field.player_collects_rubble=trial in [Hunt.MODE,CITY]
 	field.scale_pieces=trial==Hunt.MODE and hunt.story
 	field.rubble_density=150. if trial==CITY else 0.

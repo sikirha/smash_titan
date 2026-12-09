@@ -548,6 +548,8 @@ func gain_mass(amount: float, swallowed:=false) -> void:
 		gain_label.text=("삼키기 ×2   " if swallowed else "")+"+"+preload("res://scripts/hud.gd").mass_units(gain_total*display_mass_scale)
 		gain_label.modulate=Color("#ffdb74" if swallowed else "#95ffbd")
 		gain_label.position=Vector3.UP*3.8*size_factor
+		# A tiny story body gets a label in proportion, not one that fills the screen.
+		gain_label.pixel_size=.007*(clampf(size_factor*2.,.12,1.) if scaled_world else 1.)
 		gain_label.scale=Vector3.ONE*1.3
 		gain_tween=create_tween().set_parallel(true)
 		gain_tween.tween_property(gain_label,"scale",Vector3.ONE,.22)
