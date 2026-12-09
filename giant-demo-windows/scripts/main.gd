@@ -14,6 +14,11 @@ const Valley := preload("res://scripts/prehistoric_world.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Prologue := preload("res://scripts/prologue.gd")
 const PrologueWorld := preload("res://scripts/prologue_world.gd")
+const CityWorld := preload("res://scripts/city_world.gd")
+const CityMode := preload("res://scripts/city_mode.gd")
+const CITY := CityMode.MODE
+var city := CityMode.new()
+var camera_reach := 1.0
 var prologue := Prologue.new()
 # Ground slam skill unlocked through the persistent growth tree.
 const QUAKE_COOLDOWN := 3.0
@@ -615,6 +620,8 @@ func _ready() -> void:
 	hud.growth=growth
 	hud.growth_unlock_requested.connect(unlock_growth_node)
 	hud.prologue_requested.connect(start_prologue)
+	hud.city_requested.connect(start_city)
+	add_child(city)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
 		add_child(audio)
@@ -774,6 +781,7 @@ func select_world() -> void:
 	flying_props.clear()
 	var wanted:Script=Arena
 	if trial==Hunt.MODE: wanted=PrologueWorld if hunt.story else Valley
+	elif trial==CITY: wanted=CityWorld
 	if arena!=null and arena.get_script()==wanted:
 		arena.reset_structures()
 		return
@@ -795,8 +803,10 @@ func build_round() -> void:
 	grip_mouse_armed=false
 	field.reset()
 	select_world()
-	field.player_collects_rubble=trial==Hunt.MODE
+	field.player_collects_rubble=trial in [Hunt.MODE,CITY]
 	field.scale_pieces=trial==Hunt.MODE and hunt.story
+	field.rubble_density=150. if trial==CITY else 0.
+	city.clear()
 	if trial==Hunt.MODE:
 		hunt.reset()
 		if not hunt.story: field.refill_supply(0.,Hunt.SUPPLY_CENTER,true)
@@ -814,7 +824,7 @@ func build_round() -> void:
 	drops.clear()
 	last_pose.clear()
 	next_skid.clear()
-	var count:=hunt.roster.size() if trial==Hunt.MODE else (4 if trial==5 else (3 if trial==0 else 2))
+	var count:=hunt.roster.size() if trial==Hunt.MODE else (1 if trial==CITY else (4 if trial==5 else (3 if trial==0 else 2)))
 	opposition.clear()
 	for i in count:
 		var brain:=DuelistAI.new()
@@ -842,6 +852,10 @@ func build_round() -> void:
 	if trial==Hunt.MODE:
 		focus_point=fighters[0].position+Vector3(1.0,.55,-.4)
 		camera.size=growth_view(fighters[0].size_factor)+camera_bias
+	if trial==CITY:
+		focus_point=fighters[0].position+Vector3(0,1.2,0)
+		camera.size=growth_view(fighters[0].size_factor)+2.5+camera_bias
+		city.begin(self,arena,fighters[0])
 	camera_pose()
 
 func spawn_fighter(i:int) -> void:
@@ -859,6 +873,10 @@ func spawn_fighter(i:int) -> void:
 		if hunt.story: f.height_per_size=float(Hunt.HEIGHT_PER_SIZE.get(entry.species,0.))
 		f.configure(entry.mass,Vector2(1,-.24) if i==0 else Vector2.LEFT.rotated(i*.72))
 		hunt.prepare(f,i)
+	elif trial==CITY:
+		# Start on an avenue at the edge of downtown, facing the towers.
+		f.position=Vector3(-14.5,0,8.7)
+		f.configure(CityMode.START_MASS,Vector2(1,-.45).normalized())
 	else:
 		var starts:=[Vector3(-3.6,0,0),Vector3(3.6,0,0),Vector3(1.2,0,-3.2),Vector3(2.6,0,3.0)]
 		var masses:=[100.,178. if trial in [3,5] else 100.,122. if trial==0 else 48.,26.]
@@ -868,7 +886,7 @@ func spawn_fighter(i:int) -> void:
 			f.set_meta("opponent_name",["","중량 수호자" if trial in [3,5] else ("상체 중량 표적" if trial==4 else "청록 거인"),"자줏빛 거인" if trial==0 else "선봉 거인","척후 거인"][i])
 			f.set_meta("minor",trial==5 and i>=2)
 		if trial==4 and i==1: f.upper_ratio=.72
-	if i==0 and trial==Hunt.MODE: growth.apply_to(f)
+	if i==0 and trial in [Hunt.MODE,CITY]: growth.apply_to(f)
 	var visual=DinoModel.new() if animal else Model.new()
 	f.add_child(visual)
 	if animal: visual.setup_species(hunt.roster[i].species)
@@ -915,6 +933,15 @@ func replenish_hunt() -> void:
 
 func start_prologue() -> void:
 	start_game(Hunt.MODE,true)
+
+func start_city() -> void:
+	hunt.story=false
+	tail_practice_waiting=false
+	pin_practice_mass=0.
+	pin_practice_rear=false
+	trial=CITY
+	build_round()
+	resume_game()
 
 func start_game(idx: int, story:=false) -> void:
 	hunt.story=story and idx==Hunt.MODE
@@ -1069,6 +1096,11 @@ func _input(e: InputEvent) -> void:
 				if struggle_mouse_steps.size()<96: struggle_mouse_steps.append(delta)
 		if e is InputEventMouseMotion and fighters[0].state in ["holding","held"] and e.position.distance_squared_to(grip_mouse_origin)>4.0:
 			grip_mouse_armed=true
+		if e is InputEventMouseButton and e.pressed and trial==CITY and city.holding() and e.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+			if e.button_index==MOUSE_BUTTON_LEFT: city.crush_held()
+			else: city.throw_held(aim_world)
+			get_viewport().set_input_as_handled()
+			return
 		if e is InputEventMouseButton:
 			match e.button_index:
 				MOUSE_BUTTON_LEFT:
@@ -1110,6 +1142,10 @@ func _input(e: InputEvent) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and not e.echo:
 		var code = e.physical_keycode if e.physical_keycode else e.keycode
+		if e.pressed and code==KEY_F9:
+			start_city()
+			get_viewport().set_input_as_handled()
+			return
 		if e.pressed and code in [KEY_F7,KEY_F8] and (not playing or trial==Hunt.MODE):
 			if code==KEY_F8: start_tail_practice()
 			else: start_rex_practice()
@@ -1135,8 +1171,17 @@ func _unhandled_input(e: InputEvent) -> void:
 			try_quake()
 			get_viewport().set_input_as_handled()
 			return
+		if e.pressed and trial==CITY and code in [KEY_G,KEY_N,KEY_K]:
+			if code==KEY_G: city.thrash()
+			elif code==KEY_K:
+				city.film_mode=not city.film_mode
+				hud.say("촬영 모드 켬 · 질량이 60% 아래로 줄지 않아" if city.film_mode else "촬영 모드 끔",1.6)
+			else: city.next_wave=city.clock
+			get_viewport().set_input_as_handled()
+			return
 		if e.pressed and code==KEY_T:
 			if trial==6: tutorial.restart_current()
+			elif trial==CITY: start_city()
 			elif hunt.story: start_prologue()
 			else: start_game(trial)
 			get_viewport().set_input_as_handled()
@@ -1147,6 +1192,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			return
 		if code in [KEY_Q,KEY_R,KEY_E,KEY_W,KEY_ENTER,KEY_KP_ENTER]:
 			keys[code] = e.pressed
+			if e.pressed and code==KEY_R and trial==CITY and has_pointer_aim and city.try_snatch(aim_screen,camera):
+				taps[&"jab"]=aim_screen
+				get_viewport().set_input_as_handled()
+				return
 			if e.pressed:
 				taps[code] = true
 				if code==KEY_R:
@@ -1155,10 +1204,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	if playing and e is InputEventMouseButton and e.pressed:
 		if e.button_index==MOUSE_BUTTON_WHEEL_UP: camera_bias = maxf(-1.8,camera_bias-.65)
-		elif e.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera_bias = minf(4.0,camera_bias+.65)
+		elif e.button_index==MOUSE_BUTTON_WHEEL_DOWN:
+			# The city demo can pull out to a wide shot over the whole skyline.
+			camera_bias = minf(4.0,camera_bias+.65) if trial!=CITY else minf(60.,camera_bias+.65*maxf(1.,camera_bias*.3))
 
 func camera_pose() -> void:
-	camera.position = focus_point+Vector3(14,15.8,22)
+	camera.far = 165.0*camera_reach
+	camera.position = focus_point+Vector3(14,15.8,22)*camera_reach
 	camera.look_at(focus_point, Vector3.UP)
 	camera.h_offset = camera_jolt.x
 	camera.v_offset = camera_jolt.y
@@ -1179,6 +1231,7 @@ func nearest_enemy():
 	var player: Fighter= fighters[0]
 	if player.link_owner!=null:
 		return player.link_owner.partner if player.link_owner.rider==player else player.link_owner.rider
+	if fighters.size()<2: return fighters[0]
 	var closest = fighters[1]
 	var distance := INF
 	for i in range(1,fighters.size()):
@@ -1191,7 +1244,7 @@ func nearest_enemy():
 	return closest
 
 func _process(dt: float) -> void:
-	if fighters.size()<2: return
+	if fighters.size()<(1 if trial==CITY else 2): return
 	if playing:
 		var nearest:Fighter=nearest_enemy()
 		var delta_pos: Vector3 = nearest.position-fighters[0].position
@@ -1253,6 +1306,13 @@ func _process(dt: float) -> void:
 				middle=middle.lerp(boss_center,reveal)
 				var needed:=maxf((high.x-low.x)/aspect,high.y-low.y)*1.18+1.0
 				target_size=lerpf(target_size,maxf(target_size,maxf(12.+2.*clearance,needed)+camera_bias),reveal)
+		if trial==CITY:
+			var lead:=player.drive.limit_length(player.TOP_SPEED)*(.09*body_scale)
+			middle=player.position+Vector3(lead.x,.60+body_scale*.64+altitude*.52,lead.y)
+			target_size=maxf(4.4,growth_view(body_scale)+2.5+altitude*.55+camera_bias)
+			camera_reach=maxf(1.,camera.size/12.)
+			arena.update_view(focus_point,camera.size*1.1)
+		else: camera_reach=1.
 		focus_point = focus_point.lerp(middle,1-exp(-dt*5.6))
 		camera.size=lerpf(camera.size,target_size,1.-exp(-dt*(3.3 if target_size>camera.size else 1.9)))
 		camera_jolt = camera_jolt.lerp(Vector2.ZERO,1-exp(-dt*20.0))
@@ -1275,6 +1335,7 @@ func _process(dt: float) -> void:
 		for i in range(1,fighters.size()):
 			models[i].set_threat_band(-1 if fighters[i].eliminated() else fighters[0].attack_band_against(fighters[i]))
 		hud.refresh(dt,fighters[0],opponent,trial,live_enemies(),drive,Vector2(camera.global_basis.x.x,camera.global_basis.x.z).normalized())
+		if trial==CITY: city_hud()
 		if pin_practice_mass>0.:
 			hud.form.text+="   ·   1–3 탑승자 %.0f kg   ·   F6 정면 / Shift+F6 뒤" % pin_practice_mass
 		if trial==Hunt.MODE:
@@ -1596,7 +1657,7 @@ func pair_commands(commands:Dictionary,actor:Fighter,other:Fighter) -> Dictionar
 	return filtered
 
 func _physics_process(dt: float) -> void:
-	if not playing or fighters.size()<2: return
+	if not playing or fighters.size()<(1 if trial==CITY else 2): return
 	if freeze_left>0:
 		if not (taps.has(&"spin_release") or taps.has(&"prop_throw")):
 			freeze_left -= dt
@@ -1749,6 +1810,7 @@ func _physics_process(dt: float) -> void:
 		"reach_jump":jump_to_back,
 		"grab":grab and not rock_input and not mutual,"jump":taps.has(KEY_E),"slide":free_attack and (taps.has(KEY_W) or (right_click and ground_target==null and running_tackle)),
 		"act":left_click and (ground_target!=null or player.state in ["clash","mount","mounted","pound"])}
+	if trial==CITY: input.speed_limit=city.speed_limit()
 	if is_instance_valid(player.link_owner) and player.link_owner.rider==player:
 		if player.link_owner.connection=="ride": input.climb_back=holding_r
 		if not regrip.is_empty(): input.regrip_joint=regrip
@@ -1983,6 +2045,7 @@ func _physics_process(dt: float) -> void:
 			else: field.refill_supply(dt,Hunt.SUPPLY_CENTER)
 		field.tick(dt,fighters,duel,carried_items.values().has(field.rock))
 		arena.step_structures(dt)
+		if trial==CITY: city.step(dt)
 		for i in fighters.size():
 			var f = fighters[i]
 			if i==0 and f.state=="grab" and f.previous_action_time<=Fighter.GRAB_CLOSE and f.action_time>Fighter.GRAB_CLOSE:
@@ -2094,7 +2157,7 @@ func _terrain_strike(pos: Vector3, dir: Vector2, strength: float) -> void:
 func _structure_broken(point: Vector3, amount: float, _beneficiary: Node, material:="mineral") -> void:
 	if material=="amber": field.spawn_rubble(point,amount,0,"mineral",Growth.SPECIAL_CHANCE_AMBER)
 	else: field.spawn_rubble(point,amount,0,material)
-	hud.say("사물 파괴  ·  흩어진 조각을 밟아 질량을 흡수해." if trial==Hunt.MODE else "건물 붕괴  ·  잔해 위를 지나가면 흡수해.",2.2)
+	if trial!=CITY: hud.say("사물 파괴  ·  흩어진 조각을 밟아 질량을 흡수해." if trial==Hunt.MODE else "건물 붕괴  ·  잔해 위를 지나가면 흡수해.",2.2)
 
 func impact_feedback(dir: Vector2,strength: float) -> void:
 	var force := clampf(strength,.18,1.6)
@@ -2131,7 +2194,10 @@ func _on_defeat(loser: Node) -> void:
 	cursor.hide()
 	for i in fighters.size(): models[i].sync(0.016,fighters[i])
 	hud.refresh(0,fighters[0],loser if loser!=fighters[0] else nearest_enemy(),trial,live_enemies(),drive)
-	if trial==Hunt.MODE:
+	if trial==CITY:
+		arena.clear_hover()
+		hud.open_menu("도시 파괴 종료","%s   ·   %s   ·   T 다시 시작" % [city.city_line(),city.status_line()],true)
+	elif trial==Hunt.MODE:
 		arena.clear_hover()
 		hud.open_menu("티라노사우루스 격파" if loser!=fighters[0] else "사냥 종료","사냥 %d마리   ·   생존 시간 %d분 %02d초" % [hunt.hunts,floori(elapsed/60.0),int(elapsed)%60],true)
 	else: hud.open_menu("대련 승리" if loser!=fighters[0] else "대련 패배","거인의 몸 질량이 소진됐어. 다른 진입 각도로 다시 도전해 봐.",true)
@@ -2213,7 +2279,7 @@ func _on_mass_hit(victim:Fighter,pos:Vector3,lost:float,direction:Vector2) -> vo
 
 func step_drops(dt: float) -> void:
 	if drops.is_empty(): return
-	var collectors:Array=[fighters[0]] if trial==Hunt.MODE else fighters
+	var collectors:Array=[fighters[0]] if trial in [Hunt.MODE,CITY] else fighters
 	for i in range(drops.size()-1,-1,-1):
 		var d: Dictionary = drops[i]
 		d.age += dt
@@ -2265,7 +2331,7 @@ func step_drops(dt: float) -> void:
 # --- Persistent growth -------------------------------------------------------
 
 func growth_active() -> bool:
-	return trial==Hunt.MODE
+	return trial in [Hunt.MODE,CITY]
 
 func _on_material_absorbed(collector:Node, material:String, amount:float, special_chance:float) -> void:
 	gain_growth_material(collector,material,amount,special_chance)
@@ -2321,6 +2387,7 @@ func step_quake(dt:float) -> void:
 # with the existing impulse and balance rules; nothing bypasses joint contact.
 func release_quake(player:Fighter, center:Vector3) -> Dictionary:
 	var radius:=QUAKE_RADIUS*player.size_factor*growth.quake_radius_scale()
+	if arena.has_method("activate_around"): arena.activate_around(center,radius)
 	var flat:=Vector2(center.x,center.z)
 	var result:={"fighters":[],"structures":[]}
 	for f in fighters:
@@ -2348,6 +2415,7 @@ func release_quake(player:Fighter, center:Vector3) -> Dictionary:
 		dir=dir.normalized() if dir.length_squared()>.0001 else player.facing
 		if arena.contact_structure(prop,point,dir,4.2+3.6*falloff,player.mass,player,"stomp"):
 			result.structures.append(prop)
+	if trial==CITY: city.quake(center,radius)
 	for i in 8:
 		var spoke:=Vector2.RIGHT.rotated(TAU*i/8.)
 		field.burst(center+Vector3(spoke.x,0,spoke.y)*radius*.45,spoke,.9,true)
@@ -2372,3 +2440,17 @@ func finish_prologue(won:bool) -> void:
 		hud.open_menu("복수 완료","작은 무리에게 부서졌던 거인이 우두머리를 쓰러뜨렸어. 이제 공룡 시대에서 더 크게 자라 봐.",true)
 	else:
 		hud.open_menu("추락 프롤로그 실패","다시 추락 프롤로그를 시작하거나 공룡 시대로 넘어갈 수 있어. T로 바로 재시작.",true)
+
+
+# --- City destruction demo -------------------------------------------------------
+
+func city_hud() -> void:
+	var m:Dictionary=hud.meters[1]
+	m.nameplate.text="도시 방위군"
+	m.mass.text=""
+	m.stat.text=city.status_line()
+	m.matchup.text=city.city_line()
+	m.state.text=city.perf_line()
+	m.hp.value=100.*city.snare_scale()
+	hud.form.text=hud.form.text.replace(str(hud.options[clampi(trial,0,hud.options.size()-1)]),"도시 파괴 · 키 %d m" % roundi(city.height_meters()))
+	hud.form.text+="   ·   G 몸부림 · F 내려찍기 · R 헬기 낚아채기 · N 다음 공격 · K 촬영 모드"

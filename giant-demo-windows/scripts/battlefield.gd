@@ -36,6 +36,8 @@ var ripple_mesh:=TorusMesh.new()
 var arena
 # Prologue: rubble is drawn and scattered at the size of what broke, from berry crumbs to boulders.
 var scale_pieces:=false
+# City demo: rubble is drawn at the volume of its mass at this density (0 = off).
+var rubble_density:=0.
 
 func floor_half() -> Vector2:
 	return (arena.half_extent if arena!=null else Vector2(17.,12.))-Vector2(.5,.5)
@@ -396,6 +398,10 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 			var share_kg:=amount/count
 			var shape:=pow(absf(stone.scale.x*stone.scale.y*stone.scale.z),1./3.)
 			stone.scale*=real_volume_scale(stone.mesh,share_kg,600. if material=="wood" else 2600.)/maxf(.01,shape)
+		elif rubble_density>0.:
+			var box:=stone.mesh.get_aabb().size
+			var shape:=pow(absf(stone.scale.x*stone.scale.y*stone.scale.z),1./3.)
+			stone.scale*=pow(amount/count/rubble_density/maxf(.000001,box.x*box.y*box.z*.5),1./3.)/maxf(.01,shape)
 		stone.material_overlay=pickup_glow()
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)

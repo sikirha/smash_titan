@@ -8,6 +8,7 @@ signal grip_practice_requested
 signal restart_requested
 signal growth_unlock_requested(id: String)
 signal prologue_requested
+signal city_requested
 
 const CREAM = Color("#f9eed5")
 const INK = Color("#182c29ed")
@@ -855,6 +856,10 @@ func build_modal() -> void:
 	prologue_btn.tooltip_text="외계에서 떨어진 거인 · 작은 공룡 무리에게 당한 뒤 다시 커져 복수하기"
 	actions.add_child(prologue_btn)
 	prologue_btn.pressed.connect(func(): prologue_requested.emit())
+	var city_btn:=button_for("도시 파괴 데모   F9")
+	city_btn.tooltip_text="현대 시가지 · 탱크·헬기·전투기를 상대로 도시를 부수며 커지기"
+	actions.add_child(city_btn)
+	city_btn.pressed.connect(func(): city_requested.emit())
 	quick_duel=button_for("공룡 시대 바로 시작")
 	quick_duel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(quick_duel)
