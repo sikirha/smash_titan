@@ -95,6 +95,9 @@ var mandible := Node3D.new()
 var tail: Array[Node3D] = []
 var tail_tension:=Vector2.ZERO
 var balance_struggle:=0.
+# The drawn lean trails the body's balance state slightly, so a blow that jolts
+# the lean in one tick still reads as the body being thrown, not teleported.
+var shown_lean:=Vector2.ZERO
 var swing_drag:=Vector2.ZERO
 var buck_pose:=Vector3.ZERO
 var buck_exposed_side:=1.
@@ -501,6 +504,7 @@ func sync(dt:float,f) -> void:
 		prone_pose=move_toward(prone_pose,1.-f.recovery_fraction(),dt/maxf(.35,f.rise_time*.55))
 	else: prone_pose=0.
 	var down:=smoothstep(0.,1.,prone_pose)
+	shown_lean=shown_lean.lerp(f.lean,1.-exp(-dt*(16. if state!="down" else 9.)))
 	var jolt:=clampf(f.contact_strength,0.0,1.0)*exp(-maxf(f.contact_age,0.0)*12.0)
 	var bite:=smoothstep(.08,.23,t)*(1.0-smoothstep(.32,.59,t)) if state=="punch" else 0.0
 	var low_bite:=0.
@@ -527,7 +531,7 @@ func sync(dt:float,f) -> void:
 		gripped_joint=f.link_owner.grip_joint
 	swing_drag=swing_drag.lerp(drag,1.-exp(-dt*(10. if spinning else 6.)))
 	var local_drag:=Vector2(swing_drag.dot(right),swing_drag.dot(facing))
-	var roll:float=-f.lean.dot(right)*.33
+	var roll:float=-shown_lean.dot(right)*.33
 	var turn:float=clampf(-f.turning_rate*f.move_speed*.15,-.47,.47)
 	var rolling:bool=state=="launched" and f.buck_roll_duration>0. and not f.buck_roll_dir.is_zero_approx()
 	if rolling and last_state!="launched": roll_entry=trunk.quaternion
@@ -572,9 +576,9 @@ func sync(dt:float,f) -> void:
 	# Fighting for balance: the body pitches and rolls with its lean, the hips
 	# slide under it, and the neck and tail swing out against the fall.
 	var upright:float=(1.-down)*(0. if seated else 1.)
-	var lean_ahead:float=f.lean.dot(facing)*upright
-	var lean_side:float=f.lean.dot(right)*upright
-	var struggle:float=smoothstep(.10,.45,f.lean.length())*upright
+	var lean_ahead:float=shown_lean.dot(facing)*upright
+	var lean_side:float=shown_lean.dot(right)*upright
+	var struggle:float=smoothstep(.10,.45,shown_lean.length())*upright
 	if state=="stagger": struggle=maxf(struggle,.75*upright)
 	balance_struggle=lerpf(balance_struggle,struggle,1.-exp(-dt*9.))
 	var quiver:=sin(clock*12.5)*balance_struggle
@@ -702,13 +706,15 @@ func _pose_leg(i:int,phase:float,speed:float,down:float,f,drag:Vector2,buck_lift
 	# throws the opposite foot out to catch itself.
 	var right:=Vector2(f.facing.y,-f.facing.x)
 	var struck:bool=str(f.contact_joint).begins_with("left_" if i==0 else "right_") and str(f.contact_joint).get_slice("_",1) in ["foot","heel","ankle","achilles","shin","knee","thigh","hip"]
-	if struck and f.contact_age<.6 and f.state not in ["down","rise"]:
-		var knock:=clampf(f.contact_strength*1.6,.25,1.)*(1.-smoothstep(.12,.6,f.contact_age))
+	# Both fade out with the fall pose instead of vanishing on the frame the body goes down.
+	var standing:=1.-down
+	if struck and f.contact_age<.6 and standing>.01:
+		var knock:=clampf(f.contact_strength*1.6,.25,1.)*(1.-smoothstep(.12,.6,f.contact_age))*standing
 		var push:=Vector2(f.contact_direction.x,f.contact_direction.z)
 		local+=Vector3(push.dot(right),.0,push.dot(f.facing))*.55*knock+Vector3(0,.16*knock*sin(clampf(f.contact_age/.5,0.,1.)*PI),0)
-	if balance_struggle>.05 and f.state not in ["down","rise"]:
-		var tip:=Vector2(f.lean.dot(right),f.lean.dot(f.facing))
-		var catching:=1. if side*tip.x>=0. else .35
+	if balance_struggle>.05 and standing>.01:
+		var tip:=Vector2(shown_lean.dot(right),shown_lean.dot(f.facing))
+		var catching:=(1. if side*tip.x>=0. else .35)*standing
 		local+=Vector3(tip.x,0.,tip.y)*.55*balance_struggle*catching+Vector3(0,.10*balance_struggle*catching*maxf(0.,sin(clock*9.+side)),0)
 	var desired:=scaled.to_global(local)
 	var walking:bool=buck_lift<.015 and down<.05 and f.state in ["run","idle","brake","brace"] and stride_weight>.12

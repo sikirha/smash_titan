@@ -826,17 +826,21 @@ func imbalance(axis: Vector2, amount: float, part: String) -> void:
 	# carries it as far, only more slowly; it is not a bigger shove.
 	tilt_velocity += normal * amount * 4.65 * sway_clock()
 	if (lean + tilt_velocity * 0.18).length() > 0.48 and state!="launched":
-		if state != "stagger":
-			stagger_t = 0.0
-			peak_lean = 0.0
-			catch_available = true
-			state = "stagger"
-			action_time = 0.0
-			special_hit = false
-			launch_lift += jump_height
-			jump_height = 0.0
-			mount_lift = 0.0
-			drive *= 0.55
+		_begin_stagger()
+
+func _begin_stagger() -> void:
+	if state == "stagger":
+		return
+	stagger_t = 0.0
+	peak_lean = 0.0
+	catch_available = true
+	state = "stagger"
+	action_time = 0.0
+	special_hit = false
+	launch_lift += jump_height
+	jump_height = 0.0
+	mount_lift = 0.0
+	drive *= 0.55
 
 # Story bodies taller than the reference giant rock on a slower pendulum clock.
 func sway_clock() -> float:
@@ -858,6 +862,10 @@ func balance_step(dt: float, intent: Dictionary) -> void:
 	# stance fights it, instead of settling in one smooth return.
 	tilt_velocity += ((target - lean) * rate - tilt_velocity * (BALANCE_DAMPING + 1.6 * brace_amount) * damping_scale) * dt
 	lean += tilt_velocity * dt
+	# A sway that keeps building after the blow turns into a stagger, so the
+	# body can still step to catch itself or go over.
+	if state in ["idle","run","brake","brace"] and lean.length() > 0.55 and grace<=0.0:
+		_begin_stagger()
 	if state != "stagger":
 		return
 	stagger_t += dt

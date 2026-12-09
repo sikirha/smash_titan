@@ -1407,6 +1407,10 @@ func sync(dt: float, f) -> void:
 	var body_roll:=spread_roll*.35+support_mix*.060*walking
 	hips.quaternion=body_fall*Quaternion.from_euler(Vector3(jump_turn,hip_twist,body_roll))
 	var upper_blend:=1.0-exp(-dt*42.0) if pound or shove or grab or holding or held or jump or slide or down or punching or kicking or stomping or line_pose>.01 or defending>.001 or last_state=="brace" else blend
+	if down and not getting_up and not prone_landing and falling_phase<1.0:
+		# Toppling over: the limbs keep their flailing motion and only gradually
+		# reach for the ground, instead of snapping into the landing pose.
+		upper_blend=1.0-exp(-dt*lerpf(8.0,42.0,smoothstep(.15,1.0,falling_phase)))
 	hips.position=hips.position.lerp(Vector3(sway,hip_height,hip_forward+hammer*.10),upper_blend)
 	torso_yaw+=f.contact_twist*reaction*.44
 	chest.rotation=chest.rotation.lerp(Vector3(bend+impact*hit_dir.dot(facing)*.28,torso_yaw,spread_roll*.65-impact*hit_dir.dot(right)*.2),upper_blend)
