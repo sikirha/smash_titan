@@ -72,7 +72,16 @@ var struggle_mouse_steps:Array[Vector2]=[]
 var struggle_link:Node
 var keys := {}
 var drive: bool:
-	get: return not keys.get(&"brake",false)
+	get: return not keys.get(&"brake",false) and (not click.enabled or click.has_goal)
+# Click-to-move and fist-cursor attacks (dinosaur age and the Jurassic tutorial).
+const ClickControl := preload("res://scripts/click_control.gd")
+var click: Node3D
+# Tests and drills that steer with the old auto-run can turn click control off.
+var click_controls_allowed := true
+const TutorialGuide := preload("res://scripts/tutorial_guide.gd")
+var guide: CanvasLayer
+# Physics tests turn the tutorial walking pace off to drive bodies at full speed.
+var tutorial_pace_allowed := true
 var has_pointer_aim := false
 var taps := {}
 const PUSH_HOLD_TIME := .26
@@ -600,6 +609,11 @@ func _ready() -> void:
 	camera.current = true
 	add_child(camera)
 	camera_pose()
+	click=ClickControl.new()
+	add_child(click)
+	guide=TutorialGuide.new()
+	add_child(guide)
+	guide.make_beacon(self)
 	cursor = Node3D.new()
 	add_child(cursor)
 	var marker := MeshInstance3D.new()
@@ -808,6 +822,8 @@ func build_round() -> void:
 	grip_mouse_armed=false
 	field.reset()
 	select_world()
+	click.reset(click_controls_allowed and trial==Hunt.MODE)
+	guide.clear()
 	field.player_collects_rubble=trial in [Hunt.MODE,CITY]
 	field.scale_pieces=trial==Hunt.MODE and hunt.story
 	field.rubble_density=150. if trial==CITY else 0.
@@ -1078,6 +1094,7 @@ func clear_input() -> void:
 	taps.clear()
 	hand_gesture=false
 	left_hold=0.0
+	if click!=null: click.stop()
 	if not fighters.is_empty(): fighters[0].push_windup=0.0
 
 func pause_game() -> void:
@@ -1113,6 +1130,14 @@ func _input(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed and trial==CITY and city.holding() and e.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
 			if e.button_index==MOUSE_BUTTON_LEFT: city.crush_held()
 			else: city.throw_held(aim_world)
+			get_viewport().set_input_as_handled()
+			return
+		if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and guide.waiting():
+			# A held tutorial line takes the click instead of the giant.
+			if e.pressed: guide.advance()
+			get_viewport().set_input_as_handled()
+			return
+		if e is InputEventMouseButton and click.enabled and click_button(e):
 			get_viewport().set_input_as_handled()
 			return
 		if e is InputEventMouseButton:
@@ -1152,6 +1177,63 @@ func _input(e: InputEvent) -> void:
 							else: taps[&"foot"]=e.position
 							taps[&"escape_taps"]=int(taps.get(&"escape_taps",0))+int((fighters[0].state=="held" and not in_mutual_grip(fighters[0])) or carrying_rider(fighters[0]))
 					get_viewport().set_input_as_handled()
+
+# Click scheme: the floor is for walking, animals and props are for the fist.
+# Returns true when the click was used here; attacks on a target fall through
+# to the regular left-click path so the punch logic stays the same.
+func click_button(e:InputEventMouseButton) -> bool:
+	var player:Fighter=fighters[0]
+	var free:bool=player.link_owner==null and not is_instance_valid(held_prop) and player.state not in ["holding","held"]
+	if e.button_index==MOUSE_BUTTON_LEFT:
+		if not e.pressed:
+			if click.follow:
+				click.follow=false
+				return true
+			return false
+		if not free: return false
+		var kind:String=click.kind_at(self,e.position)
+		if kind=="ground":
+			var floor_point=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(e.position),camera.project_ray_normal(e.position))
+			if floor_point==null: return false
+			click.set_goal(floor_point)
+			click.follow=true
+			return true
+		click.stop()
+		if kind=="prop":
+			# A prop out of reach: walk up to it first, then the punch goes off.
+			var hit:Dictionary=arena.prop_contact(camera,e.position,player)
+			if not hit.is_empty() and Vector2(hit.point.x-player.position.x,hit.point.z-player.position.z).length()>click.STRIKE_REACH*player.size_factor:
+				click.set_goal(hit.point)
+				click.strike_prop=hit.item
+				click.strike_point=hit.point
+				return true
+		return false
+	if e.button_index==MOUSE_BUTTON_RIGHT:
+		if not e.pressed:
+			if click.right_grab:
+				click.right_grab=false
+				keys[KEY_R]=false
+				return true
+			return false
+		var kind:String=click.kind_at(self,e.position)
+		if not free or kind=="ground": return false
+		click.stop()
+		if kind=="prop":
+			var picked:Dictionary=grab_selection(e.position)
+			var item=picked.get("item")
+			if item!=null and available_prop(player,item) and player.position.distance_to(prop_surface(player,item))>ClickControl.GRAB_REACH*player.size_factor:
+				# Too far to reach: walk over first, the pick-up follows on arrival.
+				var at:Vector3=item.global_position
+				click.set_goal(at)
+				click.grab_prop=item
+				return true
+		click.right_grab=true
+		keys[KEY_R]=true
+		taps[KEY_R]=true
+		taps[&"grip_pick"]=grab_selection(e.position)
+		taps[&"grip_screen"]=e.position
+		return true
+	return false
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and not e.echo:
@@ -1218,8 +1300,13 @@ func _unhandled_input(e: InputEvent) -> void:
 			else: start_game(trial)
 			get_viewport().set_input_as_handled()
 			return
+		if e.pressed and code in [KEY_ENTER,KEY_KP_ENTER] and guide.busy():
+			guide.advance()
+			get_viewport().set_input_as_handled()
+			return
 		if code==KEY_SPACE:
 			keys[&"brake"]=e.pressed
+			if e.pressed: click.stop()
 			get_viewport().set_input_as_handled()
 			return
 		if code in [KEY_Q,KEY_R,KEY_E,KEY_W,KEY_ENTER,KEY_KP_ENTER]:
@@ -1356,7 +1443,9 @@ func _process(dt: float) -> void:
 		if has_pointer_aim:
 			var ground = Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(aim_screen),camera.project_ray_normal(aim_screen))
 			if ground != null: aim_world = ground
-		cursor.visible = playing and has_pointer_aim
+		cursor.visible = playing and has_pointer_aim and not click.enabled
+		click.tick(self,dt)
+		guide.tick(dt,camera)
 		cursor.position = Vector3(aim_world.x,0.06,aim_world.z)
 		# In the prologue the aim marker follows the giant's own scale.
 		cursor.scale=Vector3.ONE*(clampf(player.size_factor/.45,.25,4.) if trial==Hunt.MODE and hunt.story else 1.)
@@ -1379,6 +1468,7 @@ func _process(dt: float) -> void:
 		if hovered!=null and fighters[0].link_owner==null:
 			var region:=HUD.joint_name(hover.joint,hover.part)
 			info="R 올라타기  ·  우클릭 밟기" if hovered.grounded_target() else ("R 제압" if hovered.stun_left>0 else "R 붙잡기")
+			if click.enabled: info="좌클릭 때리기  ·  우클릭 "+("올라타기" if hovered.grounded_target() else ("제압" if hovered.stun_left>0 else "붙잡기"))
 			if hovered.link_owner!=null and hovered.link_owner.connection=="mount": info=region+"  ·  "+("깔린 거인" if hovered.link_owner.partner==hovered else "위에 탄 거인")+" 공격"
 			elif player.state=="jump":
 				var joint:=hovered.joint_sample(hover.joint)
@@ -1711,7 +1801,8 @@ func _physics_process(dt: float) -> void:
 		if has_pointer_aim:
 			var floor_point=Plane(Vector3.UP,0).intersects_ray(camera.project_ray_origin(aim_screen),camera.project_ray_normal(aim_screen))
 			if floor_point!=null: aim_world=floor_point
-	var direction := Vector2(aim_world.x-player.position.x,aim_world.z-player.position.z)
+	var steer:Vector3=click.steer_point(aim_world)
+	var direction := Vector2(steer.x-player.position.x,steer.z-player.position.z)
 	var heading:Vector2=direction.normalized() if has_pointer_aim and direction.length()>.32 else player.facing
 	var left_click:=taps.has(&"palm_press")
 	if tail_practice_waiting:
@@ -1945,9 +2036,9 @@ func _physics_process(dt: float) -> void:
 				input.kick=false
 			elif timed_shove:
 				input.push=true
-			elif picked!=null and (precise or not picked.overlooks(player)) and (buffered_action=="grab" or target_distance<5.2*player.size_factor):
+			elif picked!=null and (precise or not picked.overlooks(player)) and (buffered_action=="grab" or click.enabled or target_distance<5.2*player.size_factor):
 				pursuit=picked
-				pursuit_left=clampf(3.+target_distance/2.8,3.,24.) if buffered_action=="grab" else 1.4
+				pursuit_left=clampf(3.+target_distance/2.8,3.,24.) if buffered_action=="grab" or click.enabled else 1.4
 				pursuit_action=buffered_action
 				rock_input=false
 			elif not (input.slide or input.stomp or input.act):
@@ -2008,7 +2099,7 @@ func _physics_process(dt: float) -> void:
 			var ready:=Duel.can_ground_strike(player,pursuit) if prone else gap.length()<=reach
 			if precise: ready=not contact.is_empty()
 			elif prone and pursuit_action=="grab": ready=Duel.can_leap_mount(player,pursuit)
-			var approach:=pursuit_action=="grab" or prone or pursuit.stun_left>0 or gap.length()<reach+1.15*player.size_factor
+			var approach:bool=click.enabled or pursuit_action=="grab" or prone or pursuit.stun_left>0 or gap.length()<reach+1.15*player.size_factor
 			if preparing_jump and (ready and back_jump_lead>0. or not ready and gap.length()<.35*player.size_factor):
 				input.move=false
 				input.brake=true
@@ -2032,6 +2123,10 @@ func _physics_process(dt: float) -> void:
 					input.finisher_target=pursuit if pursuit_action=="grab" and pursuit.stun_left>0 and not precise else null
 				pursuit=null
 	player.set_meta("seeking_grip",pursuit_action=="grab" and is_instance_valid(pursuit))
+	if trial==Hunt.MODE and hunt.story and tutorial_pace_allowed:
+		# Tutorial pace: a steady walk measured in body heights, whatever the size.
+		var pace:float=prologue.pace_limit(player)/maxf(.01,player.speed_scale)
+		input.speed_limit=minf(float(input.get("speed_limit",Fighter.TOP_SPEED)),pace)
 	taps.clear()
 	if rock_input: field.rock_action(player)
 	input.combat_target=ground_target if ground_target!=null else player.aimed_enemy
@@ -2462,6 +2557,7 @@ func release_quake(player:Fighter, center:Vector3, radius:=-1.0, power:=1.0, lab
 # --- Crash prologue ------------------------------------------------------------
 
 func finish_prologue(won:bool) -> void:
+	guide.clear()
 	playing=false
 	ended=true
 	growth.save()

@@ -56,6 +56,7 @@ var boss_alert := false
 var rex_returning := false
 
 func reset() -> void:
+	story_calm=false
 	hunts=0
 	boss_alert=false
 	rex_returning=false
@@ -137,7 +138,11 @@ func entry_trait(index:int, key:String, fallback):
 	return roster[index].get(key,fallback)
 
 # Small prey is beneath notice. A hit still provokes the animal for a moment.
+# The tutorial keeps the rat off the shrunken giant until the revenge lesson.
+var story_calm:=false
+
 func ignores(index:int, f, player) -> bool:
+	if story_calm and f.get_meta("story_rat",false): return true
 	var ratio:float=entry_trait(index,"ignore_ratio",0.)
 	return ratio>0. and player.mass<f.mass*ratio and f.impact_age>=.25
 
