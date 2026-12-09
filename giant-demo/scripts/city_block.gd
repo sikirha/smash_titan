@@ -105,7 +105,7 @@ func touch(power:float,point:Vector3,dir:Vector2,owner_fighter:Node,kind_:String
 	var damage:=max_hp*clampf(.23+.23*(power/resistance-.63),.23,.44)*weight
 	if kind_ in ["shatter","shatter_charge"]: damage*=3.
 	hp=0. if band==0 else maxf(0.,hp-damage)
-	chipped.emit(point,dir,.64 if band==0 else .27)
+	chipped.emit(point,dir,.64 if band==0 or hp<=0. else .27)
 	if hp<=0.:
 		shatter(point,owner_fighter,dir)
 	else:
