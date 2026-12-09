@@ -93,7 +93,8 @@ func run() -> void:
 	var start:Vector3=h.pos
 	var length:float=g.city.tethers[0].length
 	for k in 150:
-		p.global_position+=Vector3(0,0,-1.6*sf*DT)
+		# Walk off from a standstill at a normal pace.
+		p.global_position+=Vector3(0,0,-1.6*sf*DT*minf(1.,k/30.))
 		await tick()
 	var gap:float=Vector3(h.pos).distance_to(Vector3(p.joint_sample("left_arm").center))
 	print("DRAG moved %.2f gap %.2f length %.2f state %s" % [Vector3(h.pos).distance_to(start),gap,length,h.state])
@@ -123,6 +124,30 @@ func run() -> void:
 	check(down>=4,"a thrash brings down most hooked helicopters (%d/5)" % down)
 	check(fastest>2.*sqrt(sf),"they are flung off with the whip's momentum (%.2f)" % fastest)
 	check(p.thrash_amount>.5,"the giant's own pose is visibly thrashing")
+
+	# Jumping on taut cables yanks the machines: they lose control and swing
+	# on their lines, and the lines hold the giant's jump down.
+	await fresh()
+	p=g.fighters[0]
+	await clear_lot(p,6.)
+	sf=p.size_factor
+	var tied:Array[Dictionary]=[]
+	for k in 4:
+		var a2:=TAU*k/4.+.3
+		tied.append(hook(p,p.global_position+Vector3(cos(a2)*2.5*sf,1.8*sf,sin(a2)*2.5*sf),["left_arm","right_arm","chest","hips"][k]))
+	await steps(150)
+	var taut_before:int=g.city.tethers.size()
+	p.enter_action("jump")
+	var yanked:={}
+	var top:=0.
+	for k in 70:
+		await tick()
+		top=maxf(top,p.jump_height)
+		for n in tied.size():
+			if tied[n].state=="fly" and float(tied[n].stall)>0.: yanked[n]=true
+	print("JUMP tethers %d yanked %d apex %.2f still tied %d" % [taut_before,yanked.size(),top,g.city.tethers.size()])
+	check(yanked.size()>=2,"a jump on taut cables yanks the helicopters out of control (%d/4)" % yanked.size())
+	check(g.city.tethers.size()>=1,"they swing on their lines instead of all dropping off (%d left)" % g.city.tethers.size())
 
 	# Two machines that meet in the air both go down.
 	await fresh()
@@ -157,6 +182,8 @@ func run() -> void:
 	print("WAVE helis %d cables %d fastest turn %.2f rad/s lost %.2f" % [helis.size(),cables,fastest_turn,start_mass-p.mass])
 	check(helis.size()==6 and helis.all(func(u): return u.role=="harpoon"),"every helicopter in a wave is a cable carrier")
 	check(cables>=4,"within 12 s most of them have a cable on the giant (%d/6)" % cables)
+	var lost_helis:int=helis.filter(func(u): return u.state!="fly").size()
+	check(lost_helis==0,"standing still, no helicopter wrecks itself on its own cable (%d lost)" % lost_helis)
 	check(fastest_turn<=1.35,"they yaw at a machine's turn rate, not instantly (%.2f rad/s)" % fastest_turn)
 	print("TETHER35 %d checks / %d failures" % [checks,failures])
 	quit(failures)

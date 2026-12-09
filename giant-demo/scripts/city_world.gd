@@ -512,6 +512,9 @@ func _collapse(i:int,point:Vector3,source:Node,dir:Vector2) -> void:
 	broken_count+=1
 	var m:=building_mass(i)
 	damage_won+=m*[3.,9.,40.][kinds[i]]*1.e9
+	if kick_launch!=Vector3.ZERO and kinds[i]<2:
+		_launch(i,kick_launch,source)
+		return
 	var tilt:=dir.normalized() if not dir.is_zero_approx() else Vector2.RIGHT.rotated(rng.randf()*TAU)
 	tilt=tilt.rotated(rng.randf_range(-.5,.5))
 	collapsing.append({"i":i,"t":0.,"dur":clampf(.35+hh[i]*1.1,.35,1.9),"tilt":tilt,"lean":rng.randf_range(.25,.7) if kinds[i]==2 else rng.randf_range(.1,.3)})
@@ -542,6 +545,111 @@ func _flush_rubble(dt:float) -> void:
 		if bucket.amount<1.2 and bucket.age<1.4: continue
 		rubble_buckets.erase(key)
 		structure_broken.emit(bucket.sum/float(bucket.n),bucket.amount,bucket.source,"mineral")
+
+# --- Kicks: the foot sweeps low, and what it breaks flies --------------------------
+
+# Velocity given to the next building a kick breaks (zero outside a kick).
+var kick_launch:=Vector3.ZERO
+var thrown:Array[Dictionary]=[]
+var thrown_pool:Array[MeshInstance3D]=[]
+const THROWN_GRAVITY:=6.
+const THROWN_LIMIT:=40
+
+# A kick in the city sweeps the whole foot arc: from the ground in front of
+# the planted foot up to the top of the swing, so houses under the shin are
+# struck, and every building the foot passes through is hit (not just one).
+func strike_props(f) -> void:
+	if f.state!="kick":
+		super(f)
+		return
+	if f.grace>0 or f.stun_left>0 or f.link_owner!=null: return
+	if f.action_time<.12 or f.action_time>.56: return
+	if f.action_time<.2 or not f.has_meta("city_kick_hits"): f.set_meta("city_kick_hits",{})
+	var hits:Dictionary=f.get_meta("city_kick_hits")
+	var model:Node=f.get_meta("joint_rig",null)
+	var contact_points:Array=f.read_joint_pose(model) if is_instance_valid(model) else Rig.estimated_points(f)
+	var sf:float=f.size_factor
+	var swing:=Vector3(f.facing.x,0,f.facing.y)
+	for sphere in contact_points:
+		if sphere.id not in ["right_foot","right_shin","right_knee"]: continue
+		for prop in structures:
+			if prop.broken or prop.collision_layer==0 or hits.has(prop.get_instance_id()): continue
+			var local:Vector3=prop.to_local(sphere.center)
+			var extent:Vector3=prop.size_box*.5
+			var clamped:=local.clamp(Vector3(-extent.x,0,-extent.z),Vector3(extent.x,prop.height,extent.z))
+			var gap:=local-clamped
+			# The arc passes low through everything under the swinging leg.
+			if gap.y>0.: gap.y=maxf(0.,gap.y-1.1*sf)
+			var reach:float=sphere.radius+.3*sf
+			if gap.length_squared()>reach*reach: continue
+			hits[prop.get_instance_id()]=true
+			var heavy:=sqrt(maxf(.01,float(prop.reward))/maxf(1.,f.mass)*100.)
+			var speed:=clampf(9./maxf(.6,heavy),1.5,10.)*sqrt(sf)
+			kick_launch=(swing*speed+Vector3.UP*speed*.45)+Vector3(rng.randf_range(-.15,.15),0,rng.randf_range(-.15,.15))*speed
+			contact_structure(prop,prop.to_global(clamped),f.facing,4.6+f.move_speed,f.mass,f,"kick")
+			kick_launch=Vector3.ZERO
+			f.hand_spent=true
+
+func _launch(i:int,velocity:Vector3,source:Node) -> void:
+	hide_instance(i)
+	if thrown.size()>=THROWN_LIMIT: _land(thrown.pop_front(),false)
+	var node:MeshInstance3D=thrown_pool.pop_back() if not thrown_pool.is_empty() else null
+	if node==null:
+		node=MeshInstance3D.new()
+		node.mesh=box_mesh
+		node.material_override=StandardMaterial3D.new()
+		node.material_override.roughness=.9
+		add_child(node)
+	node.show()
+	node.material_override.albedo_color=building_color(i)
+	var size:=Vector3(sx[i],hh[i],sz[i])
+	node.scale=size
+	node.transform=Transform3D(Basis.from_scale(size),Vector3(px[i],hh[i]*.5+.02,pz[i]))
+	var axis:=Vector3(velocity.z,0,-velocity.x).normalized() if Vector2(velocity.x,velocity.z).length()>.01 else Vector3.RIGHT
+	thrown.append({"i":i,"node":node,"pos":node.position,"vel":velocity,"axis":axis,"spin":rng.randf_range(4.,9.),"turn":Basis.IDENTITY,
+		"size":size,"mass":building_mass(i),"source":source,"age":0.})
+	if fx!=null: fx.dust(Vector3(px[i],hh[i]*.3,pz[i]),Vector2(velocity.x,velocity.z).normalized(),clampf(.3+hh[i]*1.2,.3,1.2),Color("a39d91"))
+
+func step_thrown(dt:float) -> void:
+	for n in range(thrown.size()-1,-1,-1):
+		var t:Dictionary=thrown[n]
+		t.age+=dt
+		t.vel.y-=THROWN_GRAVITY*dt
+		t.pos+=Vector3(t.vel)*dt
+		t.turn=Basis(Vector3(t.axis),float(t.spin)*dt)*Basis(t.turn)
+		var size:Vector3=t.size
+		t.node.transform=Transform3D(Basis(t.turn)*Basis.from_scale(size),t.pos)
+		var half:=maxf(size.x,maxf(size.y,size.z))*.5
+		# Ploughing into standing buildings: each one it reaches breaks and
+		# takes momentum out of the flight in proportion to its mass.
+		var hit_any:=false
+		for j in buildings_near(t.pos,half+.6):
+			if states[j]!=INTACT: continue
+			var gap:=Vector2(maxf(0.,absf(px[j]-t.pos.x)-sx[j]*.5),maxf(0.,absf(pz[j]-t.pos.z)-sz[j]*.5)).length()
+			if gap>half*.8 or t.pos.y-half*.6>hh[j]: continue
+			var mine:float=t.mass
+			var theirs:=building_mass(j)
+			var flat:=Vector2(t.vel.x,t.vel.z)
+			if mine*flat.length()>theirs*1.2 or kinds[j]==0:
+				break_building(j,Vector3(px[j],minf(t.pos.y,hh[j]),pz[j]),t.source,flat.normalized())
+				t.vel=Vector3(t.vel)*(mine/(mine+theirs*.6))
+			else:
+				t.vel=Vector3(-t.vel.x*.2,t.vel.y,-t.vel.z*.2)
+				hit_any=true
+			if fx!=null: fx.dust(Vector3(px[j],minf(t.pos.y,hh[j]),pz[j]),flat.normalized(),clampf(.3+hh[j],.3,1.4),Color("a39d91"))
+		var floor_y:=height_at(t.pos.x,t.pos.z)
+		if t.pos.y-half*.5<=floor_y or hit_any or t.age>6.:
+			thrown.remove_at(n)
+			_land(t,true)
+
+func _land(t:Dictionary,rubble:bool) -> void:
+	var at:Vector3=t.pos
+	t.node.hide()
+	thrown_pool.append(t.node)
+	if fx!=null: fx.dust(at,Vector2(t.vel.x,t.vel.z).normalized(),clampf(.4+Vector3(t.size).y*1.4,.4,1.8),Color("9d978b"))
+	building_fell.emit(at,Vector3(t.size).y,kinds[int(t.i)])
+	if rubble and is_instance_valid(t.source) and t.source.has_method("gain_mass"):
+		_emit_rubble(Vector3(at.x,0,at.z),float(t.mass)*ABSORB,t.source)
 
 # --- Debris (rigid bodies) --------------------------------------------------------
 
@@ -630,6 +738,10 @@ func reset_structures() -> void:
 	debris.clear()
 	collapsing.clear()
 	rubble_buckets.clear()
+	for t in thrown:
+		t.node.hide()
+		thrown_pool.append(t.node)
+	thrown.clear()
 	for i in states.size():
 		states[i]=INTACT
 		hp_left[i]=1.
@@ -640,6 +752,7 @@ func reset_structures() -> void:
 
 func step_structures(dt:float) -> void:
 	for block in structures: block.tick(dt)
+	step_thrown(dt)
 	for n in range(collapsing.size()-1,-1,-1):
 		var c:Dictionary=collapsing[n]
 		c.t+=dt

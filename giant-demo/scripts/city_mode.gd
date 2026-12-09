@@ -39,6 +39,7 @@ var pull_clock:=0.
 var pull_axis:=Vector2.ZERO
 var previous_joints:Dictionary={}
 var was_down:=false
+var was_jumping:=false
 var hint_clock:=0.
 var active:=false
 # K: filming mode keeps the giant from wasting away while a video is recorded.
@@ -461,6 +462,10 @@ func step(dt:float) -> void:
 	if not active or player==null: return
 	clock+=dt
 	world.heft_reference=player.mass
+	if player.state=="jump" and not was_jumping:
+		# Cables tie the giant down: each taut line takes from the take-off.
+		player.jump_entry_speed*=snare_scale()
+	was_jumping=player.state=="jump"
 	player.display_mass_scale=real_mass_kg()/maxf(player.mass,.001)
 	player.thrash_amount=move_toward(player.thrash_amount,1. if thrash_left>0. else 0.,dt*(8. if thrash_left>0. else 3.))
 	if clock>=next_wave: start_wave()
@@ -601,7 +606,7 @@ func _step_heli(u:Dictionary,dt:float,me:Vector2,sf:float) -> void:
 			var goal:Vector3
 			if u.tethered:
 				var line:float=float(u.get("line",6.*sf))
-				goal=Vector3(me.x,0,me.y)+Vector3(bearing.x,0,bearing.y)*(line+.8*sf)
+				goal=Vector3(me.x,0,me.y)+Vector3(bearing.x,0,bearing.y)*(line+.4*sf)
 				goal.y=(1.1+u.alt*.4)*sf+bob
 			else:
 				var standoff:float=u.ring*1.15*sf
@@ -858,13 +863,13 @@ func _shot_hits(s:Dictionary,hit:Dictionary) -> void:
 			if s.kind=="harpoon" and (owner.is_empty() or owner.state!="fly"): return
 			var j:=joint_named(hit.joint)
 			if j.is_empty(): return
-			var node:=MeshInstance3D.new()
+			var node:Node3D
 			if s.kind=="harpoon":
-				node.mesh=meshes.cable
-				node.material_override=mats.cable
+				node=make_cable_node()
 				owner.tethered=true
 				hit_giant(hit,dir,"bullet")
 			else:
+				node=MeshInstance3D.new()
 				node.mesh=meshes.net
 				node.material_override=mats.net
 			add_child(node)
@@ -873,16 +878,21 @@ func _shot_hits(s:Dictionary,hit:Dictionary) -> void:
 				"hp":2.2 if s.kind=="harpoon" else 3.4,"node":node,"length":maxf(1.5,Vector3(owner.get("pos",hit.point)).distance_to(hit.point)+.3)})
 			if s.kind=="net": game.hud.say("그물에 걸렸어  ·  G 몸부림",1.6)
 
-# Cables are ropes: slack until stretched, then a stiff spring with damping
-# that pulls the helicopter toward the joint it is hooked into and the joint
-# back toward the helicopter. The anchor moves with the giant's real joint
-# (and the flailing arms while thrashing), so a lunge or a thrash whips the
-# machine: past its thrust budget it loses control, past the cable's strength
-# the cable parts and the helicopter flies off on its own momentum.
-const CABLE_STIFFNESS:=55.
-const CABLE_DAMPING:=7.
-const CABLE_BREAK:=11.
-const STALL_FACTOR:=1.8
+# Cables are real ropes: slack and sagging until they reach their length,
+# then inextensible. Whatever velocity would carry the helicopter past the
+# rope's end, relative to the moving hook point on the giant, is taken out
+# along the rope and only the swing across it survives, so a machine on a
+# taut line swings like a pendulum around the joint it is hooked into. A
+# jerk larger than its thrust budget throws it out of control and it is
+# whipped around on the line (into the ground, buildings or other machines);
+# only an extreme jerk parts the cable.
+const CABLE_SEGMENTS:=8
+# Jerks are measured as the outward speed the rope cancels over the last
+# ~0.15 s, in units of the machine's scale speed sqrt(size). A steady tow
+# stays small (the machine's own thrust); a take-off, lunge or thrash piles
+# it up: above STALL the machine loses control, above BREAK the cable parts.
+const CABLE_STALL_SPEED:=1.4
+const CABLE_BREAK_SPEED:=20.
 
 func tether_anchor(t:Dictionary,j:Dictionary) -> Vector3:
 	var anchor:Vector3=Vector3(j.center)+Vector3(t.offset).limit_length(float(j.radius))
@@ -894,6 +904,45 @@ func tether_anchor(t:Dictionary,j:Dictionary) -> Vector3:
 		var beat:=clock*15.+(2.3 if String(t.joint).begins_with("right") else 0.)
 		anchor+=(side*sin(beat)+Vector3.UP*.45*cos(beat*1.3))*reach*sf*player.thrash_amount
 	return anchor
+
+func make_cable_node() -> Node3D:
+	var node:=Node3D.new()
+	for k in CABLE_SEGMENTS:
+		var seg:=MeshInstance3D.new()
+		seg.mesh=meshes.cable
+		seg.material_override=mats.cable
+		seg.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(seg)
+	return node
+
+# Rope shape: a sag that deepens with slack plus a travelling wave left by
+# the last jerk, drawn as a chain of thin cylinders.
+func _draw_cable(t:Dictionary,from:Vector3,to:Vector3,dt:float) -> void:
+	var node:Node3D=t.node
+	if not is_instance_valid(node): return
+	var span:=to-from
+	var dist:=maxf(span.length(),.0001)
+	var slack:=maxf(0.,float(t.length)-dist)
+	var sag:=sqrt(maxf(0.,float(t.length)*float(t.length)-dist*dist))*.5+dist*.015
+	t.wave=float(t.get("wave",0.))*exp(-dt*3.5)
+	var across:=span.cross(Vector3.UP)
+	across=across.normalized() if across.length()>.0001 else Vector3.RIGHT
+	var thick:=sqrt(player.size_factor)
+	var prev:=from
+	for k in CABLE_SEGMENTS:
+		var u:=float(k+1)/CABLE_SEGMENTS
+		var bend:=4.*u*(1.-u)
+		var ripple:=sin(clock*22.-u*9.)*sin(PI*u)*float(t.wave)
+		var point:=from+span*u+Vector3.DOWN*sag*bend+across*ripple
+		if k==CABLE_SEGMENTS-1: point=to
+		var piece:=point-prev
+		var length:=maxf(piece.length(),.0001)
+		var y:=piece/length
+		var x:=y.cross(Vector3.FORWARD if absf(y.z)<.9 else Vector3.RIGHT).normalized()
+		var seg:MeshInstance3D=node.get_child(k)
+		seg.global_transform=Transform3D(Basis(x,y,x.cross(y)).scaled_local(Vector3(thick,length,thick)),prev+piece*.5)
+		prev=point
+	t.slack=slack
 
 func _step_tethers(dt:float) -> void:
 	var sf:float=player.size_factor
@@ -915,39 +964,37 @@ func _step_tethers(dt:float) -> void:
 		if h.is_empty() or h.state!="fly":
 			_snap(n,false)
 			continue
-		h.line=float(t.length)
-		var d:Vector3=Vector3(h.pos)-anchor
-		var dist:=maxf(d.length(),.0001)
 		if player.thrash_amount>.5:
 			# Thrashing winds the cable around the flailing limbs, taking up
 			# the slack so the whip reaches the machine.
-			t.length=maxf(.4*sf,float(t.length)*(1.-.9*dt))
+			t.length=maxf(.6*sf,float(t.length)*(1.-.5*dt))
+		h.line=float(t.length)
+		var d:Vector3=Vector3(h.pos)-anchor
+		var dist:=maxf(d.length(),.0001)
 		var dir:=d/dist
-		var stretch:=dist-float(t.length)
-		var pull:=0.
-		if stretch>0.:
-			var separating:=(Vector3(h.vel)-anchor_vel).dot(dir)
-			pull=CABLE_STIFFNESS*stretch/sf+CABLE_DAMPING*maxf(0.,separating)
-			pull=maxf(0.,pull)
-			h.vel=Vector3(h.vel)-dir*pull*dt
-		var limit:=heli_max_accel(sf)
-		t.peak=maxf(float(t.get("peak",0.))*exp(-dt*4.),pull/limit)
-		if pull>limit*CABLE_BREAK:
-			# The cable parts; the machine keeps the velocity the whip gave it.
+		var jerk:=0.
+		if dist>=float(t.length):
+			# Taut: hold the length and cancel the outward relative velocity.
+			h.pos=anchor+dir*float(t.length)
+			var outward:=(Vector3(h.vel)-anchor_vel).dot(dir)
+			if outward>0.:
+				h.vel=Vector3(h.vel)-dir*outward
+				jerk=outward/sqrt(sf)
+		t.impulse=float(t.get("impulse",0.))*exp(-dt/.15)+jerk
+		jerk=float(t.impulse)
+		t.peak=maxf(float(t.get("peak",0.))*exp(-dt*4.),jerk)
+		if jerk>CABLE_STALL_SPEED:
+			t.wave=minf(.35*sf,float(t.get("wave",0.))+jerk*.012*sf)
+		if jerk>CABLE_BREAK_SPEED:
+			# Only an extreme jerk parts the cable; the machine keeps the
+			# velocity the whip gave it.
 			_snap(n,true)
 			continue
-		if pull>limit*STALL_FACTOR:
-			h.stall=maxf(float(h.stall),clampf(pull/limit*.08,.25,1.4))
-		# Never let the rope stretch absurdly between frames.
-		if stretch>float(t.length)*.6:
-			h.pos=anchor+dir*float(t.length)*1.6
-		if stretch>0.:
-			pull_axis+=Vector2(dir.x,dir.z)*(.35+stretch/sf*2.)*dt
-		var y:=dir
-		var x:=y.cross(Vector3.FORWARD if absf(y.z)<.9 else Vector3.RIGHT).normalized()
-		var basis:=Basis(x,y,x.cross(y))
-		var sag:=clampf(-stretch/maxf(.01,float(t.length)),0.,.4)
-		t.node.global_transform=Transform3D(basis.scaled_local(Vector3(1,dist,1)),anchor+d*.5+Vector3.DOWN*sag*dist*.25)
+		if jerk>CABLE_STALL_SPEED:
+			h.stall=maxf(float(h.stall),clampf(jerk*.12,.5,2.2))
+		if dist>=float(t.length):
+			pull_axis+=Vector2(dir.x,dir.z)*(.35+minf(jerk,6.)*.25)*dt
+		_draw_cable(t,anchor,Vector3(h.pos),dt)
 	if pull_clock>=.1:
 		# Cable tension acts on the giant through the balance system at 10 Hz.
 		if pull_axis.length()>.001 and not player.grounded_target():
