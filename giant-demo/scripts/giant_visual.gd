@@ -1404,6 +1404,16 @@ func sync(dt: float, f) -> void:
 		bend+=local_throw.z*.43*push
 		torso_yaw+=local_throw.x*.67*push
 		hip_twist+=local_throw.x*.23*push
+	var thrash:float=f.thrash_amount
+	if thrash>.01:
+		# Thrashing: the whole torso wrenches side to side and doubles over.
+		var wrench:=sin(clock*13.)
+		torso_yaw+=wrench*.95*thrash
+		hip_twist-=wrench*.35*thrash
+		spread_roll+=sin(clock*13.+1.1)*.55*thrash
+		bend+=(.18+.22*sin(clock*6.5))*thrash
+		sway+=wrench*.10*thrash
+		hip_height-=.06*thrash
 	var body_roll:=spread_roll*.35+support_mix*.060*walking
 	hips.quaternion=body_fall*Quaternion.from_euler(Vector3(jump_turn,hip_twist,body_roll))
 	var upper_blend:=1.0-exp(-dt*42.0) if pound or shove or grab or holding or held or jump or slide or down or punching or kicking or stomping or line_pose>.01 or defending>.001 or last_state=="brace" else blend
@@ -1520,6 +1530,19 @@ func sync(dt: float, f) -> void:
 			shoulder=lerpf(shoulder,-.95+sin(clock*10.5+side*1.7)*1.05,w)
 			elbow=lerpf(elbow,-.30-.25*cos(clock*10.5+side*1.7),w)
 			abduction=lerpf(abduction,side*(.95+.30*sin(clock*8.+side)),w)
+		if f.thrash_amount>.01 and not (caught or launched):
+			# Arms flail wide out of phase; on the ground the legs kick too.
+			var t:float=f.thrash_amount
+			var beat:=clock*15.+side*2.3
+			shoulder=lerpf(shoulder,-1.35+sin(beat)*1.55,t)
+			elbow=lerpf(elbow,-.25-.75*(.5+.5*cos(beat*1.3)),t)
+			abduction=lerpf(abduction,side*(1.15+.6*sin(beat*.8+1.)),t)
+			if down:
+				leg+=sin(clock*17.+side*2.)*.75*t
+				shin+=(.5+.5*sin(clock*17.+side*2.+1.4))*.9*t
+			else:
+				leg_spread+=side*.18*t
+				shin+=.15*t
 		if recover: leg=-.43+side*.35; shin=.72-side*.24; shoulder=-.70+side*.27; elbow=-.83
 		if recover and grip_release>0.0:
 			shoulder=lerpf(shoulder,-1.15,grip_release)
