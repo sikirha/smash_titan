@@ -37,54 +37,40 @@ const BOSS_RATIO := .7
 # 무엇을 하면 끝나는지는 lesson_done()에서 id로 판정한다.
 # ---------------------------------------------------------------------------
 const STORY_LINES := {
-	"crash":[["","1억 5천만 년 전 · 쥬라기 숲",false],["","핵폭발 속에서 흩어졌던 거인이 하늘에서 떨어졌다…",false]],
-	"dizzy":[["거인","으으… 여긴 어디지?  머리가 핑 돈다…",false]],
+	"crash":[["","1억 5천만 년 전 · 쥬라기",false],["","핵폭발 속에서 흩어진 거인이 떨어졌다",false]],
+	"dizzy":[["거인","으으… 여긴 어디지",false]],
 	"charge":[["거인","저건… 쥐?!",false]],
-	"ram":[["","쾅!  레페노마무스에게 들이받혀 날아가며 몸이 부서져 나간다…",false]],
-	"land":[["거인","크윽… 몸이 이렇게나 작아지다니.",false],["안내","떨어진 충격으로 열매가 터졌어.  금빛으로 깜박이는 조각이 자원이야.",true]],
+	"ram":[["","쾅!",false]],
+	"land":[["거인","몸이… 이렇게 작아지다니",false]],
 }
+# say: [말하는 쪽("거인"=속마음, ""=나레이션, "안내"=짧은 도움말), 한 줄, 오래 보여 줄지]
+# card: 새 기술 카드 [아이콘, 이름, 키, 한 줄 설명]
 const LESSONS := [
-	{"id":"move","title":"걸어 보기",
-		"say":[["안내","먼저 걷는 법부터.  바닥을 좌클릭하면 그 지점까지 걸어가서 멈춰.",true],["안내","좌클릭을 누른 채로 있으면 커서를 따라 계속 걸어.  빛나는 표지까지 가 봐.",false]],
-		"goal":"빛나는 표지까지 걸어가기","keys":["좌클릭|바닥을 찍으면 그곳까지 걷기","좌클릭 유지|커서 따라 걷기"]},
-	{"id":"stop","title":"멈추기",
-		"say":[["안내","잘했어.  걷다가 멈추고 싶으면 스페이스를 눌러.  바닥을 찍어 걷다가 도중에 멈춰 봐.",false]],
-		"goal":"걷는 도중 스페이스로 멈추기","keys":["좌클릭|걷기","스페이스|그 자리에 멈추기"]},
-	{"id":"absorb","title":"자원 흡수",
-		"say":[["안내","이제 자원을 모으자.  금빛 조각 위로 걸어가면 저절로 몸에 흡수돼.",false]],
-		"goal":"자원 흡수 %d / %d","count":3,"keys":["좌클릭|조각 쪽으로 걷기"]},
-	{"id":"hit","title":"열매 깨기",
-		"say":[["안내","흡수한 만큼 무거워지고 키도 커져.  열매·풀은 나무, 돌은 광물, 동물 살점은 단백질 자원이야.",true],
-			["안내","직접 자원을 만들어 보자.  열매에 커서를 올리면 주먹 모양으로 바뀌어.",true],
-			["안내","그때 좌클릭하면 다가가서 때려.  몇 번 때리면 열매가 깨지고 자원이 쏟아져.",false]],
-		"goal":"열매 깨기 %d / %d","count":2,"keys":["커서|열매 위 = 주먹","좌클릭|다가가서 때리기"]},
-	{"id":"slam","title":"내려찍기",
-		"say":[["안내","기술 하나 더.  F를 누르면 땅을 내려찍어 주변을 한꺼번에 흔들어.  몇 초마다 다시 쓸 수 있어.",false]],
-		"goal":"F로 땅 내려찍기","keys":["F|지면 내려찍기"]},
-	{"id":"regrow","title":"원래 크기로",
-		"say":[["안내","이제 혼자서 해 봐.  열매를 깨고 흡수해서 추락했을 때 크기(1 kg)까지 돌아가자.",false]],
-		"goal":"원래 크기로  %s / %s","keys":["좌클릭|열매 때리기 · 걷기","F|내려찍기"]},
-	{"id":"grab","title":"집어 들기",
-		"say":[["거인","몸이 돌아왔어.",false],["안내","우클릭은 잡기야.  열매에 대고 우클릭하면 다가가서 집어 들어.",false]],
-		"goal":"열매 집어 들기","keys":["우클릭|잡기 · 집기"]},
-	{"id":"throw","title":"던지기",
-		"say":[["안내","든 채로 좌클릭하면 휘둘러 치고, 우클릭을 누르고 있다가 떼면 던져.  던져 봐.",false]],
-		"goal":"들고 있는 열매 던지기","keys":["우클릭 유지 → 떼기|던지기","좌클릭|들고 휘둘러 치기"]},
-	{"id":"grow","title":"다시 커지기",
-		"say":[["거인","좋아… 그 쥐 녀석, 가만두지 않겠어.",false],
-			["안내","입에 들어갈 만큼 작은 걸 들고 R을 누르면 삼켜서 두 배를 얻어.  지금은 열매가 아직 입보다 커.",true],
-			["안내","레페노마무스 덩치의 90%까지 커지면 복수할 수 있어.  동쪽으로 갈수록 더 큰 먹이가 있어.",false]],
-		"goal":"다시 커지기  %s / %s","keys":["좌클릭|열매·솔방울 깨기","우클릭 → R|작은 것 집어 삼키기 ×2","F|내려찍기"]},
-	{"id":"revenge","title":"복수",
-		"say":[["안내","이제 덩치가 비슷해!  레페노마무스를 찾아가.",false],
-			["안내","녀석에게 커서를 올리면 주먹이 돼.  좌클릭은 다가가서 때리기, 우클릭은 붙잡기, Q를 누르고 있으면 막기.",false]],
+	{"id":"move","title":"이동","say":[],
+		"goal":"빛나는 곳까지 걷기","keys":["좌클릭|이동","좌클릭 유지|따라 걷기"]},
+	{"id":"stop","title":"멈추기","say":[],
+		"goal":"걷다가 멈추기","keys":["스페이스|멈추기"]},
+	{"id":"absorb","title":"흡수","say":[["안내","금빛 조각 위를 지나가면 흡수돼",false]],
+		"goal":"자원 흡수  %d / %d","count":3,"keys":["좌클릭|조각으로 이동"]},
+	{"id":"hit","title":"깨기","say":[["안내","흡수할수록 커진다",false]],
+		"goal":"열매 깨기  %d / %d","count":2,"keys":["좌클릭|때리기"]},
+	{"id":"slam","title":"내려찍기","say":[],"card":["◎","내려찍기","F","땅을 내려쳐 주변을 한꺼번에 흔든다"],
+		"goal":"땅 내려찍기","keys":["F|내려찍기"]},
+	{"id":"regrow","title":"회복","say":[["거인","원래 몸으로 돌아가야 해",false]],
+		"goal":"원래 크기로  %s / %s","keys":[]},
+	{"id":"grab","title":"잡기","say":[],
+		"goal":"열매 집어 들기","keys":["우클릭|집기"]},
+	{"id":"throw","title":"던지기","say":[],
+		"goal":"들고 있는 열매 던지기","keys":["우클릭 유지 → 떼기|던지기","좌클릭|휘두르기"]},
+	{"id":"grow","title":"성장","say":[["거인","그 쥐 녀석… 가만두지 않겠어",false],["안내","입보다 작은 걸 들고 R을 누르면 삼켜서 두 배",true]],
+		"card":["◉","삼키기","R","들고 있는 작은 것을 삼켜 두 배로 흡수"],
+		"goal":"쥐만큼 커지기  %s / %s","keys":[]},
+	{"id":"revenge","title":"복수","say":[["거인","이제 덩치가 비슷해",false]],
 		"goal":"레페노마무스 쓰러뜨리기","keys":["좌클릭|때리기","우클릭|붙잡기","Q 유지|막기"]},
-	{"id":"ladder","title":"더 큰 상대",
-		"say":[["거인","복수 성공!",false],["안내","이제 스스로 더 큰 녀석들에게 하나씩 도전해 봐.  쓰러뜨린 동물의 살점도 흡수할 수 있어.",false]],
+	{"id":"ladder","title":"사냥","say":[["거인","복수 성공",false],["안내","쓰러뜨린 동물의 살점도 흡수할 수 있어",false]],
 		"goal":"다음 상대  %s","keys":[]},
-	{"id":"boss","title":"마지막 도전",
-		"say":[["","볏공룡 우두머리가 너를 알아챘다.",false],["안내","마지막 도전이야.  쓰러뜨리면 튜토리얼 끝.",false]],
-		"goal":"볏공룡 우두머리 쓰러뜨리기","keys":["좌클릭|때리기","우클릭|붙잡기","F|내려찍기"]},
+	{"id":"boss","title":"우두머리","say":[["","볏공룡 우두머리가 너를 알아챘다",true]],
+		"goal":"볏공룡 우두머리 쓰러뜨리기","keys":[]},
 ]
 
 var phase := "crash"
@@ -280,6 +266,7 @@ func begin_lesson(game, id:String) -> void:
 	for l in entry.say: game.guide.say(l[0],l[1],l[2])
 	game.guide.set_keys(entry.keys)
 	game.guide.set_beacon(Vector3.INF)
+	if entry.has("card"): game.guide.show_card(entry.card[0],entry.card[1],entry.card[2],entry.card[3])
 	match id:
 		"move":
 			var toward:=nearest_food(game,player)
@@ -332,7 +319,7 @@ func refresh_goal(game, player) -> void:
 			var need:float=game.fighters[rat].mass*REVENGE_RATIO if rat>0 else 0.
 			text=text % [game.HUD.mass_units(player.mass),game.HUD.mass_units(need)]
 		"ladder": text=text % (game.fighters[target].get_meta("opponent_name") if alive(game,target) else "-")
-	game.guide.set_goal("%d / %d  %s" % [lesson+1,LESSONS.size(),entry.title],[[text,false]])
+	game.guide.set_goal("%s  %d/%d" % [entry.title,lesson+1,LESSONS.size()],[[text,false]])
 
 # Advance through the lesson table: true once the current one is done.
 func lesson_tick(game, player) -> bool:
@@ -367,7 +354,7 @@ func lesson_tick(game, player) -> bool:
 			if not is_instance_valid(game.held_prop):
 				if lesson_flag: return true
 				# Let go some other way: pick one up again.
-				game.guide.say("안내","놓쳤네.  다시 우클릭으로 집어서 던져 봐.",false)
+				game.guide.say("안내","놓쳤다. 다시 집어서 던지기",false)
 				begin_lesson(game,"grab")
 		"slam":
 			return game.quake_cooldown>0.
@@ -390,6 +377,7 @@ func step(game, dt:float) -> void:
 	clock+=dt
 	phase_clock+=dt
 	var player=game.fighters[0]
+	game.guide.player_at=player.global_position+Vector3.UP*body_height(player)*.6
 	var rat:=find(game,"story_rat")
 	match phase:
 		"crash":
@@ -467,7 +455,7 @@ func step(game, dt:float) -> void:
 			if rival!=target and rival>0:
 				target=rival
 				var f=game.fighters[rival]
-				game.guide.say("","다음 상대: %s   ·   키 %s   (지금 내 키 %s)" % [f.get_meta("opponent_name"),height_text(f),height_text(player)],false)
+				game.guide.say("","%s  ·  키 %s" % [f.get_meta("opponent_name"),height_text(f)],false)
 				if lesson_id()!="ladder": begin_lesson(game,"ladder")
 				else: refresh_goal(game,player)
 			lesson_tick(game,player)
