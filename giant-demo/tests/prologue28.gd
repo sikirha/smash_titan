@@ -94,9 +94,11 @@ func run() -> void:
 	var leader=g.fighters.back()
 	check(player.size_factor<=.22 and leader.size_factor/player.size_factor>=25.,"a 10 cm giant and a 3 m leader: %.2f vs %.2f size" % [player.size_factor,leader.size_factor])
 	var ladder_ok:=true
+	# Bodies of different build compare by drawn height, not size_factor.
+	var tall:=func(f): return f.size_factor*f.height_per_size
 	for i in range(2,g.fighters.size()-1):
-		if g.fighters[i+1].size_factor<g.fighters[i].size_factor*.98: ladder_ok=false
-	check(ladder_ok and g.fighters[1].size_factor<g.fighters[2].size_factor*.6,"each rival is bigger than the last")
+		if tall.call(g.fighters[i+1])<tall.call(g.fighters[i])*.98: ladder_ok=false
+	check(ladder_ok and tall.call(g.fighters[1])<tall.call(g.fighters[2])*.6,"each rival is bigger than the last")
 	check(player.speed_scale<.8 and leader.speed_scale>.99,"small bodies move slower than big ones")
 	check(g.growth_view(player.size_factor)<4.,"the camera frames the tiny giant up close")
 	check(player.TOP_SPEED*player.speed_scale>player.slide_min_speed() and player.TOP_SPEED*player.speed_scale>player.charge_speed(),"a 10 cm giant at full run can slide and shoulder-charge")

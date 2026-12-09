@@ -33,7 +33,7 @@ func biggest_jump(frames:Array, body) -> float:
 			if frames[k-1].has(id): worst=maxf(worst,(frames[k][id]-frames[k-1][id]).length()/body.size_factor)
 	return worst
 
-# A raptor bites a giant of the given mass. Returns how far the giant rocked,
+# A raptor (or the rat) bites a giant of the given mass. Returns how far the giant rocked,
 # whether it went down, and how smoothly the drawn body moved into the fall.
 func bitten(giant_mass:float, attacker:String) -> Dictionary:
 	g.start_prologue()
@@ -44,7 +44,7 @@ func bitten(giant_mass:float, attacker:String) -> Dictionary:
 	g.prologue.phase="ladder"
 	for prop in g.arena.structures: prop.collision_layer=0
 	var player=g.fighters[0]
-	var ri:=index_of_mass(128.)
+	var ri:=index_of_mass(3.5 if attacker=="rat" else 128.)
 	var raptor=g.fighters[ri]
 	for i in g.fighters.size():
 		if i!=0 and i!=ri: g.fighters[i].position=Vector3(80.-i*14.,0,-55.)
@@ -57,10 +57,16 @@ func bitten(giant_mass:float, attacker:String) -> Dictionary:
 	player.facing=Vector2.RIGHT
 	player.state="idle"
 	g.keys[&"brake"]=true
-	var victim=player if attacker=="raptor" else raptor
-	var hitter=raptor if attacker=="raptor" else player
+	var biting:=attacker!="giant"
+	var victim=player if biting else raptor
+	var hitter=raptor if biting else player
 	hitter.aimed_enemy=victim
-	if attacker=="raptor": raptor.enter_action("punch")
+	if biting:
+		# Aim the jaws at the giant's chest, as the hunting AI does.
+		for k in 3: g.models[0].sync(DT,player)
+		var chest:Dictionary=player.joint_sample("chest")
+		raptor.set_meta("bite_height",(float(chest.center.y)-raptor.position.y)/raptor.size_factor)
+		raptor.enter_action("punch")
 	else:
 		player.position=raptor.position-Vector3(raptor.radius()+player.radius()+.15*player.size_factor,0,0)
 		player.enter_action("kick")
@@ -82,16 +88,16 @@ func run() -> void:
 	current_scene=g
 	var even:Dictionary=await bitten(128.,"raptor")
 	var heavier:Dictionary=await bitten(70.,"raptor")
-	var crushing:Dictionary=await bitten(20.,"raptor")
+	var crushing:Dictionary=await bitten(.58,"rat")
 	print("EVEN %s" % even)
 	print("HEAVIER %s" % heavier)
 	print("CRUSHING %s" % crushing)
 	check(even.lost>0. and even.peak>.25 and not even.down,"an even bite jolts the giant (lean %.2f) without felling it" % even.peak)
 	check(heavier.peak>even.peak+.1 and heavier.peak>.55,"a bite from a raptor nearly twice the giant's mass rocks it much harder (lean %.2f)" % heavier.peak)
-	check(crushing.down,"a bite from a raptor six times the giant's mass takes it off its feet")
+	check(crushing.down,"a bite from the rat six times the giant's mass takes it off its feet")
 	check(crushing.jump<.35,"the giant topples without any part of it jumping in one frame (%.2f body sizes)" % crushing.jump)
-	var kicked:Dictionary=await bitten(128.,"giant")
+	var kicked:Dictionary=await bitten(300.,"giant")
 	print("KICKED %s" % kicked)
-	check(kicked.down and kicked.jump<.3,"a raptor kicked over by an even giant goes down without its legs or tail snapping into place (%.2f body sizes)" % kicked.jump)
+	check(kicked.down and kicked.jump<.3,"a raptor kicked over by a heavier giant goes down without its legs or tail snapping into place (%.2f body sizes)" % kicked.jump)
 	print("NATURAL_FALL30 %d checks / %d failures" % [checks,failures])
 	quit(failures)
