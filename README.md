@@ -8,7 +8,7 @@ Godot 4 쿼터뷰 거인 전투 데모다. 질량, 크기, 충돌 부위, 균형
 - Windows 데모: giant-demo-windows/Play.cmd
 - 엔진 기준: Godot 4.7.2
 
-Windows 실행 파일은 100MB를 초과해 저장소에 넣지 않았다. 데모 PCK와 실행 스크립트가 저장소에 포함되어 있으며, 실행 파일은 같은 폴더에 별도로 둬야 한다.
+Windows 실행 파일은 100MB를 초과해 저장소에 넣지 않았다. PCK도 저장소에 넣지 않는다. giant-demo-windows/Build.cmd가 Godot 4.7.2 편집기로 PCK를 만들고(경로는 GODOT 환경변수나 godot-path.txt), Play.cmd는 PCK가 없으면 먼저 빌드한다. 실행 파일은 같은 폴더에 별도로 둬야 한다.
 
 ## 먼저 읽을 문서
 

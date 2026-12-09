@@ -13,3 +13,5 @@ feature_profiles/
 script_templates/
 text_editor_themes/
 vector-ascent-deploy.tar.gz
+giant-demo-windows/GiantArena.pck
+giant-demo-windows/godot-path.txt

@@ -1,6 +1,6 @@
 # 거인의 무게 — Claude 인수인계서
 
-이 문서는 sikirha/smash_titan에 포함된 Godot 4 거인 전투 데모를 이어서 작업하기 위한 기준 문서다. 대화에서 합의된 기획, 현재 구현 범위, 검증 방법과 남은 판단을 한 곳에 모았다. 저장소에는 giant-demo/ 소스와 giant-demo-windows/의 실행용 PCK가 있다.
+이 문서는 sikirha/smash_titan에 포함된 Godot 4 거인 전투 데모를 이어서 작업하기 위한 기준 문서다. 대화에서 합의된 기획, 현재 구현 범위, 검증 방법과 남은 판단을 한 곳에 모았다. 저장소에는 giant-demo/ 소스와 giant-demo-windows/의 실행 스크립트가 있다. PCK는 PC에서 Build.cmd로 만든다.
 
 ## 1. 게임의 핵심
 
@@ -79,7 +79,7 @@ F7은 티라노 발걸기 연습, F8은 비슷한 체급 공룡 꼬리잡기 연
 
 ## 7. 검증과 실행
 
-개발 실행은 Godot 4.7.2에서 giant-demo/project.godot를 연다. 배포 검증본은 giant-demo-windows/Play.cmd로 실행한다. PCK는 저장소에 포함하고 Windows 실행 파일은 100MB를 넘으므로 저장소에서 제외한다.
+개발 실행은 Godot 4.7.2에서 giant-demo/project.godot를 연다. 배포 검증본은 giant-demo-windows/Play.cmd로 실행한다. PCK는 저장소에 넣지 않고(바이너리가 기록에 쌓이므로) git pull 뒤 giant-demo-windows/Build.cmd로 PC에서 만든다. Godot 편집기 경로는 GODOT 환경변수나 giant-demo-windows/godot-path.txt에 둔다. Windows 실행 파일은 100MB를 넘으므로 저장소에서 제외한다.
 
 기준 회귀 테스트는 giant-demo/tests/로 옮겼고 giant-demo/tests/run_all.sh(Windows는 run_all.cmd)로 한 번에 실행한다. GitHub Actions도 푸시마다 같은 테스트를 돌린다. 그 밖의 실험용 스크립트와 캐시는 giant-demo/.godot/verification/에 남아 있고 저장소에는 올리지 않는다. 최근 기준은 다음과 같다.
 

@@ -1,8 +1,9 @@
 @echo off
 setlocal
 pushd "%~dp0"
+if not exist "GiantArena.pck" call "%~dp0Build.cmd"
 if not exist "GiantArena.pck" (
-  echo GiantArena.pck is missing. Extract the full game folder and try again.
+  echo GiantArena.pck is missing. Run Build.cmd first.
   pause
   exit /b 1
 )
