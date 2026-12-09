@@ -1,7 +1,7 @@
 extends SceneTree
 # 크기 비율: 프롤로그의 거인과 모든 동물은 그려진 키가 질량을 따른다(1 kg 10 cm ~ 5 t 3 m).
 # 몸 모양이 달라도 더 무거운 쪽이 항상 더 크고, 화면에 표시되는 키도 그려진 키와 같다.
-# 배경 나무는 출발 지점 근처에서도 실제 크기다.
+# 배경 나무와 모든 소품도 실제 크기이고, 부수면 실제 질량만큼 얻는다.
 
 const Fighter := preload("res://scripts/fighter.gd")
 const PrologueScript := preload("res://scripts/prologue.gd")
@@ -64,5 +64,26 @@ func run() -> void:
 	var raptor=g.fighters[5]
 	check(drawn_height(g.models[0],0.)<drawn_height(g.models[5],0.)*.8,"a 40 kg giant stands well below the 128 kg raptor")
 	check(World.TREE_FERN_SCALE*2.6*World.METRES_PER_UNIT>3. and World.CONIFER_SCALE*3.87*World.METRES_PER_UNIT>8.,"tree ferns and conifers are full size (%.1f m, %.1f m)" % [World.TREE_FERN_SCALE*2.6*World.METRES_PER_UNIT,World.CONIFER_SCALE*3.87*World.METRES_PER_UNIT])
+	# Props: real size and real mass.
+	var heaviest_fruit:=0.
+	var tallest_fern:=0.
+	var near_food:=0.
+	var leader_food:=0.
+	var masses_real:=true
+	for prop in g.arena.structures:
+		if not "reward" in prop: continue
+		var box:Vector3=prop.size_box*World.METRES_PER_UNIT
+		var kind:String=["fruit","cone","fern","log","stone","amber","cycad","bones"].filter(func(k): return World.Prop.DEFINITIONS[k][0]==prop.display_name)[0]
+		var expected:float=box.x*box.y*box.z*float(World.REAL_MASS[kind][0])*float(World.REAL_MASS[kind][1])
+		if absf(prop.reward/expected-1.)>.01: masses_real=false
+		if kind=="fruit": heaviest_fruit=maxf(heaviest_fruit,prop.reward)
+		if kind=="fern": tallest_fern=maxf(tallest_fern,box.y)
+		if kind in ["fruit","cone"] and prop.position.x<-60.: near_food+=prop.reward
+		if kind in ["cycad","log"] and prop.position.x>45.: leader_food+=prop.reward
+	check(masses_real,"breaking any prop yields its real mass (volume x density)")
+	check(heaviest_fruit<2.,"no fruit weighs more than a real one (heaviest %.2f kg)" % heaviest_fruit)
+	check(tallest_fern<1.,"ferns stand under a metre (%.2f m)" % tallest_fern)
+	check(near_food>3.,"the crash glade holds enough real fruit to regrow from 0.4 kg past the rat (%.1f kg)" % near_food)
+	check(leader_food>2600.,"the leader's ground holds enough cycads and trunks to grow from 0.9 t to 3.5 t (%.0f kg)" % leader_food)
 	print("SCALE31 %d checks / %d failures" % [checks,failures])
 	quit(failures)

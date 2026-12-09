@@ -31,6 +31,8 @@ func index_of(species:String) -> int:
 	return -1
 
 func place(f, offset:Vector3, toward) -> void:
+	# A fresh setup: no escape grace left over from earlier scenes.
+	toward.grace=0.
 	f.position=toward.position+offset
 	f.facing=Vector2(-offset.x,-offset.z).normalized()
 	f.state="idle"
@@ -210,6 +212,7 @@ func run() -> void:
 	player.mass=boss.mass*.72
 	g.prologue.step(g,DT)
 	check(g.prologue.phase=="boss","growing to 70%% of the leader calls it out")
+	player.grace=0.
 	ai=g.hunt.intent(boss_i,g)
 	check(ai.get("speed_limit",0.)>=2.5,"a big enough giant draws the leader out")
 
