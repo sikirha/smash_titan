@@ -127,6 +127,9 @@ var contact_strength := 0.0
 var contact_twist := 0.0
 # 0..1 while the giant thrashes against cables and nets (set by the city).
 var thrash_amount := 0.0
+# Real kilograms per unit of `mass`, for display. The city draws a 100-unit
+# giant about 300 m tall, which really weighs hundreds of thousands of tonnes.
+var display_mass_scale := 1.0
 var contact_age := 100.0
 var contact_yaw_speed := 0.0
 var foot_phase := TAU*.16
@@ -540,7 +543,7 @@ func gain_mass(amount: float, swallowed:=false) -> void:
 		if swallowed or swallowed!=last_bonus or gain_label.modulate.a<.75: gain_total=0
 		last_bonus=swallowed
 		gain_total+=amount
-		gain_label.text=("삼키기 ×2   " if swallowed else "")+"+"+preload("res://scripts/hud.gd").mass_units(gain_total)
+		gain_label.text=("삼키기 ×2   " if swallowed else "")+"+"+preload("res://scripts/hud.gd").mass_units(gain_total*display_mass_scale)
 		gain_label.modulate=Color("#ffdb74" if swallowed else "#95ffbd")
 		gain_label.position=Vector3.UP*3.8*size_factor
 		gain_label.scale=Vector3.ONE*1.3

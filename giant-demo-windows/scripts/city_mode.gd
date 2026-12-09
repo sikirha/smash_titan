@@ -8,8 +8,6 @@ const Duel:=preload("res://scripts/duel.gd")
 const Fighter:=preload("res://scripts/fighter.gd")
 const MODE:=8
 const START_MASS:=100.
-# Tallest towers (1.6 units) reach the waist at 100 kg and the knee near this mass.
-const MAX_MASS:=330.
 const VIS:=3.4
 const THROW_GRAVITY:=6.
 const TANK_CAP:=20
@@ -85,7 +83,9 @@ func clear() -> void:
 	thrash_cool=0.
 	previous_joints.clear()
 	was_down=false
-	if is_instance_valid(player): player.thrash_amount=0.
+	if is_instance_valid(player):
+		player.thrash_amount=0.
+		player.display_mass_scale=1.
 	if fx!=null: fx.clear()
 	active=false
 
@@ -223,7 +223,7 @@ func spawn_heli(at:Vector3,role:String) -> Dictionary:
 	_part(tail_hub,"heli_tail_rotor","rotor")
 	_part(tail_hub,"heli_tail_rotor","rotor").rotation.x=PI*.5
 	var u:={"kind":"heli","node":node,"airframe":airframe,"rotors":[hub],"tail_rotor":tail_hub,"pos":at,"vel":Vector3.ZERO,"hp":1.,"state":"fly","role":role,
-		"cool":rng.randf_range(2.,4.5),"radius":.07*VIS,"orbit":rng.randf()*TAU,"ring":rng.randf_range(3.,5.5),"alt":rng.randf_range(.75,1.25),
+		"cool":rng.randf_range(1.,2.5),"radius":.07*VIS,"orbit":rng.randf()*TAU,"ring":rng.randf_range(3.,5.5),"alt":rng.randf_range(.75,1.25),
 		"spin":0.,"yaw":0.,"heading":0.,"tethered":false,"stall":0.,"accel":Vector3.ZERO}
 	node.position=at
 	units.append(u)
@@ -267,10 +267,10 @@ func start_wave() -> void:
 			game.hud.say("도시 진입  ·  건물을 부수고 잔해를 밟아 흡수해 커져.  G 몸부림 · F 내려찍기",5.)
 			next_wave=clock+10.
 		2:
-			for i in 2:
+			for i in 6:
 				var p:=_ring_point(9.*sf)
-				spawn_heli(Vector3(p.x,2.2*sf,p.y),"gun")
-			game.hud.say("헬기 접근  ·  가까이 오면 R로 낚아채. 쥔 채 좌클릭 으깨기 · 우클릭 던지기",5.)
+				spawn_heli(Vector3(p.x,2.2*sf,p.y),"harpoon")
+			game.hud.say("헬기 접근  ·  작살 줄로 몸을 묶어. R로 낚아채거나 G 몸부림으로 날려 버려.",5.)
 			next_wave=clock+16.
 		3:
 			for i in 8:
@@ -282,7 +282,7 @@ func start_wave() -> void:
 			next_wave=clock+18.
 		5:
 			for i in 14: _swarm_heli()
-			game.hud.say("헬기 편대  ·  작살과 그물이 몸을 묶어 느려져. G를 눌러 몸부림쳐 끊어내.",5.)
+			game.hud.say("헬기 편대  ·  줄이 늘어날수록 느려져. G를 눌러 몸부림쳐 끊어내.",5.)
 			next_wave=clock+20.
 		_:
 			for i in mini(8,HELI_CAP-count("heli")): _swarm_heli()
@@ -291,10 +291,8 @@ func start_wave() -> void:
 			next_wave=clock+20.
 
 func _swarm_heli() -> void:
-	var roll:=rng.randf()
-	var role:="harpoon" if roll<.5 else ("net" if roll<.8 else "gun")
 	var p:=_ring_point(rng.randf_range(10.,14.)*player.size_factor)
-	spawn_heli(Vector3(p.x,2.4*player.size_factor,p.y),role)
+	spawn_heli(Vector3(p.x,2.4*player.size_factor,p.y),"harpoon")
 
 func _jet_strike(n:int) -> void:
 	for i in n:
@@ -463,6 +461,7 @@ func step(dt:float) -> void:
 	if not active or player==null: return
 	clock+=dt
 	world.heft_reference=player.mass
+	player.display_mass_scale=real_mass_kg()/maxf(player.mass,.001)
 	player.thrash_amount=move_toward(player.thrash_amount,1. if thrash_left>0. else 0.,dt*(8. if thrash_left>0. else 3.))
 	if clock>=next_wave: start_wave()
 	thrash_cool=maxf(0.,thrash_cool-dt)
@@ -470,9 +469,6 @@ func step(dt:float) -> void:
 	if snatch_left<=0.: snatch_target={}
 	if film_mode and player.mass<START_MASS*FILM_FLOOR:
 		player.mass=START_MASS*FILM_FLOOR
-		player.refresh_size()
-	if player.mass>MAX_MASS:
-		player.mass=MAX_MASS
 		player.refresh_size()
 	world.collider_floor=.85*player.size_factor
 	world.update_live(player.global_position,live_radius())
@@ -591,18 +587,37 @@ func _step_heli(u:Dictionary,dt:float,me:Vector2,sf:float) -> void:
 	if is_instance_valid(u.get("tail_rotor")): u.tail_rotor.rotation.z+=dt*(60. if u.state=="fly" else 14.)
 	match u.state:
 		"fly":
-			u.orbit+=dt*(.18 if u.role!="gun" else .26)
-			var ring:float=u.ring*sf
-			var chest_h:float=(1.55+u.alt*.6)*sf
-			var goal:=Vector3(me.x+cos(u.orbit)*ring,chest_h,me.y+sin(u.orbit)*ring)
-			if u.tethered: goal=u.pos+(u.pos-Vector3(me.x,u.pos.y,me.y)).normalized()*.6*sf
-			var want:Vector3=(goal-u.pos).limit_length(5.*sqrt(sf))
+			# Station keeping instead of circling: each machine holds a spot on
+			# its own bearing around the giant, drifts there at a cruise speed
+			# and slows to a hover on arrival. Once its cable bites it backs
+			# away along that bearing to keep the line taut and tie the giant down.
+			var out:=Vector2(u.pos.x-me.x,u.pos.z-me.y)
+			if out.length()<.001: out=Vector2.RIGHT
+			var here:=out.angle()
+			if not u.has("bearing"): u.bearing=here
+			u.bearing=lerp_angle(float(u.bearing),here,1.-exp(-dt*.15))
+			var bearing:=Vector2.RIGHT.rotated(float(u.bearing))
+			var bob:=sin(clock*.9+float(u.orbit)*5.)*.06*sf
+			var goal:Vector3
+			if u.tethered:
+				var line:float=float(u.get("line",6.*sf))
+				goal=Vector3(me.x,0,me.y)+Vector3(bearing.x,0,bearing.y)*(line+.8*sf)
+				goal.y=(1.1+u.alt*.4)*sf+bob
+			else:
+				var standoff:float=u.ring*1.15*sf
+				goal=Vector3(me.x,0,me.y)+Vector3(bearing.x,0,bearing.y)*standoff
+				goal.y=(1.55+u.alt*.6)*sf+bob
+			var cruise:=4.2*sqrt(sf)
+			var want:Vector3=((goal-u.pos)*.9).limit_length(cruise)
 			# Keep clear of the other machines in the swarm.
 			for other in units:
 				if other==u or other.kind!="heli" or other.state!="fly": continue
 				var gap:Vector3=u.pos-Vector3(other.pos)
 				var room:float=(float(u.radius)+float(other.radius))*2.6
 				if gap.length()<room and gap.length()>.0001: want+=gap.normalized()*(room-gap.length())*4.
+				if other.has("bearing") and u.has("bearing"):
+					var apart:=angle_difference(float(other.bearing),float(u.bearing))
+					if absf(apart)<.35: u.bearing=float(u.bearing)-signf(apart if apart!=0. else 1.)*.25*dt
 			var accel:=Vector3.ZERO
 			u.stall=maxf(0.,float(u.stall)-dt)
 			if u.stall<=0.:
@@ -643,10 +658,16 @@ func _step_heli(u:Dictionary,dt:float,me:Vector2,sf:float) -> void:
 # plus a wobble while it is out of control.
 func _pose_heli(u:Dictionary,dt:float,me:Vector2) -> void:
 	var look:=Vector2(me.x-u.pos.x,me.y-u.pos.z)
-	if Vector3(u.vel).length()>1.5 and float(u.stall)<=0. and not u.tethered:
-		look=look.lerp(Vector2(u.vel.x,u.vel.z),.35)
+	if u.tethered: look=-look
+	var flat_vel:=Vector2(u.vel.x,u.vel.z)
+	var cruise:=1.6*sqrt(player.size_factor)
+	if flat_vel.length()>cruise and float(u.stall)<=0.:
+		look=look.normalized().lerp(flat_vel.normalized(),smoothstep(cruise,cruise*2.,flat_vel.length()))
 	var target:=-look.angle()
-	u.heading=lerp_angle(float(u.heading),target,1.-exp(-dt*(1.2 if u.stall<=0. else .3)))
+	if float(u.stall)>0.:
+		u.heading=float(u.heading)+float(u.get("spin",0.))*.2*dt+sin(clock*3.)*dt
+	else:
+		u.heading=float(u.heading)+clampf(angle_difference(float(u.heading),target),-1.3*dt,1.3*dt)
 	u.node.rotation=Vector3(0,u.heading,0)
 	if not is_instance_valid(u.get("airframe")): return
 	var local:Vector3=u.node.global_basis.inverse()*Vector3(u.accel)
@@ -671,16 +692,18 @@ func _heli_attack(u:Dictionary,sf:float) -> void:
 			fx.tracer(u.pos,aim)
 			if rng.randf()<.7: hit_giant({"joint":j.id,"part":j.part,"point":aim},aim-u.pos,"bullet")
 		"harpoon":
-			u.cool=rng.randf_range(4.5,7.)
-			if u.tethered or dist>8.*sf: return
+			u.cool=rng.randf_range(1.6,3.)
+			if u.tethered or dist>11.*sf: return
 			var j:=joint_named(pick_target_joint("any"))
 			if j.is_empty(): return
+			var speed:=14.*sqrt(sf)
 			var dir:Vector3=(j.center-u.pos).normalized()
 			var node:=MeshInstance3D.new()
 			node.mesh=meshes.harpoon
 			node.material_override=mats.cable
+			node.scale=Vector3.ONE*sqrt(sf)
 			add_child(node)
-			shots.append({"kind":"harpoon","pos":u.pos,"vel":dir*12.,"life":1.5,"node":node,"owner":u})
+			shots.append({"kind":"harpoon","pos":u.pos,"vel":dir*speed,"life":2.2,"node":node,"owner":u})
 		"net":
 			u.cool=rng.randf_range(6.,9.)
 			if dist>7.*sf: return
@@ -892,6 +915,7 @@ func _step_tethers(dt:float) -> void:
 		if h.is_empty() or h.state!="fly":
 			_snap(n,false)
 			continue
+		h.line=float(t.length)
 		var d:Vector3=Vector3(h.pos)-anchor
 		var dist:=maxf(d.length(),.0001)
 		if player.thrash_amount>.5:
@@ -1078,6 +1102,11 @@ static func _thousands(n:int) -> String:
 static func _won(v:float) -> String:
 	if v>=1e12: return "%.1f조 원" % (v/1e12)
 	return "%d억 원" % roundi(v/1e8)
+
+# What a body of the drawn height really weighs: a 70 kg, 1.75 m person
+# scaled up in all three dimensions.
+func real_mass_kg() -> float:
+	return 70.*pow(height_meters()/1.75,3.)
 
 func height_meters() -> float:
 	return player.size_factor*3.248*world.METERS_PER_UNIT

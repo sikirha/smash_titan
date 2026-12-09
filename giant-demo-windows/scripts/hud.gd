@@ -30,6 +30,10 @@ var growth_line: Label
 var hover_rig:Node3D
 
 static func mass_units(kg:float) -> String:
+	if kg>=1.e9: return "%.0f만 t" % (kg/1.e7)
+	if kg>=1.e8: return "%.1f만 t" % (kg/1.e7)
+	if kg>=1.e7: return "%.2f만 t" % (kg/1.e7)
+	if kg>=1.e5: return "%.0f t" % (kg/1000.0)
 	if kg<1.0: return "%d g" % roundi(kg*1000)
 	if kg>=1000.0: return "%.2f t" % (kg/1000.0)
 	return ("%.1f kg" if kg<100.0 else "%.0f kg") % kg
@@ -261,8 +265,8 @@ func _layout_hit_notices(camera:Camera3D,player,opponent,dt:float) -> void:
 		if side==0.0: side=-1.0 if own else 1.0
 		var amount:float=notice.loss
 		var damage_text:=""
-		if amount>0.0 and notice.fighter.has_meta("hunt_index"):
-			damage_text="−"+mass_units(amount)
+		if amount>0.0 and (notice.fighter.has_meta("hunt_index") or notice.fighter.display_mass_scale!=1.0):
+			damage_text="−"+mass_units(amount*notice.fighter.display_mass_scale)
 		elif amount>0.0:
 			damage_text="−%.*f" % [1 if amount>=.1 else 2,amount] if amount>=.01 else "감소 <0.01"
 		var graded:bool=notice.word in ["AWESOME","TECHNICAL","BLOCK"]
@@ -948,10 +952,10 @@ func lean_name(f) -> String:
 
 func update_meter(m:Dictionary,f) -> void:
 	var at_floor:bool=f.arena_survival and is_equal_approx(f.mass,f.ARENA_MIN_MASS)
-	m.mass.text=("최소 질량  " if at_floor else "질량  ")+mass_units(f.mass)
-	m.stat.text="순간 전투력 %.1f    ·    손실 %s" % [f.combat_power(),mass_units(f.mass_lost)]
+	m.mass.text=("최소 질량  " if at_floor else "질량  ")+mass_units(f.mass*f.display_mass_scale)
+	m.stat.text="순간 전투력 %.1f    ·    손실 %s" % [f.combat_power(),mass_units(f.mass_lost*f.display_mass_scale)]
 	if f.carried_prop_mass>0.:
-		m.stat.text="전투력 %.1f (물건 +%.1f) · 손실 %s" % [f.combat_power(),f.carried_power_bonus(),mass_units(f.mass_lost)]
+		m.stat.text="전투력 %.1f (물건 +%.1f) · 손실 %s" % [f.combat_power(),f.carried_power_bonus(),mass_units(f.mass_lost*f.display_mass_scale)]
 	var mass_percent:float=f.mass/maxf(f.start_mass,1)*100
 	if m.fighter_id!=f.get_instance_id():
 		m.fighter_id=f.get_instance_id()
