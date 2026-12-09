@@ -816,6 +816,12 @@ func build_round() -> void:
 		f.queue_free()
 	fighters.clear()
 	models.clear()
+	# A one-body mode keeps a solo contact outside pairs; free it too so
+	# `duel` never points at a node from the previous round.
+	if is_instance_valid(duel) and not pairs.any(func(link): return link.node==duel):
+		remove_child(duel)
+		duel.queue_free()
+	duel=null
 	for link in pairs:
 		remove_child(link.node)
 		link.node.queue_free()
@@ -841,6 +847,9 @@ func build_round() -> void:
 	for i in fighters.size():
 		for j in range(i+1,fighters.size()):
 			pairs.append({"node":new_contact(i,j),"i":i,"j":j})
+	# Props, thrown bodies and the rock still report hits through a contact
+	# when the player is alone (city), so give it one of its own.
+	if duel==null: duel=new_contact(0,0)
 	cursor.visible = false
 	elapsed = 0
 	ended = false
