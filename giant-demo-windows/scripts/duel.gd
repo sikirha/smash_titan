@@ -2126,6 +2126,10 @@ func _carry_from_joint(dt:float, next_axis:Vector2, previous_speed:float) -> voi
 		var knee:=smoothstep(0.,.18,holder.held_strike_time)*(1.-smoothstep(.40,.66,holder.held_strike_time))
 		level-=knee*1.18*sz
 		arm-=next_axis*(knee*.28*sz)
+	if holder.held_strike=="head":
+		var haul:=smoothstep(0.,.22,holder.held_strike_time)*(1.-smoothstep(.52,.78,holder.held_strike_time))
+		arm=arm.lerp(next_axis*(.62*sz)+right*(hand_side*.12*sz),haul)
+		level=lerpf(level,2.38*sz,haul)
 	var target:=holder.global_position+Vector3(arm.x,level,arm.y)
 	pivot_hand=pivot_hand.move_toward(target,(6.+absf(swing_speed)*1.6)*sz*dt)
 	if hand_rig!=null and hand_rig.has_method("seat_carry_hand"):
@@ -2598,7 +2602,7 @@ func _queue_hold_attack(actor:Fighter,input:Dictionary) -> void:
 		actor.queued_held_strike=""
 		return
 	var command:String=input.get("held_strike","")
-	if command in ["punch","kick"]: actor.queued_held_strike=command
+	if command in ["punch","kick"] or (command=="head" and not dual_clinch): actor.queued_held_strike=command
 	if actor.held_strike.is_empty() and not actor.queued_held_strike.is_empty():
 		actor.held_strike=actor.queued_held_strike
 		actor.queued_held_strike=""
@@ -2655,6 +2659,10 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 		"kick":
 			if elapsed<.155 or elapsed>.54: return false
 			limb_ids=["right_knee","right_shin","right_foot"] if held and dual_clinch else (["right_knee","right_shin"] if held else ["right_foot","right_shin"])
+		"head":
+			# Headbutt skill: the captive is hauled up to the face and met with the forehead.
+			if not held or elapsed<.20 or elapsed>.52: return false
+			limb_ids=["head"]
 		"stomp":
 			if elapsed<.26 or elapsed>.58 or actor.slam_target!=victim or not victim.grounded_target(): return false
 			limb_ids=["right_foot"]
@@ -2678,12 +2686,12 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 		surfaces.append(skin[i])
 		if old_skin.size()==skin.size(): previous.append(old_skin[i])
 	var hit:=_first_contact(limbs,surfaces,old_limbs,previous,actor,victim,dt)
-	if hit.is_empty() and kind in ["punch","kick"] and not limbs.is_empty():
+	if hit.is_empty() and kind in ["punch","kick","head"] and not limbs.is_empty():
 		# Allow a small skin margin around the moving hand or boot, only
 		# after testing exact contact so an earlier near miss cannot steal it.
 		var forward:=victim.planar_position()-actor.planar_position()
 		if not held and actor.facing.dot(forward.normalized())<.28: return false
-		var margin:float=(.25 if held else .20)*actor.size_factor
+		var margin:float=(.80 if kind=="head" else (.25 if held else .20))*actor.size_factor
 		for i in limbs.size():
 			limbs[i]=limbs[i].duplicate()
 			limbs[i].radius+=margin
@@ -2694,7 +2702,7 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 		var ray:=PhysicsRayQueryParameters3D.create(joint_origin,hit.point,1,[actor.get_rid(),victim.get_rid()])
 		if not actor.get_world_3d().direct_space_state.intersect_ray(ray).is_empty(): return false
 	var relative:Vector3=hit.va-hit.vb
-	var floor_speed:=3.5 if kind=="punch" else (4.6 if kind=="kick" else 4.4)
+	var floor_speed:=3.5 if kind=="punch" else (4.6 if kind=="kick" else (5.4 if kind=="head" else 4.4))
 	var speed:=clampf(maxf(floor_speed,hit.speed),0.0,11.5)
 	if kind=="kick" and not held and _block_contact(actor,victim,kind,hit.a,hit.b,hit.point,actor.facing,speed): return true
 	if kind=="clothesline":
@@ -2748,7 +2756,9 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 			if victim.grounded_target(): technique.emit("support_sweep",actor,victim)
 		elif not (held and dual_clinch):
 			victim.weakpoint_hit(direction,joint.part,speed*effect,actor.mass,kind)
-	var base:=5.5 if kind=="punch" else (10.0 if kind=="stomp" else 7.3)
+	var base:=5.5 if kind=="punch" else (10.0 if kind=="stomp" else (9.5 if kind=="head" else 7.3))
+	var butt_power:float=actor.get_meta("headbutt_power",1.) if kind=="head" else 1.
+	base*=butt_power
 	var damage:=base*(.62+.76*local_weight)*clampf(speed/5.0,.80,1.30)
 	var hooked_fall:bool=high_hook and effect>0. and (victim.state=="down" or (victim.state=="launched" and victim.launch_knockdown))
 	if hooked_fall:
@@ -2785,7 +2795,12 @@ func _strike_if_touching(actor:Fighter, victim:Fighter, parts:Array[Dictionary],
 		event.emit("맞잡기 발차기 · 서로 밀려났어.")
 		return true
 	contact_lock=.24
-	var label:String={"punch":"주먹","kick":"무릎" if held else "발차기","stomp":"밟기","clothesline":"오른팔 걸기"}[kind]
+	if kind=="head" and not victim.eliminated():
+		# Both skulls ring: the captive reels hard, the giant's own head snaps back a little.
+		victim.imbalance(direction,(.9+.35*clampf(actor.mass/maxf(.01,victim.mass),.4,2.))*butt_power,"head")
+		victim.stun_left=maxf(victim.stun_left,.55*butt_power)
+		actor.imbalance(-direction,.18,"head")
+	var label:String={"punch":"주먹","kick":"무릎" if held else "발차기","stomp":"밟기","clothesline":"오른팔 걸기","head":"박치기"}[kind]
 	if actor.strike_followup and not held:
 		if kind=="punch": label="왼손 훅"
 		elif kind=="kick": label="하단 돌려차기"

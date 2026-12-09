@@ -1420,6 +1420,12 @@ func sync(dt: float, f) -> void:
 		bend+=(.18+.22*sin(clock*6.5))*thrash
 		sway+=wrench*.10*thrash
 		hip_height-=.06*thrash
+	if holding and action=="head":
+		# Headbutt: rock the head back, then drive the forehead through the haul.
+		var wind:=smoothstep(0.,.16,attack_time)*(1.-smoothstep(.16,.28,attack_time))
+		var snap:=smoothstep(.18,.30,attack_time)*(1.-smoothstep(.46,.78,attack_time))
+		bend+=-.32*wind+.70*snap
+		hip_forward+=.12*snap-.05*wind
 	var body_roll:=spread_roll*.35+support_mix*.060*walking
 	hips.quaternion=body_fall*Quaternion.from_euler(Vector3(jump_turn,hip_twist,body_roll))
 	var upper_blend:=1.0-exp(-dt*42.0) if pound or shove or grab or holding or held or jump or slide or down or punching or kicking or stomping or line_pose>.01 or defending>.001 or last_state=="brace" else blend

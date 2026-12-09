@@ -23,10 +23,21 @@ const Duel := preload("res://scripts/duel.gd")
 const Growth := preload("res://scripts/growth.gd")
 var growth
 var growth_btn: Button
-var growth_view: VBoxContainer
+var growth_view: ColorRect
 var growth_totals: Label
-var growth_list: VBoxContainer
 var growth_line: Label
+const GrowthTree := preload("res://scripts/growth_tree.gd")
+var growth_tree
+var growth_chips: HBoxContainer
+var growth_detail_title: Label
+var growth_detail_desc: Label
+var growth_detail_cost: Label
+var growth_unlock: Button
+var growth_focus := ""
+var skill_box: PanelContainer
+var skill_row: HBoxContainer
+var skill_slots: Array = []
+var skill_materials: Label
 var hover_rig:Node3D
 
 static func mass_units(kg:float) -> String:
@@ -809,17 +820,6 @@ func build_modal() -> void:
 		line.add_child(key)
 		line.add_child(label_for(pair[1],15))
 	guide_switch.pressed.connect(func(): _show_bindings(not bindings_guide.visible))
-	growth_view=column(rows,5)
-	growth_totals=label_for("",15,GOLD)
-	growth_view.add_child(growth_totals)
-	growth_view.add_child(label_for("스테이지에서 흡수한 재료는 계속 쌓이고, 개방한 노드는 영구로 남아. 효과는 공룡 시대에 적용돼.",13,SUB))
-	var growth_scroll:=ScrollContainer.new()
-	growth_scroll.custom_minimum_size=Vector2(0,250)
-	growth_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
-	growth_view.add_child(growth_scroll)
-	growth_list=column(growth_scroll,4)
-	growth_list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	growth_view.hide()
 	_show_bindings(false)
 	rows.add_child(HSeparator.new())
 	var choices:=row(rows,10)
@@ -855,7 +855,7 @@ func build_modal() -> void:
 	var actions:=row(rows,9)
 	growth_btn=button_for("성장 노드")
 	actions.add_child(growth_btn)
-	growth_btn.pressed.connect(func(): show_growth(not growth_view.visible))
+	growth_btn.pressed.connect(func(): show_growth(true))
 	var prologue_btn:=button_for("쥬라기 튜토리얼")
 	prologue_btn.tooltip_text="핵을 맞고 흩어진 거인이 쥬라기 숲에서 깨어난다 · 쥐에게 날려 작아진 뒤 자원을 흡수해 복수하기"
 	actions.add_child(prologue_btn)
@@ -874,8 +874,6 @@ func build_modal() -> void:
 	primary.pressed.connect(_primary)
 
 func _show_bindings(show_keys:bool) -> void:
-	if growth_view!=null: growth_view.hide()
-	if growth_btn!=null: growth_btn.text="성장 노드"
 	bindings_guide.visible=show_keys
 	var hunting:bool=select==null or select.selected==Hunt.MODE
 	matchup_guide.visible=not show_keys and not hunting
@@ -914,6 +912,7 @@ func open_menu(title:String, desc:String, ended:=false) -> void:
 	primary.grab_focus()
 
 func close_menu() -> void:
+	if growth_view!=null: growth_view.hide()
 	first_menu=false
 	result_menu=false
 	shade.hide()
@@ -1129,15 +1128,84 @@ func refresh(dt:float,a,b,trial:int,remaining_enemies:int=1,auto_move:bool=true,
 	else:
 		feedback.text="상대 테두리   ·   녹색 공격 우세   /   노랑 대등한 공방   /   빨강 공격 막힘"
 
+# --- Growth tree overlay ---------------------------------------------------------
+
+func build_growth_overlay() -> void:
+	var dim:=ColorRect.new()
+	dim.color=Color("#0b1714d0")
+	dim.mouse_filter=Control.MOUSE_FILTER_STOP
+	ui.add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center:=CenterContainer.new()
+	dim.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card:=PanelContainer.new()
+	card.add_theme_stylebox_override("panel",panel_style(INK,22))
+	center.add_child(card)
+	var rows:=column(card,10)
+	var header:=row(rows,12)
+	var title:=label_for("성장 노드",26,GOLD)
+	header.add_child(title)
+	var note:=label_for("흡수한 재료는 판이 끝나도 쌓이고, 개방한 노드는 영구로 남아.",14,SUB)
+	note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	note.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	header.add_child(note)
+	var close:=button_for("닫기   Esc")
+	close.pressed.connect(func(): show_growth(false))
+	header.add_child(close)
+	growth_chips=row(rows,18)
+	growth_totals=label_for("",1,SUB)
+	growth_totals.hide()
+	rows.add_child(growth_totals)
+	rows.add_child(HSeparator.new())
+	growth_tree=GrowthTree.new()
+	growth_tree.node_chosen.connect(_focus_growth_node)
+	rows.add_child(growth_tree)
+	rows.add_child(HSeparator.new())
+	var detail:=row(rows,14)
+	var words:=column(detail,3)
+	words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	words.custom_minimum_size.x=560
+	growth_detail_title=label_for("",19,CREAM)
+	words.add_child(growth_detail_title)
+	growth_detail_desc=label_for("",15,SUB)
+	growth_detail_desc.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	words.add_child(growth_detail_desc)
+	growth_detail_cost=label_for("",15,GOLD)
+	words.add_child(growth_detail_cost)
+	growth_unlock=button_for("개방",true)
+	growth_unlock.custom_minimum_size=Vector2(170,48)
+	growth_unlock.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	growth_unlock.pressed.connect(func(): if not growth_focus.is_empty(): growth_unlock_requested.emit(growth_focus))
+	detail.add_child(growth_unlock)
+	rows.add_child(label_for("스킬   F 내려찍기 · V 누르고 들이마시기 · 잡고 F 박치기 · C 눈 레이저      게임 중 Tab으로 이 화면 열기",13,SUB))
+	growth_view=dim
+	dim.hide()
+
+# The overlay and skill bar are built on first use: extra canvas items made at startup
+# shift resource ids and with them the order of physics contacts in other modes.
 func show_growth(show:bool) -> void:
-	_show_bindings(false)
+	if growth_view==null:
+		if not show: return
+		build_growth_overlay()
+	growth_view.visible=show
 	if not show: return
-	matchup_guide.hide()
-	hunt_guide.hide()
-	guide_title.text="성장 노드"
-	growth_btn.text="돌아가기"
-	growth_view.show()
+	ui.move_child(growth_view,-1)
+	if growth_focus.is_empty(): growth_focus=_first_open_node()
+	if growth_tree!=null: growth_tree.selected=growth_focus
 	refresh_growth()
+
+func _first_open_node() -> String:
+	if growth==null: return Growth.NODES[0].id
+	for n in Growth.NODES:
+		if growth.node_state(n.id)=="open": return n.id
+	for n in Growth.NODES:
+		if growth.node_state(n.id)=="short": return n.id
+	return Growth.NODES[0].id
+
+func _focus_growth_node(id:String) -> void:
+	growth_focus=id
+	_refresh_growth_detail()
 
 func growth_totals_text() -> String:
 	if growth==null: return ""
@@ -1147,37 +1215,92 @@ func growth_totals_text() -> String:
 	return "   ·   ".join(parts)
 
 func refresh_growth() -> void:
-	if growth==null or growth_list==null: return
+	if growth==null or growth_tree==null: return
 	growth_totals.text=growth_totals_text()
-	for child in growth_list.get_children(): child.queue_free()
-	for n in Growth.NODES:
-		var line:=row(growth_list,8)
-		var owned:bool=growth.has(n.id)
-		var planned:bool=n.get("planned",false)
-		var tint:Color=Growth.MATERIAL_COLORS.get(n.branch,GOLD)
-		var title:=label_for(n.name,15,tint if not planned else SUB)
-		title.custom_minimum_size.x=130
-		line.add_child(title)
-		var info:=label_for(n.desc,13,CREAM if not planned else SUB)
-		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		info.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		line.add_child(info)
-		var cost_parts:=[]
-		for m in n.cost: cost_parts.append("%s %d" % [Growth.MATERIAL_NAMES[m],int(n.cost[m])])
-		var state:=""
-		if owned: state="개방됨"
-		elif planned: state="준비 중"
-		elif not growth.prerequisites_met(n.id): state="선행: "+", ".join(n.requires.map(func(r): return Growth.node_by_id(r).name))
-		var button:=Button.new()
-		button.add_theme_font_size_override("font_size",13)
-		button.custom_minimum_size.x=150
-		button.text=state if not state.is_empty() else " · ".join(cost_parts)
-		button.disabled=not growth.can_unlock(n.id)
-		button.tooltip_text=" · ".join(cost_parts)
-		var id:String=n.id
-		button.pressed.connect(func(): growth_unlock_requested.emit(id))
-		line.add_child(button)
+	for child in growth_chips.get_children(): child.queue_free()
+	for m in Growth.MATERIALS:
+		var chip:=label_for("●  %s  %s" % [Growth.MATERIAL_NAMES[m],Growth.amount_text(growth.totals[m])],17,Growth.MATERIAL_COLORS[m])
+		growth_chips.add_child(chip)
+	growth_tree.growth=growth
+	growth_tree.refresh()
+	_refresh_growth_detail()
 	if growth_line!=null: growth_line.text=growth_totals_text()
+
+func _refresh_growth_detail() -> void:
+	if growth==null or growth_detail_title==null: return
+	var n:=Growth.node_by_id(growth_focus)
+	if n.is_empty():
+		growth_detail_title.text=""
+		growth_detail_desc.text=""
+		growth_detail_cost.text=""
+		growth_unlock.hide()
+		return
+	var state:String=growth.node_state(n.id)
+	growth_detail_title.text=n.name
+	growth_detail_title.add_theme_color_override("font_color",GrowthTree.column_tint(int(n.col)))
+	growth_detail_desc.text=n.desc
+	var need:=[]
+	for m in n.cost:
+		need.append("%s %s / %d" % [Growth.MATERIAL_NAMES[m],Growth.amount_text(growth.totals[m]),int(n.cost[m])])
+	var cost:=("비용   "+"   ·   ".join(need)) if not need.is_empty() else "기본 장착"
+	if state=="locked":
+		cost+="      선행: "+", ".join(n.requires.map(func(r): return Growth.node_by_id(r).name))
+	growth_detail_cost.text=cost
+	growth_detail_cost.add_theme_color_override("font_color",RED if state in ["locked","short"] else GOLD)
+	growth_unlock.show()
+	growth_unlock.text={"owned":"개방됨","open":"개방하기","short":"재료 부족","locked":"잠김"}[state]
+	growth_unlock.disabled=state!="open"
+
+
+# --- Skill bar --------------------------------------------------------------------
+
+func build_skill_bar() -> void:
+	skill_box=attach_box(ui,Vector2.ZERO,Vector2.ZERO,0)
+	var col:=column(skill_box,4)
+	skill_row=row(col,8)
+	skill_materials=label_for("",12,SUB)
+	skill_materials.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(skill_materials)
+	skill_box.hide()
+
+func _make_slot() -> Dictionary:
+	var panel:=PanelContainer.new()
+	panel.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel",panel_style(Color("#24413a"),8))
+	skill_row.add_child(panel)
+	var col:=column(panel,1)
+	col.custom_minimum_size.x=84
+	var key:=label_for("",13,GOLD)
+	key.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(key)
+	var name_label:=label_for("",14,CREAM)
+	name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(name_label)
+	var bar:=meter(col,MINT,4)
+	return {"panel":panel,"key":key,"name":name_label,"bar":bar}
+
+func update_skills(slots:Array) -> void:
+	if skill_box==null:
+		if slots.is_empty(): return
+		build_skill_bar()
+	skill_box.visible=not slots.is_empty() and not shade.visible
+	if slots.is_empty(): return
+	while skill_slots.size()<slots.size(): skill_slots.append(_make_slot())
+	for i in skill_slots.size():
+		var view:Dictionary=skill_slots[i]
+		view.panel.visible=i<slots.size()
+		if i>=slots.size(): continue
+		var slot:Dictionary=slots[i]
+		var left:float=slot.left
+		var ready:bool=left<=0.
+		view.key.text=slot.key
+		view.name.text=slot.name if ready or slot.active else "%s  %.1f" % [slot.name,left]
+		view.name.add_theme_color_override("font_color",GOLD if slot.active else (CREAM if ready else SUB))
+		view.bar.value=100.*(1.-clampf(left/maxf(.01,float(slot.full)),0.,1.))
+		view.panel.add_theme_stylebox_override("panel",panel_style(Color("#5a4325") if slot.active else (Color("#24413a") if ready else Color("#1b2b27")),8))
+	skill_materials.text=("" if map_box.visible else growth_totals_text()+"      ")+"Tab 성장 노드"
+	skill_box.reset_size()
+	skill_box.position=Vector2(round((ui.size.x-skill_box.size.x)*.5),ui.size.y-skill_box.size.y-100.)
 
 func hunt_readout(player,hunt,story_goal:="") -> void:
 	if not valley_map.bodies.is_empty(): valley_map.queue_redraw()

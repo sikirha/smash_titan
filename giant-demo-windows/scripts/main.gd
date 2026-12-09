@@ -12,6 +12,7 @@ const Hunt := preload("res://scripts/dino_hunt.gd")
 const DinoModel := preload("res://scripts/dino_visual.gd")
 const Valley := preload("res://scripts/prehistoric_world.gd")
 const Growth := preload("res://scripts/growth.gd")
+const Skills := preload("res://scripts/skills.gd")
 const Prologue := preload("res://scripts/prologue.gd")
 const PrologueWorld := preload("res://scripts/prologue_world.gd")
 const CityWorld := preload("res://scripts/city_world.gd")
@@ -25,6 +26,7 @@ const QUAKE_COOLDOWN := 3.0
 const QUAKE_RADIUS := 5.0
 const QUAKE_IMPACT_TIME := .39
 var growth := Growth.new()
+var skills := Skills.new(self)
 var growth_rng := RandomNumberGenerator.new()
 var quake_cooldown := 0.0
 var quake_pending := false
@@ -796,6 +798,9 @@ func select_world() -> void:
 	hud.valley_map.half=arena.half_extent
 
 func build_round() -> void:
+	skills.reset()
+	quake_cooldown=0.
+	quake_pending=false
 	hud.clear_grip_hover()
 	hud.clear_combat_notices()
 	opening_pin=false
@@ -1167,6 +1172,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if code==KEY_ESCAPE and e.pressed:
+			if hud.growth_view!=null and hud.growth_view.visible:
+				hud.show_growth(false)
+				get_viewport().set_input_as_handled()
+				return
 			if playing: pause_game()
 			elif not ended and not hud.first_menu: resume_game()
 			get_viewport().set_input_as_handled()
@@ -1177,7 +1186,21 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if e.pressed and code==KEY_F:
-			try_quake()
+			if not skills.try_headbutt(): try_quake()
+			get_viewport().set_input_as_handled()
+			return
+		if code==KEY_V and growth_active():
+			if e.pressed: skills.begin_inhale()
+			else: skills.end_inhale()
+			get_viewport().set_input_as_handled()
+			return
+		if e.pressed and code==KEY_C and growth_active():
+			skills.fire_laser()
+			get_viewport().set_input_as_handled()
+			return
+		if e.pressed and code==KEY_TAB and growth_active():
+			pause_game()
+			hud.show_growth(true)
 			get_viewport().set_input_as_handled()
 			return
 		if e.pressed and trial==CITY and code in [KEY_G,KEY_N,KEY_K]:
@@ -1349,6 +1372,7 @@ func _process(dt: float) -> void:
 			hud.form.text+="   ·   1–3 탑승자 %.0f kg   ·   F6 정면 / Shift+F6 뒤" % pin_practice_mass
 		if trial==Hunt.MODE:
 			hud.hunt_readout(fighters[0],hunt,prologue.goal)
+		hud.update_skills(skills.slots() if growth_active() else [])
 		var info:String=arena.hover_info(camera,aim_screen,fighters[0]) if has_pointer_aim else ""
 		if hovered==null and arena.hover_target!=null and available_prop(player,arena.hover_target):
 			info+="   ·   R 집기"
@@ -1814,7 +1838,7 @@ func _physics_process(dt: float) -> void:
 		"stomp":free_attack and right_click and ground_target!=null,"stomp_target":ground_target,
 		"stomp_aim":Duel.ground_strike_point(player,ground_target) if right_click and ground_target!=null else Vector3.ZERO,
 		"finisher_target":finisher_target,"release":grab if mutual else right_click,
-		"held_strike":("kick" if taps.has(KEY_W) or (mutual and right_click) else ("punch" if left_click else "")) if player.state=="holding" or mutual else "",
+		"held_strike":("head" if taps.has(&"headbutt") and player.state=="holding" else ("kick" if taps.has(KEY_W) or (mutual and right_click) else ("punch" if left_click else ""))) if player.state=="holding" or mutual else "",
 		"air_grab":air_grab_left>0.,"air_target":air_target if is_instance_valid(air_target) else null,
 		"reach_jump":jump_to_back,
 		"grab":grab and not rock_input and not mutual,"jump":taps.has(KEY_E),"slide":free_attack and (taps.has(KEY_W) or (right_click and ground_target==null and running_tackle)),
@@ -2092,6 +2116,7 @@ func _physics_process(dt: float) -> void:
 				hud.say("발을 다시 디뎌 중심 회복")
 			last_pose[i] = f.state
 		step_quake(dt)
+		skills.step(dt)
 		step_drops(dt)
 		if trial==Hunt.MODE: replenish_hunt()
 
@@ -2394,8 +2419,8 @@ func step_quake(dt:float) -> void:
 
 # The shock travels through the ground. Bodies are pushed through their feet
 # with the existing impulse and balance rules; nothing bypasses joint contact.
-func release_quake(player:Fighter, center:Vector3) -> Dictionary:
-	var radius:=QUAKE_RADIUS*player.size_factor*growth.quake_radius_scale()
+func release_quake(player:Fighter, center:Vector3, radius:=-1.0, power:=1.0, label:="지면 내려찍기!") -> Dictionary:
+	if radius<=0.: radius=QUAKE_RADIUS*player.size_factor*growth.quake_radius_scale()
 	if arena.has_method("activate_around"): arena.activate_around(center,radius)
 	var flat:=Vector2(center.x,center.z)
 	var result:={"fighters":[],"structures":[]}
@@ -2407,9 +2432,9 @@ func release_quake(player:Fighter, center:Vector3) -> Dictionary:
 		var falloff:=1.-gap/radius
 		var dir:=offset.normalized() if offset.length_squared()>.0001 else player.facing
 		var ratio:=clampf(player.mass/maxf(1.,f.mass),.25,3.)
-		var speed:=clampf((2.6+6.4*falloff)*sqrt(ratio),.8,12.)
-		f.absorb_impulse(dir,speed,player.mass,falloff>.55 and ratio>1.25,player)
-		f.imbalance(dir,1.1*falloff*clampf(ratio,.3,2.),"legs")
+		var speed:=clampf((2.6+6.4*falloff)*sqrt(ratio)*power,.8,12.)
+		f.absorb_impulse(dir,speed,player.mass,falloff>.55/power and ratio>1.25,player)
+		f.imbalance(dir,1.1*falloff*clampf(ratio,.3,2.)*power,"legs")
 		result.fighters.append(f)
 	for prop in arena.structures:
 		if prop.broken or prop.collision_layer==0: continue
@@ -2422,15 +2447,15 @@ func release_quake(player:Fighter, center:Vector3) -> Dictionary:
 		var point:Vector3=prop.to_global(nearest)
 		var dir:=Vector2(point.x-center.x,point.z-center.z)
 		dir=dir.normalized() if dir.length_squared()>.0001 else player.facing
-		if arena.contact_structure(prop,point,dir,4.2+3.6*falloff,player.mass,player,"stomp"):
+		if arena.contact_structure(prop,point,dir,(4.2+3.6*falloff)*power,player.mass*power,player,"stomp"):
 			result.structures.append(prop)
 	if trial==CITY: city.quake(center,radius)
 	for i in 8:
 		var spoke:=Vector2.RIGHT.rotated(TAU*i/8.)
 		field.burst(center+Vector3(spoke.x,0,spoke.y)*radius*.45,spoke,.9,true)
-	impact_feedback(player.facing,1.25)
+	impact_feedback(player.facing,1.25*power)
 	play_sound(rumble,-3,.62)
-	hud.say("지면 내려찍기!",1.0)
+	hud.say(label,1.0)
 	return result
 
 
