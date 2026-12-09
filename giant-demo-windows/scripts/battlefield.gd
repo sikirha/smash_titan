@@ -285,6 +285,33 @@ func make_wood_mesh() -> ArrayMesh:
 	builder.generate_normals()
 	return builder.commit()
 
+# A pulsing additive shell drawn around collectable pieces so they read on any ground.
+static var _pickup_glow:ShaderMaterial
+
+static func pickup_glow() -> ShaderMaterial:
+	if _pickup_glow==null:
+		var shader:=Shader.new()
+		shader.code="""shader_type spatial;
+render_mode unshaded, cull_front, blend_mix, depth_draw_never;
+uniform vec4 tint : source_color = vec4(1.0, 0.78, 0.18, 1.0);
+void vertex() { VERTEX *= 1.13; }
+void fragment() {
+	float pulse = 0.5 + 0.5 * sin(TIME * 6.5);
+	ALBEDO = mix(tint.rgb, vec3(1.0, 0.97, 0.8), pulse * 0.6);
+	ALPHA = 0.55 + 0.4 * pulse;
+}"""
+		_pickup_glow=ShaderMaterial.new()
+		_pickup_glow.shader=shader
+	return _pickup_glow
+
+# Scale that makes a mesh hold the real volume of `kg` at `density`, given the
+# fraction of its bounding box it fills. One world unit is .166 m.
+static func real_volume_scale(mesh:Mesh, kg:float, density:float, fill:=.5) -> float:
+	var box:=mesh.get_aabb().size
+	var unit_volume:=maxf(.000001,box.x*box.y*box.z*fill)
+	var target:=kg/density/pow(.166,3.)
+	return pow(target/unit_volume,1./3.)
+
 func make_rubble_mesh(style:int) -> ArrayMesh:
 	# Broken sandstone corner, oblique stone wedge, and a shard of glazed roof tile.
 	var top := PackedVector3Array([
@@ -364,7 +391,12 @@ func spawn_rubble(point: Vector3, amount: float, supply_count:=0, material:="min
 		stone.mesh=wood_mesh if material=="wood" else rubble_meshes[i%rubble_meshes.size()]
 		var size:=rng.randf_range(.76,.96) if count>3 else rng.randf_range(.59,.79)
 		stone.scale=Vector3(size*1.12,size*.90,size)*(.6 if material=="wood" else 1.)
-		if scale_pieces: stone.scale*=piece_scale
+		if scale_pieces:
+			# Story: each piece is drawn at the real size of the mass it carries.
+			var share_kg:=amount/count
+			var shape:=pow(absf(stone.scale.x*stone.scale.y*stone.scale.z),1./3.)
+			stone.scale*=real_volume_scale(stone.mesh,share_kg,600. if material=="wood" else 2600.)/maxf(.01,shape)
+		stone.material_overlay=pickup_glow()
 		stone.rotation.y=rng.randf_range(-PI,PI)
 		stone.position=point+Vector3.UP*rng.randf_range(.20,.47)
 		add_child(stone)

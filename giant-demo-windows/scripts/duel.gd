@@ -2465,7 +2465,7 @@ func _advance_link(dt: float, input: Dictionary, captive_input: Dictionary) -> b
 		return false
 	var supported:=smoothstep(.48,1.,rider.action_time/maxf(.01,mount_duration)) if rider.state=="mount" else 1.
 	partner.add_ground_load(rider,rider.mass*supported)
-	if pinned_dino and partner.state=="rise" and supported>0.:
+	if pinned_dino and partner.state=="rise" and supported>0. and rider.mass>=partner.mass*Fighter.PIN_HOLD_RATIO:
 		partner.fall(partner.fall_dir)
 	if partner.state=="rise":
 		# Once the hips rise past the rider's base of support, the seat

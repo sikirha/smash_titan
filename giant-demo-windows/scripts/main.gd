@@ -2196,7 +2196,12 @@ func _on_mass_hit(victim:Fighter,pos:Vector3,lost:float,direction:Vector2) -> vo
 		piece.mesh=shard_mesh
 		var violet:bool=trial==0 and victim==fighters[2]
 		piece.material_override=shard_colors[0 if victim==fighters[0] else (2 if violet else 1)]
-		piece.scale=Vector3(.83,1.20,.74)*(clampf(pow(lost/count,.32)*.88,.06,4.) if field.scale_pieces else clampf(pow(lost/count,.32)*.88,.65,1.55))
+		piece.scale=Vector3(.83,1.20,.74)*clampf(pow(lost/count,.32)*.88,.65,1.55)
+		if field.scale_pieces:
+			# Story: a chunk is drawn at the real size of the flesh it carries.
+			piece.scale=Vector3(.83,1.20,.74)*field.real_volume_scale(shard_mesh,lost*.5/count,1000.,.52)/pow(.83*1.2*.74,1./3.)
+		var collectable:bool=not (hunt.story and trial==Hunt.MODE and victim==fighters[0])
+		if collectable: piece.material_overlay=field.pickup_glow()
 		add_child(piece)
 		piece.position=pos+Vector3.UP*.045
 		piece.position.y=maxf(.10,piece.position.y)

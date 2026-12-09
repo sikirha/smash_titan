@@ -51,6 +51,8 @@ var speed_scale := 1.0
 # Story bodies: drawn height (world units) per unit of size_factor for this body
 # plan, measured from its model. 0 keeps the plain size law.
 var height_per_size := 0.0
+# A downed animal stays pinned only under a rider at least this share of its mass.
+const PIN_HOLD_RATIO := .7
 const STORY_HEIGHT := .602 # world units at 1 kg (10 cm at .166 m per unit)
 
 static func story_height(kg:float) -> float:
@@ -1094,7 +1096,9 @@ func advance(dt: float, intent: Dictionary) -> void:
 			recovery_speed/=1.+.72*ratio*ratio*link_owner.attachment_security()
 	# A secured ground pin keeps the hips down through frame ordering and
 	# through a strike. Unseated bodies resume their own recovery clock.
-	var pinned_monster:bool=get_meta("dinosaur",false) and is_instance_valid(link_owner) and link_owner.partner==self and link_owner.connection=="mount" and (link_owner.rider.state!="mount" or was_pinned)
+	# Only a rider of comparable weight can hold an animal down outright; a
+	# lighter one merely slows the push up while the animal thrashes.
+	var pinned_monster:bool=get_meta("dinosaur",false) and is_instance_valid(link_owner) and link_owner.partner==self and link_owner.connection=="mount" and (link_owner.rider.state!="mount" or was_pinned) and link_owner.rider.mass>=mass*PIN_HOLD_RATIO
 	if pinned_monster: recovery_speed=0.
 	ground_loads.clear()
 	was_pinned=false

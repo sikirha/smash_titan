@@ -160,6 +160,14 @@ func intent(index:int, game) -> Dictionary:
 			var delay:=lerpf(.65,.18,effort)+(.34 if f.link_owner.rear_grip else 0.)
 			grip.escape_taps=int(f.action_time>=delay and floori(f.action_time*rhythm)>floori(f.previous_action_time*rhythm))
 		return grip
+	if f.grounded_target() and is_instance_valid(f.link_owner) and f.link_owner.connection=="mount" and f.link_owner.partner==f and f.stun_left<=0.:
+		# Pinned on its side: thrash to throw off whatever sits on it. The
+		# lighter the rider, the sooner and harder the heaves come.
+		var ratio:float=f.mass/maxf(.01,f.link_owner.rider.mass)
+		var effort:=smoothstep(.9,3.,ratio)
+		var rhythm:=lerpf(1.6,7.,effort)
+		var delay:=lerpf(1.1,.12,effort)
+		return {"escape_taps":int(f.action_time>=delay and floori(f.action_time*rhythm)>floori(f.previous_action_time*rhythm))}
 	var allowed:=true
 	if boss:
 		if rex_returning:
