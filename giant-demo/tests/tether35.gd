@@ -133,5 +133,30 @@ func run() -> void:
 	a.stall=1.
 	await steps(3)
 	check(a.state!="fly" and b.state!="fly","helicopters that collide both go down")
+	# Helicopters only ever bring cables: a wave of six ties the giant down
+	# with several lines, turning and settling like heavy machines.
+	await fresh()
+	p=g.fighters[0]
+	await clear_lot(p,4.)
+	g.city.wave=1
+	g.city.start_wave()
+	var helis:Array=g.city.units.filter(func(u): return u.kind=="heli")
+	var last_heading:={}
+	var fastest_turn:=0.
+	var start_mass:float=p.mass
+	for k in 720:
+		await tick()
+		for n in helis.size():
+			var u:Dictionary=helis[n]
+			if u.state!="fly" or float(u.stall)>0.:
+				last_heading.erase(n)
+				continue
+			if last_heading.has(n): fastest_turn=maxf(fastest_turn,absf(angle_difference(last_heading[n],float(u.heading)))/DT)
+			last_heading[n]=float(u.heading)
+	var cables:int=g.city.tethers.filter(func(t): return t.kind=="cable").size()
+	print("WAVE helis %d cables %d fastest turn %.2f rad/s lost %.2f" % [helis.size(),cables,fastest_turn,start_mass-p.mass])
+	check(helis.size()==6 and helis.all(func(u): return u.role=="harpoon"),"every helicopter in a wave is a cable carrier")
+	check(cables>=4,"within 12 s most of them have a cable on the giant (%d/6)" % cables)
+	check(fastest_turn<=1.35,"they yaw at a machine's turn rate, not instantly (%.2f rad/s)" % fastest_turn)
 	print("TETHER35 %d checks / %d failures" % [checks,failures])
 	quit(failures)

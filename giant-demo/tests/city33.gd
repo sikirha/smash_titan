@@ -193,10 +193,19 @@ func run() -> void:
 	check(w.broken_count-broken0>20,"the shockwave levels buildings around the giant (%d)" % (w.broken_count-broken0))
 	check(g.city.count("tank")==0,"and flips every tank in reach")
 
-	# Growth stops when the towers reach the knee.
-	p.mass=500.
+	# Growth has no ceiling, and the HUD weighs the giant by its real size.
+	p.mass=3000.
 	p.refresh_size()
-	await steps(1)
-	check(p.mass<=g.city.MAX_MASS+.01,"growth caps at %.0f kg" % g.city.MAX_MASS)
+	var cost:=0
+	for k in 30:
+		var t0:=Time.get_ticks_usec()
+		g._physics_process(DT)
+		cost+=Time.get_ticks_usec()-t0
+		await physics_frame
+	cost/=30
+	check(p.mass>=2999.,"growth is not capped (%.0f)" % p.mass)
+	var real:float=p.mass*p.display_mass_scale
+	print("GROWN height %.0f m real %s step %.1f ms" % [g.city.height_meters(),g.HUD.mass_units(real),cost/1000.])
+	check(real>1.e9,"a kilometre-tall giant weighs billions of kg on the HUD")
 	print("CITY33 %d checks / %d failures" % [checks,failures])
 	quit(failures)
