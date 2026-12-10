@@ -295,6 +295,6 @@ func _flush() -> void:
 			var t:Transform3D=xf[k]*offset[k]
 			var b:=t.basis
 			var col:=color[k]
-			data.append_array([b.x.x,b.y.x,b.z.x,t.origin.x,b.x.y,b.y.y,b.z.y,t.origin.y,b.x.z,b.y.z,b.z.z,t.origin.z,col.r,col.g,col.b,col.a])
+			data.append_array([b.x.x,b.y.x,b.z.x,t.origin.x,b.x.y,b.y.y,b.z.y,t.origin.y,b.x.z,b.y.z,b.z.z,t.origin.z,col.r,col.g,col.b,.5]) # 0.5: never fades with the house LOD rings
 		mm.instance_count=data.size()/16
 		if mm.instance_count>0: mm.buffer=data

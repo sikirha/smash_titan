@@ -448,7 +448,32 @@ varying vec3 world_pos;
 varying vec3 world_normal;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
+// COLOR.a: 0 / 0.5 / 1 wall kinds, 0.25 roof crown; +2 while it hands over to nearer detail.
+float kind_of(float a) { return a > 1.5 ? a - 2.0 : a; }
 void vertex() {
+	float k = kind_of(COLOR.a);
+	if (k > 0.2 && k < 0.3) {
+		// The ridge block becomes a pitched roof with eaves: the same 0.36 rise per
+		// span and overhang as the nearer prism roofs, so nothing jumps at the hand-over.
+		float wx = length(MODEL_MATRIX[0].xyz);
+		float wy = length(MODEL_MATRIX[1].xyz);
+		float wz = length(MODEL_MATRIX[2].xyz);
+		float span = min(wx, wz) * 1.9;
+		float f = VERTEX.y > 0.0 ? 0.0 : 1.9;
+		if (wx < wz) VERTEX.x *= f; else VERTEX.z *= f;
+		VERTEX.y = -0.5 + (VERTEX.y + 0.5) * span * 0.36 / wy;
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
@@ -462,8 +487,18 @@ void fragment() {
 		}
 	}
 	vec3 base = COLOR.rgb;
-	float kind = COLOR.a;
+	float kind = kind_of(COLOR.a);
+	bool crown = kind > 0.2 && kind < 0.3;
+	if (COLOR.a > 1.5) {
+		float d = distance(world_pos.xz, lod.xy);
+		if (bayer4(FRAGCOORD.xy) < lod_fade(d, crown ? lod.w : lod.z)) discard;
+	}
 	vec3 n = normalize(world_normal);
+	if (crown) {
+		n = normalize(cross(dFdx(world_pos), dFdy(world_pos)));
+		if (dot(n, CAMERA_POSITION_WORLD - world_pos) < 0.0) n = -n;
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	}
 	float along = abs(n.x) > 0.5 ? world_pos.z : world_pos.x;
 	if (kind > 0.2 && kind < 0.3) {
 		// Roof: courses of tile or thatch.
@@ -480,14 +515,16 @@ void fragment() {
 		ALBEDO = mix(base, base * 0.72, mortar);
 	} else {
 		// Timber frame over plaster, with dark windows and doors.
+		// Storeys and a stone plinth at the kit houses' spacing (3.12 m a floor).
 		float fx = fract(along / 3.6);
-		float fy = fract(world_pos.y / 4.8);
+		float fy = fract(world_pos.y / 5.63);
 		float post = 1.0 - step(0.08, fx);
 		float rail = 1.0 - step(0.07, fy);
 		float hole = step(0.38, fx) * (1.0 - step(0.62, fx)) * step(0.36, fy) * (1.0 - step(0.7, fy));
 		vec3 timber = vec3(0.30, 0.21, 0.14);
 		vec3 col = mix(base, timber, max(post, rail) * (1.0 - kind));
-		ALBEDO = mix(col, vec3(0.16, 0.13, 0.11), hole);
+		col = mix(col, vec3(0.16, 0.13, 0.11), hole);
+		ALBEDO = mix(col, vec3(0.52, 0.50, 0.46), (1.0 - step(1.1, world_pos.y)) * (1.0 - kind));
 	}
 	ROUGHNESS = 0.95;
 }
@@ -618,10 +655,57 @@ static func _segment_hits_box(a:Vector3,b:Vector3,lo:Vector3,hi:Vector3) -> bool
 	return true
 
 
+# Detail rings shrink smoothly as the giant (and so the camera) grows, rather than
+# popping off at a set height: kit houses fade out between 3.5 and 5.5 m, the painted
+# middle level between 9 and 12 m. Inside each ring's outer band both looks are drawn
+# and a screen-door dither hands one over to the other over LOD_BAND units.
+const LOD_BAND:=24.
+const LOD_PAD:=10.
+
 func level_for_height(metres:float) -> int:
-	if metres<=4.5: return 2
-	if metres<=10.: return 1
+	if metres<=5.5: return 2
+	if metres<=12.: return 1
 	return 0
+
+func kit_radius() -> float:
+	return KIT_NEAR*(1.-smoothstep(3.5,5.5,giant_height_m))
+
+func middle_radius(reach:float) -> float:
+	return maxf(reach,MID_NEAR)*(1.-smoothstep(9.,12.,giant_height_m))
+
+const MID_NEAR:=180.
+
+# Fraction of the nearer look at a distance from the detail centre (1 inside, 0 outside).
+static func lod_fade(d:float,r:float) -> float:
+	return 1.-smoothstep(r-LOD_PAD-LOD_BAND,r-LOD_PAD,d)
+
+var lod_now:=Vector4.ZERO
+
+# The shader reads COLOR.a above 1.5 as "hand over to the nearer look in the band".
+func _flag_slot(c:int,slot:int) -> void:
+	var o:=slot*FLOATS
+	var d:=chunk_original[c]
+	chunks[c].set_instance_color(slot,Color(d[o+12],d[o+13],d[o+14],d[o+15]+2.))
+
+func _restore_slot(c:int,slot:int) -> void:
+	var o:=slot*FLOATS
+	var d:=chunk_original[c]
+	chunks[c].set_instance_transform(slot,_original_pose(c,slot))
+	chunks[c].set_instance_color(slot,Color(d[o+12],d[o+13],d[o+14],d[o+15]))
+
+static func _yielding(data:PackedFloat32Array) -> PackedFloat32Array:
+	var out:=data.duplicate()
+	for o in range(15,out.size(),16): out[o]=.5
+	return out
+
+func _lod_uniforms(center:Vector3,kit_r:float,mid_r:float) -> void:
+	var lod:=Vector4(center.x,center.z,kit_r,mid_r)
+	lod_now=lod
+	var mats:Array=[building_material,detail_material]
+	mats.append_array(kit_materials)
+	for mat in mats:
+		mat.set_shader_parameter("lod",lod)
+		mat.set_shader_parameter("lod_band",Vector2(LOD_PAD,LOD_BAND))
 
 func _detail_meshes() -> void:
 	if not detail_mm.is_empty(): return
@@ -632,9 +716,25 @@ shader_type spatial;
 render_mode diffuse_lambert, specular_disabled, cull_disabled;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
+	// Fades out towards the painted level's ring; alpha 0.5 also hands over to kit houses.
+	float d = distance(world_pos.xz, lod.xy);
+	float b = bayer4(FRAGCOORD.xy);
+	if (b >= lod_fade(d, lod.w)) discard;
+	if (COLOR.a < 0.75 && b < lod_fade(d, lod.z)) discard;
 	for (int k = 0; k < fade_count; k++) {
 		vec4 r = fade_rect[k];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
@@ -783,8 +883,12 @@ func update_view(center:Vector3,radius:float) -> void:
 	super(center,radius)
 	var level:=level_for_height(giant_height_m)
 	var reach:=maxf(radius*1.6,60.)
-	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15: return
+	var rings:=Vector2(kit_radius(),middle_radius(reach))
+	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15 and rings.distance_to(detail_rings)<4.: return
+	detail_rings=rings
 	_refresh_detail(center,reach,level)
+
+var detail_rings:=Vector2.ZERO
 
 # Near a small giant, houses are built from the Medieval Village MegaKit pieces
 # (timber frames, glazed windows with shutters, doors, tiled roofs, chimneys); a
@@ -795,36 +899,55 @@ var kit_shown:PackedInt32Array=PackedInt32Array()
 
 func _refresh_detail(center:Vector3,reach:float,level:int) -> void:
 	_detail_meshes()
-	var use_kit:=level>=2 and _kit_ready()
+	var kit_r:=kit_radius()
+	var use_kit:=level>=2 and kit_r>LOD_PAD+4. and _kit_ready()
 	if use_kit: reach=maxf(reach,KIT_NEAR*2.)
+	var mid_r:=middle_radius(reach) if level>=1 else 0.
+	reach=maxf(reach,mid_r)
+	if not use_kit: kit_r=0.
+	_lod_uniforms(center,kit_r,mid_r)
 	detail_level=level
 	detail_center=center
 	detail_radius=reach
 	detail_dirty=false
-	# Put back the flat ridge blocks and boxes of buildings that leave detail.
+	# Put back the ridge blocks and boxes of buildings that leave detail.
 	for i in detail_shown:
-		if states[i]==INTACT and crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],_original_pose(chunk_of[i],crown_of[i]))
+		if states[i]==INTACT and crown_of[i]>=0: _restore_slot(chunk_of[i],crown_of[i])
 	for i in kit_shown:
-		if states[i]==INTACT: chunks[chunk_of[i]].set_instance_transform(slot_of[i],_original_pose(chunk_of[i],slot_of[i]))
+		if states[i]==INTACT: _restore_slot(chunk_of[i],slot_of[i])
 	detail_shown.clear()
 	kit_shown.clear()
 	var joined:={}
 	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-5.,0))
 	if level>=1:
 		for i in buildings_near(center,reach):
-			var near:=use_kit and Vector2(px[i]-center.x,pz[i]-center.z).length()<KIT_NEAR
+			var d:=Vector2(px[i]-center.x,pz[i]-center.z).length()
+			var reach_i:=maxf(sx[i],sz[i])*.6
+			# Within a ring's inner part only the nearer look is drawn; in its band both.
+			var near:=use_kit and d<kit_r
+			var kit_only:=near and d+reach_i<kit_r-LOD_PAD-LOD_BAND
+			# Wholly past the painted ring: nothing of it would survive the dither.
+			if not near and d-reach_i>mid_r-LOD_PAD: continue
+			var mid_only:=d+reach_i<mid_r-LOD_PAD-LOD_BAND
 			var parts:=_parts(i,level)
 			if near:
 				var kit:=_kit_parts(i)
 				if not kit.is_empty():
 					parts=parts.duplicate()
-					for k in ["roof","gable","window","shutter","door","chimney","crate","fence"]: parts.erase(k)
+					if kit_only:
+						for k in ["roof","gable","window","shutter","door","chimney","crate","fence"]: parts.erase(k)
+						chunks[chunk_of[i]].set_instance_transform(slot_of[i],gone)
+					else:
+						# In the kit ring's band the box and painted parts hand over to the kit house.
+						_flag_slot(chunk_of[i],slot_of[i])
+						for k in parts.keys(): parts[k]=_yielding(parts[k])
 					parts.merge(kit)
 					kit_shown.append(i)
-					chunks[chunk_of[i]].set_instance_transform(slot_of[i],gone)
 			if parts.is_empty(): continue
 			detail_shown.append(i)
-			if crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],gone)
+			if crown_of[i]>=0:
+				if mid_only or kit_only: chunks[chunk_of[i]].set_instance_transform(crown_of[i],gone)
+				else: _flag_slot(chunk_of[i],crown_of[i])
 			for part in parts:
 				var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
 				data.append_array(parts[part])
@@ -879,9 +1002,22 @@ uniform int tint_mode = 0;
 uniform bool glass = false;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
+	// Kit houses fade out over the ring's band; loose props (alpha 0.5) never do.
+	if (COLOR.a > 0.75 && bayer4(FRAGCOORD.xy) >= lod_fade(distance(world_pos.xz, lod.xy), lod.z)) discard;
 	for (int k = 0; k < fade_count; k++) {
 		vec4 r = fade_rect[k];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
@@ -916,6 +1052,8 @@ void fragment() {
 	mat.set_shader_parameter("base_color",Color(col[0],col[1],col[2],1.))
 	mat.set_shader_parameter("tint_mode",1 if name in ["MI_Plaster","MI_RoundTiles"] else 0)
 	mat.set_shader_parameter("glass",name=="MI_WindowGlass")
+	mat.set_shader_parameter("lod",lod_now)
+	mat.set_shader_parameter("lod_band",Vector2(LOD_PAD,LOD_BAND))
 	kit_materials.append(mat)
 	return mat
 

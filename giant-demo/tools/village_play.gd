@@ -105,6 +105,13 @@ func run() -> void:
 		var at:Vector3=p.global_position
 		eye_camera(at+Vector3(M.call(-8.),M.call(3.),M.call(8.)),at+Vector3(0,M.call(1.),0))
 		await shot("fight")
+	for h in [4.5,9.,14.]:
+		var name:="lod%d" % int(h*10)
+		if not want(name) and not want("lod"): continue
+		game_camera()
+		set_height(h)
+		await physics(90)
+		await shot(name)
 	if want("giant20"):
 		game_camera()
 		set_height(20.)
