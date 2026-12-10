@@ -78,6 +78,17 @@ var pool_body:Array[RigidBody3D]=[]
 var pool_capsule:Array[RigidBody3D]=[]
 var mm_body:MultiMesh
 var mm_head:MultiMesh
+# Animated people (baked Quaternius characters); the capsules stay as a fallback.
+const CrowdLook:=preload("res://scripts/crowd_look.gd")
+var look:CrowdLook
+var cloth_tint:=PackedColorArray()
+var skin_tone:=PackedFloat32Array()
+var hair_tone:=PackedFloat32Array()
+var yaw:=PackedFloat32Array()
+var anim_phase:=PackedFloat32Array()
+var act_t:=PackedFloat32Array()
+var act_kind:=PackedByteArray()
+var draw_dt:=0.
 var tier_clock:=0.
 var counts:=[0,0,0,0,0]
 var swept:=0
@@ -113,8 +124,12 @@ func clear() -> void:
 		if bodies[i]!=null: _release_body(i)
 	pos.clear(); vel.clear(); goal.clear(); tall.clear(); kg.clear(); tier.clear()
 	down.clear(); think.clear(); turn_sign.clear(); bodies.clear()
+	cloth_tint.clear(); skin_tone.clear(); hair_tone.clear(); yaw.clear(); anim_phase.clear(); act_t.clear(); act_kind.clear()
 	role.clear(); mood.clear(); mood_t.clear(); next_mood.clear(); courage.clear(); cool.clear()
 	_clear_threats()
+	if food_layer!=null:
+		food_layer.hide()
+		food_glow.hide()
 	physical.clear(); sweeping.clear()
 	previous_joints.clear()
 	swept=0
@@ -142,6 +157,11 @@ func real_mass_kg() -> float:
 
 func _ensure_meshes() -> void:
 	if mm_body!=null: return
+	look=CrowdLook.new()
+	add_child(look)
+	if OS.get_environment("VILLAGE_NO_LOOK")=="1" or not look.load_assets():
+		look.queue_free()
+		look=null
 	var cloth:=StandardMaterial3D.new()
 	cloth.vertex_color_use_as_albedo=true
 	cloth.roughness=.95
@@ -178,6 +198,7 @@ func _spawn_people(n:int) -> void:
 	mm_head.instance_count=total
 	var clothes:=[Color("7a5a3c"),Color("5f6b3a"),Color("8c3b2e"),Color("3f5670"),Color("b89a62"),Color("6b4a6e"),Color("d8ccb0"),Color("4a4a42")]
 	var skins:=[Color("e2b896"),Color("c99a72"),Color("a87652"),Color("eac3a6")]
+	var variants:=PackedInt32Array()
 	for i in total:
 		var at:=_free_spot()
 		pos.append(Vector3(at.x,0.,at.y))
@@ -199,7 +220,20 @@ func _spawn_people(n:int) -> void:
 		cool.append(rng.randf_range(0.,1.5))
 		mm_body.set_instance_color(i,clothes[rng.randi()%clothes.size()])
 		mm_head.set_instance_color(i,skins[rng.randi()%skins.size()])
+		cloth_tint.append(VILLAGE_CLOTHES[rng.randi()%VILLAGE_CLOTHES.size()])
+		skin_tone.append(rng.randf())
+		hair_tone.append(rng.randf())
+		yaw.append(rng.randf()*TAU)
+		anim_phase.append(rng.randf())
+		act_t.append(0.)
+		act_kind.append(0)
+		if look!=null: variants.append((3 if rng.randf()<.7 else 4) if i>=n else [0,1,0,1,2][rng.randi()%5])
 		if i>=n: _hide(i)
+	if look!=null:
+		look.assign(variants)
+		mm_body.instance_count=0
+		mm_head.instance_count=0
+		for i in range(n,total): look.hide_person(i)
 	counts=[n,0,0,0,total-n]
 
 
@@ -353,7 +387,9 @@ func step(dt:float) -> void:
 	world.collider_floor=.85*player.size_factor
 	world.giant_height_m=height_meters()
 	var cam:Camera3D=game.camera
-	world.set_cutaway(player.global_position+Vector3.UP*giant_units()*.5,cam.global_basis.z,giant_units()*.9+3. if height_meters()<10. else 0.)
+	var body_up:=Vector3.UP*giant_units()
+	world.set_occluders(cam.global_position,[player.global_position+body_up*.15,player.global_position+body_up*.55,player.global_position+body_up*.95])
+	_step_food_marks(cam)
 	world.update_live(player.global_position,live_radius())
 	tier_clock-=dt
 	if tier_clock<=0.:
@@ -376,6 +412,7 @@ func step(dt:float) -> void:
 	_step_missiles(dt,pose)
 	_step_ballistae(dt,pose)
 	_step_meals(dt)
+	draw_dt=dt
 	_draw_crowd()
 	step_ms=lerpf(step_ms,(Time.get_ticks_usec()-started)/1000.,.1)
 	if bench_stage>=0: _step_bench(dt)
@@ -536,6 +573,9 @@ func _sweep(i:int,pose:Array[Dictionary]) -> void:
 
 func _hide(i:int) -> void:
 	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(pos[i].x,-5,pos[i].z))
+	if look!=null:
+		look.hide_person(i)
+		return
 	mm_body.set_instance_transform(i,gone)
 	mm_head.set_instance_transform(i,gone)
 
@@ -551,6 +591,9 @@ func _remove(i:int,collected:bool) -> void:
 	raise_heat(5.,Vector3(pos[i].x,0,pos[i].z),30.)
 
 func _draw_crowd() -> void:
+	if look!=null:
+		_draw_people()
+		return
 	var w:=RADIUS*2.
 	for i in pos.size():
 		var t:=int(tier[i])
@@ -576,6 +619,96 @@ func _draw_crowd() -> void:
 			if speed>.3: origin.y+=absf(sin(clock*speed*1.6+i))*h*.025
 		mm_body.set_instance_transform(i,Transform3D(frame_basis*Basis.from_scale(Vector3(w,h*.435,w*.8)),origin+frame_basis*Vector3(0,h*.435,0)))
 		mm_head.set_instance_transform(i,Transform3D(frame_basis*Basis.from_scale(Vector3.ONE*h*.13),origin+frame_basis*Vector3(0,h*.935,0)))
+
+# Animated people: pick an animation from mood, speed and action, turn toward the
+# walking direction, and hang the defenders' weapons on their baked hand poses.
+func _draw_people() -> void:
+	var dt:=draw_dt
+	look.begin_gear()
+	look.begin_frame(game.camera)
+	var cam:Camera3D=game.camera
+	var eye:=cam.global_position
+	var gear_reach:=90./UNIT_M+giant_units()*4.
+	for i in pos.size():
+		var t:=int(tier[i])
+		if t==GONE: continue
+		var h:=tall[i]
+		var origin:=pos[i]
+		var flat:=Vector2(vel[i].x,vel[i].z)
+		var speed:=flat.length()*UNIT_M
+		if speed>.25: yaw[i]=lerp_angle(yaw[i],atan2(flat.x,flat.y),minf(1.,dt*8.))
+		elif role[i]!=VILLAGER and mood[i]==FIGHT:
+			var to:=Vector2(player.global_position.x-origin.x,player.global_position.z-origin.z)
+			yaw[i]=lerp_angle(yaw[i],atan2(to.x,to.y),minf(1.,dt*5.))
+		var xf:=Transform3D(Basis(Vector3.UP,yaw[i]),origin)
+		var anim:="idle"
+		var phase:=0.
+		if t>=CAPSULE and bodies[i]!=null:
+			var bt:Transform3D=bodies[i].global_transform
+			xf=Transform3D(bt.basis*Basis(Vector3.UP,yaw[i]),bt.origin)
+			var tilted:=bt.basis.y.dot(Vector3.UP)<.6
+			anim="death" if tilted else ("hit" if down[i]>0. else "idle")
+			phase=1. if tilted else fposmod(clock*.8+i*.13,1.)
+		elif down[i]>0. and origin.y<=0.:
+			anim="death"
+			phase=1.
+		elif mood[i]==HELD:
+			anim="hit"
+			phase=fposmod(clock*2.5+i*.3,1.)
+		elif mood[i]==COWER:
+			anim="cower"
+			anim_phase[i]+=dt/look.anim_length("cower")
+			phase=anim_phase[i]
+		elif act_kind[i]>0:
+			var kind:="attack" if act_kind[i]==1 else "shoot"
+			act_t[i]+=dt/look.anim_length(kind)
+			anim=kind
+			phase=act_t[i]
+			if act_t[i]>=1.: act_kind[i]=0
+		elif speed>.25:
+			anim="walk" if speed<2.2 else ("jog" if speed<4.2 else "sprint")
+			anim_phase[i]+=dt*speed/(NOMINAL_SPEED[anim]*look.anim_length(anim))
+			phase=anim_phase[i]
+		else:
+			anim_phase[i]+=dt/look.anim_length("idle")
+			phase=anim_phase[i]
+		var placed:Transform3D=look.show_person(i,xf,h,anim,phase,cloth_tint[i],skin_tone[i],hair_tone[i])
+		if placed.basis.x==Vector3.ZERO: continue
+		if role[i]==VILLAGER or origin.distance_to(eye)>gear_reach: continue
+		var frame:=int(look.frames_for(anim,phase).x)
+		var right:Transform3D=placed*look.hand(i,frame,0)
+		var left:Transform3D=placed*look.hand(i,frame,1)
+		var steel:=Color("9aa0a6")
+		var wood:=Color("6b4a2e")
+		var up:Vector3=placed.basis.y.normalized()
+		var fwd:Vector3=placed.basis.z.normalized()
+		if role[i] in [GUARD,SPEAR,KNIGHT]:
+			# Helmet on the head.
+			look.add_gear("helm",Transform3D(placed.basis.orthonormalized()*Basis.from_scale(Vector3(.26,.2,.28)/UNIT_M),placed.origin+up*h*.93),steel)
+		if role[i]==SPEAR or role[i]==GUARD:
+			# Spear upright beside the body, leveled forward while thrusting.
+			var thrust:=anim=="attack"
+			var along:=(fwd*.9+up*.15).normalized() if thrust else (up*.97+fwd*.12).normalized()
+			var length:=(2.4 if role[i]==SPEAR else 1.9)/UNIT_M
+			var grip:=right.origin
+			var centre:=grip+along*length*(.25 if thrust else .1)
+			look.add_gear("shaft",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.035/UNIT_M,length,.035/UNIT_M)),centre),wood)
+			look.add_gear("tip",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.07/UNIT_M,.22/UNIT_M,.07/UNIT_M)),centre+along*(length*.5+.11/UNIT_M)),steel)
+		elif role[i]==ARCHER:
+			look.add_gear("bow",Transform3D(placed.basis.orthonormalized()*Basis.from_scale(Vector3.ONE*1.3/UNIT_M),left.origin),wood)
+		elif role[i]==KNIGHT:
+			var along:=(fwd*.85+up*.3).normalized() if anim=="attack" else (up*.9+fwd*.4).normalized()
+			look.add_gear("shaft",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.03,.9,.03)/UNIT_M),right.origin+along*.4/UNIT_M),steel)
+			look.add_gear("shield",Transform3D(_aim_basis(fwd)*Basis.from_scale(Vector3(.6,.04,.6)/UNIT_M),left.origin+fwd*.12/UNIT_M),Color("7a2e26"))
+	look.end_gear()
+	look.end_frame()
+
+const NOMINAL_SPEED:={"walk":1.35,"jog":3.,"sprint":5.2}
+
+static func _aim_basis(along:Vector3) -> Basis:
+	var y:=along.normalized()
+	var x:=y.cross(Vector3.FORWARD if absf(y.z)<.9 else Vector3.RIGHT).normalized()
+	return Basis(x,y,x.cross(y))
 
 # --- HUD -------------------------------------------------------------------------
 
@@ -683,16 +816,32 @@ func _step_shots(dt:float) -> void:
 	shot_clock+=dt
 	if shot_clock<3.: return
 	var image:=get_viewport().get_texture().get_image()
-	image.save_png(shot_dir.path_join("village-%d.png" % shot_stage))
+	var name:="village-%d.png" % shot_stage if shot_stage<SHOT_MASSES.size() else "village-street-%d.png" % (shot_stage-SHOT_MASSES.size())
+	image.save_png(shot_dir.path_join(name))
 	shot_stage+=1
 	shot_clock=0.
-	if shot_stage>=SHOT_MASSES.size():
+	if shot_stage<SHOT_MASSES.size():
+		player.mass=SHOT_MASSES[shot_stage]
+		player.refresh_size()
+		return
+	# Then eye-level views of the street with a small giant: a free camera at 1.7 m.
+	var street:=shot_stage-SHOT_MASSES.size()
+	if street>=2:
 		get_tree().quit()
 		return
-	player.mass=SHOT_MASSES[shot_stage]
+	player.mass=START_MASS
 	player.refresh_size()
+	var cam:=get_node_or_null("ShotCamera") as Camera3D
+	if cam==null:
+		cam=Camera3D.new()
+		cam.name="ShotCamera"
+		cam.fov=70.
+		add_child(cam)
+	var g:Vector3=player.global_position
+	var eye:Vector3=g+Vector3(-3.,1.7,7.)/UNIT_M if street==0 else g+Vector3(10.,6.,14.)/UNIT_M
+	cam.look_at_from_position(eye,g+Vector3(0,1.4/UNIT_M,0)+Vector3(4.,0,-14.)/UNIT_M)
+	cam.make_current()
 
-# =====================================================================================
 # Reactions (GTA-style), alarm stars, defenders, fruit and eating
 # =====================================================================================
 # Every violent act raises "heat" at a point. People who see or hear it turn to look,
@@ -705,6 +854,7 @@ func _step_shots(dt:float) -> void:
 const STAR_HEAT:=[6.,22.,45.,70.,90.]
 const STAR_SAYS:=["","경계 1단계 · 주민들이 비명을 지르며 흩어져","경계 2단계 · 경비병이 칼을 들고 달려와","경계 3단계 · 창병과 궁수가 나왔어","경계 4단계 · 성에서 기사단이 출격했어","경계 5단계 · 성문을 닫고 쇠뇌로 쏜다. 주민은 성으로 대피 중"]
 const ROLE_COLORS:=[Color(), Color("8c2f2a"), Color("6f5a3a"), Color("3f6b3a"), Color("b8bcc2")]
+const VILLAGE_CLOTHES:=[Color("7a5a3c"),Color("5f6b3a"),Color("8c3b2e"),Color("3f5670"),Color("b89a62"),Color("6b4a6e"),Color("d8ccb0"),Color("4a4a42"),Color("9a6b3a"),Color("556b7a")]
 const ROLE_SPEED:=[1., 1.05, 1., 1., 1.45]
 # Mass taken from the giant per blow, in game mass (100 = the 1.8 m start).
 const ROLE_DAMAGE:=[.35, 1.6, 2.4, 0., 3.5]
@@ -850,6 +1000,8 @@ func _nearest_joint(at:Vector3,legs_only:bool) -> Dictionary:
 
 func _melee(i:int,hg:float) -> void:
 	cool[i]=rng.randf_range(1.,1.6)*(1.4 if role[i]==VILLAGER else 1.)
+	act_kind[i]=1
+	act_t[i]=0.
 	var at:=pos[i]+Vector3.UP*tall[i]*.6
 	var j:=_nearest_joint(at,hg/tall[i]>2.)
 	if j.is_empty(): return
@@ -887,6 +1039,8 @@ func _missile_meshes() -> void:
 
 func _shoot(i:int,hg:float) -> void:
 	cool[i]=rng.randf_range(2.2,3.4)
+	act_kind[i]=2
+	act_t[i]=0.
 	var from:=pos[i]+Vector3.UP*tall[i]*.85
 	var j:=_nearest_joint(player.global_position+Vector3.UP*hg*.6,false)
 	if j.is_empty(): return
@@ -993,8 +1147,10 @@ func _spawn_defender(i:int,r:int) -> void:
 	tall[i]=metres/UNIT_M
 	kg[i]=(95. if r==KNIGHT else 80.)*pow(metres/1.75,3.)
 	tier[i]=DRAWN
-	mm_body.set_instance_color(i,ROLE_COLORS[r])
-	mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
+	if look==null: mm_body.set_instance_color(i,ROLE_COLORS[r])
+	if look==null: mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
+	cloth_tint[i]=ROLE_COLORS[r]
+	act_kind[i]=0
 
 func _ballista_mesh() -> Node3D:
 	var root:=Node3D.new()
@@ -1049,69 +1205,260 @@ func _step_ballistae(dt:float,pose:Array[Dictionary]) -> void:
 # --- Fruit -------------------------------------------------------------------------
 # Market stalls and orchard trees outside the walls hold a few handfuls each.
 
+var mm_crate:MultiMesh
+var food_glow:MeshInstance3D
+var food_layer:CanvasLayer
+var food_marks:FoodMarks
+var food_target:=-1
+
+func _food_mesh(mesh:Mesh) -> MultiMesh:
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.mesh=mesh
+	var node:=MultiMeshInstance3D.new()
+	node.multimesh=mm
+	add_child(node)
+	return mm
+
 func _plant_fruit() -> void:
 	if mm_fruit==null:
 		var mat:=StandardMaterial3D.new()
 		mat.vertex_color_use_as_albedo=true
-		mat.roughness=.7
+		mat.roughness=.55
 		var ball:=SphereMesh.new()
 		ball.radius=.5
 		ball.height=1.
-		ball.radial_segments=8
-		ball.rings=4
+		ball.radial_segments=10
+		ball.rings=5
 		ball.material=mat
+		var leaf:=SphereMesh.new()
+		leaf.radius=.5
+		leaf.height=1.
+		leaf.radial_segments=12
+		leaf.rings=6
+		var leaf_mat:=mat.duplicate()
+		leaf_mat.roughness=.95
+		leaf.material=leaf_mat
 		var trunk:=CylinderMesh.new()
-		trunk.top_radius=.5
+		trunk.top_radius=.35
 		trunk.bottom_radius=.5
 		trunk.height=1.
-		trunk.radial_segments=6
+		trunk.radial_segments=7
 		trunk.material=mat
-		var made:=[]
-		for mesh in [ball,trunk,ball]:
-			var mm:=MultiMesh.new()
-			mm.transform_format=MultiMesh.TRANSFORM_3D
-			mm.use_colors=true
-			mm.mesh=mesh
-			var node:=MultiMeshInstance3D.new()
-			node.multimesh=mm
-			add_child(node)
-			made.append(mm)
-		mm_fruit=made[0]
-		mm_tree=made[1]
-		mm_crown=made[2]
+		var crate:=BoxMesh.new()
+		crate.size=Vector3.ONE
+		crate.material=mat
+		mm_fruit=_food_mesh(ball)
+		mm_tree=_food_mesh(trunk)
+		mm_crown=_food_mesh(leaf)
+		mm_crate=_food_mesh(crate)
+		# Soft pulsing halo over the food the giant can reach right now.
+		var glow_mat:=StandardMaterial3D.new()
+		glow_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		glow_mat.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
+		glow_mat.albedo_color=Color(1.,.82,.3,.35)
+		glow_mat.cull_mode=BaseMaterial3D.CULL_FRONT
+		var halo:=SphereMesh.new()
+		halo.radius=.5
+		halo.height=1.
+		halo.material=glow_mat
+		food_glow=MeshInstance3D.new()
+		food_glow.mesh=halo
+		food_glow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		food_glow.hide()
+		add_child(food_glow)
+		food_layer=CanvasLayer.new()
+		food_layer.layer=3
+		food_marks=FoodMarks.new()
+		food_marks.set_anchors_preset(Control.PRESET_FULL_RECT)
+		food_marks.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		food_layer.add_child(food_marks)
+		add_child(food_layer)
+	food_layer.show()
 	fruit.clear()
+	# Market stalls: three crates of fruit in front of each stall, facing the square.
+	var crates:Array[Transform3D]=[]
+	var crate_colors:Array[Color]=[]
 	var square:Vector2=world.SQUARE
-	for s in 10:
-		var a:=TAU*s/10.
-		var at:Vector2=square+Vector2.RIGHT.rotated(a)*24.+Vector2(rng.randf_range(-2,2),rng.randf_range(-2,2))
-		fruit.append({"pos":Vector3(at.x,1.0/UNIT_M,at.y),"left":4,"stall":true})
-	var trees:Array=[]
-	for t in 48:
+	for at in world.stall_spots:
+		var spot:Vector2=at
+		var front:=(square-spot).normalized()
+		var side:=Vector2(-front.y,front.x)
+		var base:=spot+front*m(2.3)
+		var tops:Array[Vector3]=[]
+		for c in 3:
+			var p:=base+side*(c-1)*m(.75)
+			var tilt:=Basis(Vector3.UP,atan2(front.x,front.y)+rng.randf_range(-.1,.1))
+			crates.append(Transform3D(tilt*Basis.from_scale(Vector3(m(.65),m(.5),m(.5))),Vector3(p.x,m(.25),p.y)))
+			crate_colors.append(Color("8a6440").lerp(Color("b08955"),rng.randf()))
+			tops.append(Vector3(p.x,m(.5),p.y))
+		fruit.append({"pos":Vector3(base.x,m(.6),base.y),"left":6,"stall":true,"tops":tops,"name":"노점 과일"})
+	# Orchard rows beside the square, fruit trees in garden lots, and a few wild ones outside.
+	var trees:Array[Vector2]=[]
+	var orchard:Vector2=world.ORCHARD
+	var half:float=world.ORCHARD_HALF
+	var step_:=m(5.5)
+	var count:=int(half*2./step_)
+	for i in count:
+		for j in count:
+			var at:=orchard+Vector2(-half+step_*(i+.5),-half+step_*(j+.5))+Vector2(rng.randf_range(-.6,.6),rng.randf_range(-.6,.6))
+			if world.blocked(at.x,at.y) or world.on_lane(at.x,at.y): continue
+			trees.append(at)
+			fruit.append(_tree_food(at,"과수원"))
+	for at in world.garden_spots:
+		var spot:Vector2=at
+		if world.blocked(spot.x,spot.y): continue
+		trees.append(spot)
+		fruit.append(_tree_food(spot,"마당 과일나무"))
+	for t in 30:
 		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.VILLAGE_HALF)-20.)
 		if world.blocked(at.x,at.y) or world.in_castle(at.x,at.y,20.): continue
 		trees.append(at)
-		fruit.append({"pos":Vector3(at.x,4.2/UNIT_M,at.y),"left":3,"stall":false})
+		fruit.append(_tree_food(at,"과일나무"))
 	mm_tree.instance_count=trees.size()
-	mm_crown.instance_count=trees.size()
+	mm_crown.instance_count=trees.size()*2
 	for n in trees.size():
 		var at:Vector2=trees[n]
-		mm_tree.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(.35,3.,.35)/UNIT_M),Vector3(at.x,1.5/UNIT_M,at.y)))
+		var tall:=rng.randf_range(.9,1.15)
+		mm_tree.set_instance_transform(n,Transform3D(Basis(Vector3.UP,rng.randf()*TAU)*Basis.from_scale(Vector3(m(.3),m(2.4)*tall,m(.3))),Vector3(at.x,m(1.2)*tall,at.y)))
 		mm_tree.set_instance_color(n,Color("5a4128"))
-		mm_crown.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(4.,3.2,4.)/UNIT_M),Vector3(at.x,4.4/UNIT_M,at.y)))
-		mm_crown.set_instance_color(n,Color("4f7a3a"))
+		var green:=Color("4f7a3a").lerp(Color("6b8f3e"),rng.randf())
+		mm_crown.set_instance_transform(n*2,Transform3D(Basis.from_scale(Vector3(m(3.8),m(2.8),m(3.8))*tall),Vector3(at.x,m(3.3)*tall,at.y)))
+		mm_crown.set_instance_color(n*2,green)
+		var lump:=Vector2.RIGHT.rotated(rng.randf()*TAU)*m(.9)
+		mm_crown.set_instance_transform(n*2+1,Transform3D(Basis.from_scale(Vector3(m(2.4),m(2.),m(2.4))*tall),Vector3(at.x+lump.x,m(4.1)*tall,at.y+lump.y)))
+		mm_crown.set_instance_color(n*2+1,green.darkened(.08))
+	mm_crate.instance_count=crates.size()
+	for n in crates.size():
+		mm_crate.set_instance_transform(n,crates[n])
+		mm_crate.set_instance_color(n,crate_colors[n])
 	_draw_fruit()
 
+func m(metres:float) -> float:
+	return metres/UNIT_M
+
+func _tree_food(at:Vector2,label:String) -> Dictionary:
+	return {"pos":Vector3(at.x,m(3.2),at.y),"left":4,"stall":false,"name":label}
+
+const FRUIT_COLORS:=[Color("c0392b"),Color("d9a02b"),Color("b8321f"),Color("8db34a"),Color("e0662a")]
+
 func _draw_fruit() -> void:
-	var balls:=[]
+	var balls:Array[Vector3]=[]
 	for f in fruit:
-		for k in int(f.left):
-			var spread:=(.35 if f.stall else 1.4)/UNIT_M
-			var p:Vector3=f.pos+Vector3(sin(k*2.4)*spread,(.1+.05*k)/UNIT_M if f.stall else -sin(k*1.7)*spread*.6,cos(k*2.4)*spread)
-			balls.append(p)
+		var left:=int(f.left)
+		if f.stall:
+			# Heaps on the crates: each handful is six pieces.
+			var tops:Array=f.tops
+			for k in left*6:
+				var c:Vector3=tops[k%3]
+				var layer:=k/18
+				var a:=k*2.39996
+				var r:=m(.2)*sqrt(float((k/3)%6)/6.)
+				balls.append(c+Vector3(cos(a)*r,m(.05+.09*layer)+m(.04)*float((k/3)%2),sin(a)*r))
+		else:
+			# Fruit hangs on the outside of the crown, mostly on the lower half.
+			var crown:Vector3=f.pos+Vector3.UP*m(.1)
+			for k in left*5:
+				var a:=k*2.39996
+				var down:=lerpf(-.75,.35,fmod(k*.618,1.))
+				var dir:=Vector3(cos(a)*sqrt(1.-down*down),down,sin(a)*sqrt(1.-down*down))
+				balls.append(crown+dir*Vector3(m(1.9),m(1.4),m(1.9)))
 	mm_fruit.instance_count=balls.size()
 	for n in balls.size():
-		mm_fruit.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3.ONE*.22/UNIT_M),balls[n]))
-		mm_fruit.set_instance_color(n,[Color("c0392b"),Color("e6a723"),Color("d35400"),Color("7fae3a")][n%4])
+		mm_fruit.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3.ONE*m(.16)),balls[n]))
+		mm_fruit.set_instance_color(n,FRUIT_COLORS[n%FRUIT_COLORS.size()])
+
+# The handful 3 would take right now, or -1.
+func _fruit_in_reach() -> int:
+	var me:Vector3=player.global_position
+	var reach:float=2.6*player.size_factor+1.5
+	var best:=-1
+	var best_d:=INF
+	for n in fruit.size():
+		if int(fruit[n].left)<=0: continue
+		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
+		if d<reach+(m(2.2) if not fruit[n].stall else m(.8)) and d<best_d:
+			best=n
+			best_d=d
+	return best
+
+# Halo on the reachable food, and screen marks: a prompt over it, arrows to the nearest others.
+func _step_food_marks(cam:Camera3D) -> void:
+	food_target=_fruit_in_reach()
+	if food_target>=0:
+		var f:Dictionary=fruit[food_target]
+		var size:=Vector3(m(2.4),m(1.4),m(2.4)) if f.stall else Vector3(m(4.4),m(3.6),m(4.4))
+		food_glow.position=f.pos
+		food_glow.scale=size*(1.+.06*sin(Time.get_ticks_msec()*.006))
+		food_glow.show()
+	else: food_glow.hide()
+	var me:Vector3=player.global_position
+	var near:Array=[]
+	for n in fruit.size():
+		if int(fruit[n].left)<=0 or n==food_target: continue
+		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
+		near.append([d,n])
+	near.sort_custom(func(a,b): return a[0]<b[0])
+	var marks:Array=[]
+	if food_target>=0:
+		var f:Dictionary=fruit[food_target]
+		var top:Vector3=f.pos+Vector3.UP*(m(1.) if f.stall else m(2.4))
+		if not cam.is_position_behind(top): marks.append({"at":cam.unproject_position(top),"text":"3  훔쳐 먹기","main":true})
+	# Only nudge toward food while the giant is still small enough to live on it.
+	if height_meters()<9.:
+		var shown:={}
+		for e in near:
+			if marks.size()>=4: break
+			var f:Dictionary=fruit[e[1]]
+			if shown.has(f.name) and float(e[0])>m(25.): continue
+			shown[f.name]=true
+			var at:Vector3=f.pos+Vector3.UP*(m(1.) if f.stall else m(2.4))
+			marks.append({"world":at,"behind":cam.is_position_behind(at),"at":cam.unproject_position(at),
+				"text":"%s %d m" % [f.name,int(float(e[0])*UNIT_M)],"main":false})
+	food_marks.marks=marks
+	food_marks.queue_redraw()
+
+class FoodMarks extends Control:
+	var marks:Array=[]
+	func _draw() -> void:
+		var font:=get_theme_default_font()
+		var view:=get_viewport_rect().size
+		var mid:=view*.5
+		for mk in marks:
+			var p:Vector2=mk.at
+			if mk.main:
+				var w:=150.
+				draw_rect(Rect2(p-Vector2(w*.5,44),Vector2(w,30)),Color(.08,.07,.05,.72))
+				draw_rect(Rect2(p-Vector2(w*.5,44),Vector2(w,30)),Color("ffd36b"),false,2.)
+				draw_string(font,p-Vector2(w*.5,22),mk.text,HORIZONTAL_ALIGNMENT_CENTER,w,18,Color("fff1c2"))
+				continue
+			# Keep clear of the HUD panels at the top corners and the bar at the bottom.
+			var top:=200.
+			var bottom:=110.
+			var margin:=46.
+			var inside:bool=not mk.behind and p.x>margin and p.y>top and p.x<view.x-margin and p.y<view.y-bottom
+			if inside:
+				# On screen: a small falling marker with the distance.
+				draw_colored_polygon(PackedVector2Array([p+Vector2(-8,-14),p+Vector2(8,-14),p+Vector2(0,-2)]),Color("ffcf5a"))
+				draw_string_outline(font,p+Vector2(-80,-20),mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,3,Color(0,0,0,.7))
+				draw_string(font,p+Vector2(-80,-20),mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,Color("fff1c2"))
+				continue
+			# Off screen: an arrow on the edge pointing at it.
+			var dir:=p-mid
+			if mk.behind: dir=-dir
+			if dir.length()<1.: dir=Vector2.DOWN
+			dir=dir.normalized()
+			var band:=Vector2(mid.x-margin,(mid.y-top if dir.y<0. else view.y-bottom-mid.y))
+			var reach:=minf(band.x/maxf(absf(dir.x),.001),band.y/maxf(absf(dir.y),.001))
+			var tip:=mid+dir*reach
+			var side:=Vector2(-dir.y,dir.x)
+			draw_colored_polygon(PackedVector2Array([tip+dir*14,tip-dir*10+side*11,tip-dir*10-side*11]),Color("ffcf5a"))
+			draw_polyline(PackedVector2Array([tip+dir*14,tip-dir*10+side*11,tip-dir*10-side*11,tip+dir*14]),Color(0,0,0,.6),2.)
+			var label:=tip-dir*34-Vector2(80,-5)
+			draw_string_outline(font,label,mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,3,Color(0,0,0,.7))
+			draw_string(font,label,mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,Color("fff1c2"))
 
 # --- Eating (key 3 with empty hands) -----------------------------------------------
 
@@ -1126,14 +1473,8 @@ func try_eat() -> bool:
 	var me:Vector3=player.global_position
 	var reach:float=2.6*player.size_factor+1.5
 	# Fruit first: a handful from the nearest stall or tree in reach.
-	var best:=-1
+	var best:=_fruit_in_reach()
 	var best_d:=INF
-	for n in fruit.size():
-		if int(fruit[n].left)<=0: continue
-		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
-		if d<reach+(2.5/UNIT_M if not fruit[n].stall else 0.) and d<best_d:
-			best=n
-			best_d=d
 	if best>=0:
 		var f:Dictionary=fruit[best]
 		f.left=int(f.left)-1
