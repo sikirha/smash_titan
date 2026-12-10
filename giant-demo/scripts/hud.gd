@@ -986,7 +986,7 @@ func update_meter(m:Dictionary,f) -> void:
 func refresh(dt:float,a,b,trial:int,remaining_enemies:int=1,auto_move:bool=true,view_right:=Vector2.RIGHT) -> void:
 	update_meter(meters[0],a)
 	update_meter(meters[1],b)
-	meters[0].matchup.text="달리기 속도  %.1f / %.1f" % [a.move_speed,a.TOP_SPEED]
+	meters[0].matchup.text="달리기 속도  %.1f / %.1f" % [a.move_speed,a.TOP_SPEED*maxf(1.,a.speed_scale)]
 	var band:int=a.attack_band_against(b)
 	meters[1].matchup.text="내 공격   "+MATCH_NAMES[band]
 	if trial==Hunt.MODE and b.overlooks(a):

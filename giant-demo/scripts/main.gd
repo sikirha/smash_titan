@@ -116,7 +116,13 @@ var flying_props:Array[Dictionary]=[]
 # R throws: wind-up and release toward a cursor point, per carrier.
 var throw_windups:Dictionary={}
 # One hand carries up to this share of the carrier's mass; both hands (key 1) up to the second.
+# The village weighs things at real scale (a 70 kg giant lifts a 10 kg crate in one
+# hand); the duel arenas keep their original, more generous one-hand limit.
 const ONE_HAND_SHARE:=.15
+const ARENA_ONE_HAND_SHARE:=.35
+
+func one_hand_share() -> float:
+	return ONE_HAND_SHARE if trial==VILLAGE else ARENA_ONE_HAND_SHARE
 const TWO_HAND_SHARE:=.6
 
 func carried_prop(actor):
@@ -166,7 +172,8 @@ func move_prop(item,point:Vector3) -> void:
 	item.global_position=point
 	if item.has_method("_grounded_transform"): item.pos=point
 
-func available_prop(actor,item,share:=ONE_HAND_SHARE) -> bool:
+func available_prop(actor,item,share:=-1.) -> bool:
+	if share<0.: share=one_hand_share()
 	if not is_instance_valid(item) or not item.visible or carried_items.values().has(item) or prop_mass(item)>actor.mass*share: return false
 	if item==field.rock: return field.carrier==null and field.momentum.length()<=2.
 	return not item.broken and item.collision_layer!=0
@@ -177,7 +184,7 @@ func prop_surface(actor,item) -> Vector3:
 	var half:Vector3=item.size_box*.5
 	return item.to_global(local.clamp(Vector3(-half.x,0,-half.z),Vector3(half.x,item.height,half.z)))
 
-func reachable_prop(actor,item,share:=ONE_HAND_SHARE) -> bool:
+func reachable_prop(actor,item,share:=-1.) -> bool:
 	if not available_prop(actor,item,share): return false
 	var point:=prop_surface(actor,item)
 	var hand_height:Vector3=actor.global_position+Vector3.UP*actor.size_factor
@@ -2075,7 +2082,9 @@ func _physics_process(dt: float) -> void:
 			pending_item=null
 	var set_down:=false
 	if is_instance_valid(held_prop) and not throw_windups.has(player):
-		if grab and has_pointer_aim:
+		if grab and trial!=VILLAGE and prop_edible(held_prop,player):
+			pass # Outside the village R still swallows a small enough held item.
+		elif grab and has_pointer_aim:
 			# R with something in hand: throw it at the ground under the cursor.
 			throw_windups[player]={"target":aim_world,"t":0.,"from":held_prop.global_position}
 			grab=false
@@ -2680,22 +2689,26 @@ func unlock_growth_node(id:String) -> void:
 	hud.refresh_growth()
 	play_sound(ping,-5,1.2)
 
+# The village has the ground slam from the start, without the growth tree.
+func quake_known() -> bool:
+	return trial==VILLAGE or (growth_active() and growth.has_skill("quake"))
+
 func quake_ready() -> bool:
-	return growth_active() and growth.has_skill("quake") and quake_cooldown<=0.
+	return quake_known() and quake_cooldown<=0.
 
 func try_quake() -> bool:
 	if not playing or fighters.is_empty(): return false
 	var player:Fighter=fighters[0]
-	if not (growth_active() and growth.has_skill("quake")): return false
+	if not quake_known(): return false
 	if quake_cooldown>0.:
-		hud.say("내려찍기 재사용 대기  %.1f초" % quake_cooldown,1.0)
+		hud.say(("땅울림" if trial==VILLAGE else "내려찍기")+" 재사용 대기  %.1f초" % quake_cooldown,1.0)
 		return false
 	if player.eliminated() or player.link_owner!=null or player.grace>0. or player.stun_left>0. or carried_prop(player)!=null: return false
 	if player.state not in ["idle","run","brake","brace"]: return false
 	player.slam_target=null
 	player.enter_action("stomp")
 	quake_pending=true
-	quake_cooldown=QUAKE_COOLDOWN*growth.quake_cooldown_scale()
+	quake_cooldown=VillageMode.QUAKE_COOLDOWN if trial==VILLAGE else QUAKE_COOLDOWN*growth.quake_cooldown_scale()
 	return true
 
 func step_quake(dt:float) -> void:
@@ -2709,7 +2722,8 @@ func step_quake(dt:float) -> void:
 	quake_pending=false
 	var center:=player.global_position+Vector3(player.facing.x,0,player.facing.y)*.59*player.size_factor
 	center.y=0.
-	release_quake(player,center)
+	if trial==VILLAGE: release_quake(player,center,QUAKE_RADIUS*player.size_factor,1.,"땅울림!")
+	else: release_quake(player,center)
 
 # The shock travels through the ground. Bodies are pushed through their feet
 # with the existing impulse and balance rules; nothing bypasses joint contact.
@@ -2744,6 +2758,7 @@ func release_quake(player:Fighter, center:Vector3, radius:=-1.0, power:=1.0, lab
 		if arena.contact_structure(prop,point,dir,(4.2+3.6*falloff)*power,player.mass*power,player,"stomp"):
 			result.structures.append(prop)
 	if trial==CITY: city.quake(center,radius)
+	elif trial==VILLAGE: village.quake(center,radius)
 	for i in 8:
 		var spoke:=Vector2.RIGHT.rotated(TAU*i/8.)
 		field.burst(center+Vector3(spoke.x,0,spoke.y)*radius*.45,spoke,.9,true)
