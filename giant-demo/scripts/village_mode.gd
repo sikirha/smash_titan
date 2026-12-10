@@ -115,6 +115,9 @@ func clear() -> void:
 	down.clear(); think.clear(); turn_sign.clear(); bodies.clear()
 	role.clear(); mood.clear(); mood_t.clear(); next_mood.clear(); courage.clear(); cool.clear()
 	_clear_threats()
+	if food_layer!=null:
+		food_layer.hide()
+		food_glow.hide()
 	physical.clear(); sweeping.clear()
 	previous_joints.clear()
 	swept=0
@@ -353,7 +356,9 @@ func step(dt:float) -> void:
 	world.collider_floor=.85*player.size_factor
 	world.giant_height_m=height_meters()
 	var cam:Camera3D=game.camera
-	world.set_cutaway(player.global_position+Vector3.UP*giant_units()*.5,cam.global_basis.z,giant_units()*.9+3. if height_meters()<10. else 0.)
+	var body_up:=Vector3.UP*giant_units()
+	world.set_occluders(cam.global_position,[player.global_position+body_up*.15,player.global_position+body_up*.55,player.global_position+body_up*.95])
+	_step_food_marks(cam)
 	world.update_live(player.global_position,live_radius())
 	tier_clock-=dt
 	if tier_clock<=0.:
@@ -1049,69 +1054,260 @@ func _step_ballistae(dt:float,pose:Array[Dictionary]) -> void:
 # --- Fruit -------------------------------------------------------------------------
 # Market stalls and orchard trees outside the walls hold a few handfuls each.
 
+var mm_crate:MultiMesh
+var food_glow:MeshInstance3D
+var food_layer:CanvasLayer
+var food_marks:FoodMarks
+var food_target:=-1
+
+func _food_mesh(mesh:Mesh) -> MultiMesh:
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.mesh=mesh
+	var node:=MultiMeshInstance3D.new()
+	node.multimesh=mm
+	add_child(node)
+	return mm
+
 func _plant_fruit() -> void:
 	if mm_fruit==null:
 		var mat:=StandardMaterial3D.new()
 		mat.vertex_color_use_as_albedo=true
-		mat.roughness=.7
+		mat.roughness=.55
 		var ball:=SphereMesh.new()
 		ball.radius=.5
 		ball.height=1.
-		ball.radial_segments=8
-		ball.rings=4
+		ball.radial_segments=10
+		ball.rings=5
 		ball.material=mat
+		var leaf:=SphereMesh.new()
+		leaf.radius=.5
+		leaf.height=1.
+		leaf.radial_segments=12
+		leaf.rings=6
+		var leaf_mat:=mat.duplicate()
+		leaf_mat.roughness=.95
+		leaf.material=leaf_mat
 		var trunk:=CylinderMesh.new()
-		trunk.top_radius=.5
+		trunk.top_radius=.35
 		trunk.bottom_radius=.5
 		trunk.height=1.
-		trunk.radial_segments=6
+		trunk.radial_segments=7
 		trunk.material=mat
-		var made:=[]
-		for mesh in [ball,trunk,ball]:
-			var mm:=MultiMesh.new()
-			mm.transform_format=MultiMesh.TRANSFORM_3D
-			mm.use_colors=true
-			mm.mesh=mesh
-			var node:=MultiMeshInstance3D.new()
-			node.multimesh=mm
-			add_child(node)
-			made.append(mm)
-		mm_fruit=made[0]
-		mm_tree=made[1]
-		mm_crown=made[2]
+		var crate:=BoxMesh.new()
+		crate.size=Vector3.ONE
+		crate.material=mat
+		mm_fruit=_food_mesh(ball)
+		mm_tree=_food_mesh(trunk)
+		mm_crown=_food_mesh(leaf)
+		mm_crate=_food_mesh(crate)
+		# Soft pulsing halo over the food the giant can reach right now.
+		var glow_mat:=StandardMaterial3D.new()
+		glow_mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		glow_mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		glow_mat.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
+		glow_mat.albedo_color=Color(1.,.82,.3,.35)
+		glow_mat.cull_mode=BaseMaterial3D.CULL_FRONT
+		var halo:=SphereMesh.new()
+		halo.radius=.5
+		halo.height=1.
+		halo.material=glow_mat
+		food_glow=MeshInstance3D.new()
+		food_glow.mesh=halo
+		food_glow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		food_glow.hide()
+		add_child(food_glow)
+		food_layer=CanvasLayer.new()
+		food_layer.layer=3
+		food_marks=FoodMarks.new()
+		food_marks.set_anchors_preset(Control.PRESET_FULL_RECT)
+		food_marks.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		food_layer.add_child(food_marks)
+		add_child(food_layer)
+	food_layer.show()
 	fruit.clear()
+	# Market stalls: three crates of fruit in front of each stall, facing the square.
+	var crates:Array[Transform3D]=[]
+	var crate_colors:Array[Color]=[]
 	var square:Vector2=world.SQUARE
-	for s in 10:
-		var a:=TAU*s/10.
-		var at:Vector2=square+Vector2.RIGHT.rotated(a)*24.+Vector2(rng.randf_range(-2,2),rng.randf_range(-2,2))
-		fruit.append({"pos":Vector3(at.x,1.0/UNIT_M,at.y),"left":4,"stall":true})
-	var trees:Array=[]
-	for t in 48:
+	for at in world.stall_spots:
+		var spot:Vector2=at
+		var front:=(square-spot).normalized()
+		var side:=Vector2(-front.y,front.x)
+		var base:=spot+front*m(2.3)
+		var tops:Array[Vector3]=[]
+		for c in 3:
+			var p:=base+side*(c-1)*m(.75)
+			var tilt:=Basis(Vector3.UP,atan2(front.x,front.y)+rng.randf_range(-.1,.1))
+			crates.append(Transform3D(tilt*Basis.from_scale(Vector3(m(.65),m(.5),m(.5))),Vector3(p.x,m(.25),p.y)))
+			crate_colors.append(Color("8a6440").lerp(Color("b08955"),rng.randf()))
+			tops.append(Vector3(p.x,m(.5),p.y))
+		fruit.append({"pos":Vector3(base.x,m(.6),base.y),"left":6,"stall":true,"tops":tops,"name":"노점 과일"})
+	# Orchard rows beside the square, fruit trees in garden lots, and a few wild ones outside.
+	var trees:Array[Vector2]=[]
+	var orchard:Vector2=world.ORCHARD
+	var half:float=world.ORCHARD_HALF
+	var step_:=m(5.5)
+	var count:=int(half*2./step_)
+	for i in count:
+		for j in count:
+			var at:=orchard+Vector2(-half+step_*(i+.5),-half+step_*(j+.5))+Vector2(rng.randf_range(-.6,.6),rng.randf_range(-.6,.6))
+			if world.blocked(at.x,at.y) or world.on_lane(at.x,at.y): continue
+			trees.append(at)
+			fruit.append(_tree_food(at,"과수원"))
+	for at in world.garden_spots:
+		var spot:Vector2=at
+		if world.blocked(spot.x,spot.y): continue
+		trees.append(spot)
+		fruit.append(_tree_food(spot,"마당 과일나무"))
+	for t in 30:
 		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.VILLAGE_HALF)-20.)
 		if world.blocked(at.x,at.y) or world.in_castle(at.x,at.y,20.): continue
 		trees.append(at)
-		fruit.append({"pos":Vector3(at.x,4.2/UNIT_M,at.y),"left":3,"stall":false})
+		fruit.append(_tree_food(at,"과일나무"))
 	mm_tree.instance_count=trees.size()
-	mm_crown.instance_count=trees.size()
+	mm_crown.instance_count=trees.size()*2
 	for n in trees.size():
 		var at:Vector2=trees[n]
-		mm_tree.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(.35,3.,.35)/UNIT_M),Vector3(at.x,1.5/UNIT_M,at.y)))
+		var tall:=rng.randf_range(.9,1.15)
+		mm_tree.set_instance_transform(n,Transform3D(Basis(Vector3.UP,rng.randf()*TAU)*Basis.from_scale(Vector3(m(.3),m(2.4)*tall,m(.3))),Vector3(at.x,m(1.2)*tall,at.y)))
 		mm_tree.set_instance_color(n,Color("5a4128"))
-		mm_crown.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(4.,3.2,4.)/UNIT_M),Vector3(at.x,4.4/UNIT_M,at.y)))
-		mm_crown.set_instance_color(n,Color("4f7a3a"))
+		var green:=Color("4f7a3a").lerp(Color("6b8f3e"),rng.randf())
+		mm_crown.set_instance_transform(n*2,Transform3D(Basis.from_scale(Vector3(m(3.8),m(2.8),m(3.8))*tall),Vector3(at.x,m(3.3)*tall,at.y)))
+		mm_crown.set_instance_color(n*2,green)
+		var lump:=Vector2.RIGHT.rotated(rng.randf()*TAU)*m(.9)
+		mm_crown.set_instance_transform(n*2+1,Transform3D(Basis.from_scale(Vector3(m(2.4),m(2.),m(2.4))*tall),Vector3(at.x+lump.x,m(4.1)*tall,at.y+lump.y)))
+		mm_crown.set_instance_color(n*2+1,green.darkened(.08))
+	mm_crate.instance_count=crates.size()
+	for n in crates.size():
+		mm_crate.set_instance_transform(n,crates[n])
+		mm_crate.set_instance_color(n,crate_colors[n])
 	_draw_fruit()
 
+func m(metres:float) -> float:
+	return metres/UNIT_M
+
+func _tree_food(at:Vector2,label:String) -> Dictionary:
+	return {"pos":Vector3(at.x,m(3.2),at.y),"left":4,"stall":false,"name":label}
+
+const FRUIT_COLORS:=[Color("c0392b"),Color("d9a02b"),Color("b8321f"),Color("8db34a"),Color("e0662a")]
+
 func _draw_fruit() -> void:
-	var balls:=[]
+	var balls:Array[Vector3]=[]
 	for f in fruit:
-		for k in int(f.left):
-			var spread:=(.35 if f.stall else 1.4)/UNIT_M
-			var p:Vector3=f.pos+Vector3(sin(k*2.4)*spread,(.1+.05*k)/UNIT_M if f.stall else -sin(k*1.7)*spread*.6,cos(k*2.4)*spread)
-			balls.append(p)
+		var left:=int(f.left)
+		if f.stall:
+			# Heaps on the crates: each handful is six pieces.
+			var tops:Array=f.tops
+			for k in left*6:
+				var c:Vector3=tops[k%3]
+				var layer:=k/18
+				var a:=k*2.39996
+				var r:=m(.2)*sqrt(float((k/3)%6)/6.)
+				balls.append(c+Vector3(cos(a)*r,m(.05+.09*layer)+m(.04)*float((k/3)%2),sin(a)*r))
+		else:
+			# Fruit hangs on the outside of the crown, mostly on the lower half.
+			var crown:Vector3=f.pos+Vector3.UP*m(.1)
+			for k in left*5:
+				var a:=k*2.39996
+				var down:=lerpf(-.75,.35,fmod(k*.618,1.))
+				var dir:=Vector3(cos(a)*sqrt(1.-down*down),down,sin(a)*sqrt(1.-down*down))
+				balls.append(crown+dir*Vector3(m(1.9),m(1.4),m(1.9)))
 	mm_fruit.instance_count=balls.size()
 	for n in balls.size():
-		mm_fruit.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3.ONE*.22/UNIT_M),balls[n]))
-		mm_fruit.set_instance_color(n,[Color("c0392b"),Color("e6a723"),Color("d35400"),Color("7fae3a")][n%4])
+		mm_fruit.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3.ONE*m(.16)),balls[n]))
+		mm_fruit.set_instance_color(n,FRUIT_COLORS[n%FRUIT_COLORS.size()])
+
+# The handful 3 would take right now, or -1.
+func _fruit_in_reach() -> int:
+	var me:Vector3=player.global_position
+	var reach:float=2.6*player.size_factor+1.5
+	var best:=-1
+	var best_d:=INF
+	for n in fruit.size():
+		if int(fruit[n].left)<=0: continue
+		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
+		if d<reach+(m(2.2) if not fruit[n].stall else m(.8)) and d<best_d:
+			best=n
+			best_d=d
+	return best
+
+# Halo on the reachable food, and screen marks: a prompt over it, arrows to the nearest others.
+func _step_food_marks(cam:Camera3D) -> void:
+	food_target=_fruit_in_reach()
+	if food_target>=0:
+		var f:Dictionary=fruit[food_target]
+		var size:=Vector3(m(2.4),m(1.4),m(2.4)) if f.stall else Vector3(m(4.4),m(3.6),m(4.4))
+		food_glow.position=f.pos
+		food_glow.scale=size*(1.+.06*sin(Time.get_ticks_msec()*.006))
+		food_glow.show()
+	else: food_glow.hide()
+	var me:Vector3=player.global_position
+	var near:Array=[]
+	for n in fruit.size():
+		if int(fruit[n].left)<=0 or n==food_target: continue
+		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
+		near.append([d,n])
+	near.sort_custom(func(a,b): return a[0]<b[0])
+	var marks:Array=[]
+	if food_target>=0:
+		var f:Dictionary=fruit[food_target]
+		var top:Vector3=f.pos+Vector3.UP*(m(1.) if f.stall else m(2.4))
+		if not cam.is_position_behind(top): marks.append({"at":cam.unproject_position(top),"text":"3  훔쳐 먹기","main":true})
+	# Only nudge toward food while the giant is still small enough to live on it.
+	if height_meters()<9.:
+		var shown:={}
+		for e in near:
+			if marks.size()>=4: break
+			var f:Dictionary=fruit[e[1]]
+			if shown.has(f.name) and float(e[0])>m(25.): continue
+			shown[f.name]=true
+			var at:Vector3=f.pos+Vector3.UP*(m(1.) if f.stall else m(2.4))
+			marks.append({"world":at,"behind":cam.is_position_behind(at),"at":cam.unproject_position(at),
+				"text":"%s %d m" % [f.name,int(float(e[0])*UNIT_M)],"main":false})
+	food_marks.marks=marks
+	food_marks.queue_redraw()
+
+class FoodMarks extends Control:
+	var marks:Array=[]
+	func _draw() -> void:
+		var font:=get_theme_default_font()
+		var view:=get_viewport_rect().size
+		var mid:=view*.5
+		for mk in marks:
+			var p:Vector2=mk.at
+			if mk.main:
+				var w:=150.
+				draw_rect(Rect2(p-Vector2(w*.5,44),Vector2(w,30)),Color(.08,.07,.05,.72))
+				draw_rect(Rect2(p-Vector2(w*.5,44),Vector2(w,30)),Color("ffd36b"),false,2.)
+				draw_string(font,p-Vector2(w*.5,22),mk.text,HORIZONTAL_ALIGNMENT_CENTER,w,18,Color("fff1c2"))
+				continue
+			# Keep clear of the HUD panels at the top corners and the bar at the bottom.
+			var top:=200.
+			var bottom:=110.
+			var margin:=46.
+			var inside:bool=not mk.behind and p.x>margin and p.y>top and p.x<view.x-margin and p.y<view.y-bottom
+			if inside:
+				# On screen: a small falling marker with the distance.
+				draw_colored_polygon(PackedVector2Array([p+Vector2(-8,-14),p+Vector2(8,-14),p+Vector2(0,-2)]),Color("ffcf5a"))
+				draw_string_outline(font,p+Vector2(-80,-20),mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,3,Color(0,0,0,.7))
+				draw_string(font,p+Vector2(-80,-20),mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,Color("fff1c2"))
+				continue
+			# Off screen: an arrow on the edge pointing at it.
+			var dir:=p-mid
+			if mk.behind: dir=-dir
+			if dir.length()<1.: dir=Vector2.DOWN
+			dir=dir.normalized()
+			var band:=Vector2(mid.x-margin,(mid.y-top if dir.y<0. else view.y-bottom-mid.y))
+			var reach:=minf(band.x/maxf(absf(dir.x),.001),band.y/maxf(absf(dir.y),.001))
+			var tip:=mid+dir*reach
+			var side:=Vector2(-dir.y,dir.x)
+			draw_colored_polygon(PackedVector2Array([tip+dir*14,tip-dir*10+side*11,tip-dir*10-side*11]),Color("ffcf5a"))
+			draw_polyline(PackedVector2Array([tip+dir*14,tip-dir*10+side*11,tip-dir*10-side*11,tip+dir*14]),Color(0,0,0,.6),2.)
+			var label:=tip-dir*34-Vector2(80,-5)
+			draw_string_outline(font,label,mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,3,Color(0,0,0,.7))
+			draw_string(font,label,mk.text,HORIZONTAL_ALIGNMENT_CENTER,160,14,Color("fff1c2"))
 
 # --- Eating (key 3 with empty hands) -----------------------------------------------
 
@@ -1126,14 +1322,8 @@ func try_eat() -> bool:
 	var me:Vector3=player.global_position
 	var reach:float=2.6*player.size_factor+1.5
 	# Fruit first: a handful from the nearest stall or tree in reach.
-	var best:=-1
+	var best:=_fruit_in_reach()
 	var best_d:=INF
-	for n in fruit.size():
-		if int(fruit[n].left)<=0: continue
-		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
-		if d<reach+(2.5/UNIT_M if not fruit[n].stall else 0.) and d<best_d:
-			best=n
-			best_d=d
 	if best>=0:
 		var f:Dictionary=fruit[best]
 		f.left=int(f.left)-1

@@ -12,6 +12,11 @@ const SQUARE:=Vector2(0.,25.)
 const SQUARE_R:=42.
 const CASTLE:=Vector2(0.,-205.)
 const CASTLE_HALF:=62.
+# Orchard right beside the market, west of the square: rows of apple and pear trees.
+const ORCHARD:=Vector2(-74.,22.)
+const ORCHARD_HALF:=28.
+var stall_spots:Array[Vector2]=[]
+var garden_spots:Array[Vector2]=[]
 const KIND_NAMES:=["집","큰 건물","성벽·탑"]
 var roof_colors:=PackedColorArray()
 
@@ -46,6 +51,9 @@ static func on_lane(x:float,z:float) -> bool:
 static func in_square(x:float,z:float) -> bool:
 	return Vector2(x,z).distance_to(SQUARE)<SQUARE_R
 
+static func in_orchard(x:float,z:float,margin:=0.) -> bool:
+	return absf(x-ORCHARD.x)<ORCHARD_HALF+margin and absf(z-ORCHARD.y)<ORCHARD_HALF+margin
+
 static func in_castle(x:float,z:float,margin:=0.) -> bool:
 	return absf(x-CASTLE.x)<CASTLE_HALF+margin and absf(z-CASTLE.y)<CASTLE_HALF+margin
 
@@ -58,6 +66,8 @@ func walkable(x:float,z:float) -> bool:
 
 func _layout(buffers:Array[PackedFloat32Array]) -> void:
 	roof_colors.clear()
+	stall_spots.clear()
+	garden_spots.clear()
 	_castle(buffers)
 	_square(buffers)
 	var blocks:=ceili(CORE/LANE_PITCH)+1
@@ -139,6 +149,7 @@ func _square(buffers:Array[PackedFloat32Array]) -> void:
 		var a:=TAU*s/10.+rng.randf_range(-.12,.12)
 		var at:=SQUARE+Vector2.RIGHT.rotated(a)*rng.randf_range(20.,28.)
 		var foot:=Vector2(m(3.),m(2.)) if s%2 else Vector2(m(2.),m(3.))
+		stall_spots.append(at)
 		_piece(at,foot,m(2.2),0,Color("8a6a48"),[Color("b8443a"),Color("d8c9a0"),Color("3f6b8a"),Color("6b8a3f")][s%4],buffers)
 	# Church on the square's east edge: nave and bell tower.
 	_piece(SQUARE+Vector2(62.,-4.),Vector2(m(24.),m(12.)),m(13.),1,Color("cfc6b0"),Color("5d6670"),buffers)
@@ -155,14 +166,18 @@ func _town_block(bi:int,bj:int,buffers:Array[PackedFloat32Array]) -> void:
 	var lot:=inner/lots
 	for i in lots:
 		for j in lots:
-			if not big and rng.randf()<.15: continue
+			var garden:=not big and rng.randf()<.15
 			var u:=u0+lot*(i+.5)
 			var v:=v0+lot*(j+.5)
 			# Undo the lane warp (one step is enough at this curvature).
 			var x:=u-5.*sin(v*.021+1.3)
 			var z:=v-5.*sin(x*.018)
 			x=u-5.*sin(z*.021+1.3)
-			if in_square(x,z) or in_castle(x,z,lot): continue
+			if in_square(x,z) or in_castle(x,z,lot) or in_orchard(x,z,lot*.5): continue
+			if garden:
+				# An empty lot is a kitchen garden with a fruit tree.
+				garden_spots.append(Vector2(x,z))
+				continue
 			var foot:Vector2
 			var h:float
 			var k:=0
@@ -271,18 +286,21 @@ shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 varying vec3 world_pos;
 varying vec3 world_normal;
-uniform vec3 cut_focus = vec3(0.0, -999.0, 0.0);
-uniform vec3 cut_toward = vec3(0.0, 1.0, 0.0);
-uniform float cut_radius = 0.0;
+uniform vec4 fade_rect[8];
+uniform int fade_count = 0;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 void fragment() {
-	// See-through hole around a small giant: anything between the camera and the giant drops out.
-	vec3 d = world_pos - cut_focus;
-	float ahead = dot(d, cut_toward);
-	if (cut_radius > 0.0 && ahead > 0.6 && length(d - ahead * cut_toward) < cut_radius) discard;
+	// Buildings standing between the camera and the giant turn see-through as a whole.
+	for (int k = 0; k < fade_count; k++) {
+		vec4 r = fade_rect[k];
+		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
+			vec2 q = mod(floor(FRAGCOORD.xy), 4.0);
+			if (mod(q.x + q.y * 2.0, 4.0) > 0.5) discard;
+		}
+	}
 	vec3 base = COLOR.rgb;
 	float kind = COLOR.a;
 	vec3 n = normalize(world_normal);
@@ -385,12 +403,54 @@ var detail_cache:Dictionary={}
 var detail_shown:PackedInt32Array=PackedInt32Array()
 var detail_material:=ShaderMaterial.new()
 
-# Cut a see-through hole between the camera and a small giant (radius 0 turns it off).
-func set_cutaway(focus:Vector3,toward_camera:Vector3,radius:float) -> void:
+# Whole buildings that stand between the camera and the giant turn see-through.
+# Rays run from the camera to the giant's feet, chest and head; any intact
+# building whose box (roof included) a ray crosses joins the list, up to 8.
+const FADE_MAX:=8
+var fade_ids:PackedInt32Array=PackedInt32Array()
+
+func set_occluders(camera:Vector3,targets:Array) -> void:
+	var found:PackedInt32Array=PackedInt32Array()
+	var rects:=PackedVector4Array()
+	for target in targets:
+		var t:Vector3=target
+		var mid:=(camera+t)*.5
+		var half:=Vector2(camera.x-t.x,camera.z-t.z).length()*.5
+		for i in buildings_near(mid,half+12.):
+			if found.size()>=FADE_MAX: break
+			if states[i]!=INTACT or found.has(i): continue
+			var pad:=m(1.)
+			var lo:=Vector3(px[i]-sx[i]*.5-pad,0.,pz[i]-sz[i]*.5-pad)
+			var top:=hh[i]+minf(sx[i],sz[i])*.4+m(1.5)
+			var hi:=Vector3(px[i]+sx[i]*.5+pad,top,pz[i]+sz[i]*.5+pad)
+			if _segment_hits_box(camera,t,lo,hi):
+				found.append(i)
+				rects.append(Vector4(lo.x,lo.z,hi.x,hi.z))
+	fade_ids=found
+	while rects.size()<FADE_MAX: rects.append(Vector4.ZERO)
 	for material in [building_material,detail_material]:
-		material.set_shader_parameter("cut_focus",focus)
-		material.set_shader_parameter("cut_toward",toward_camera)
-		material.set_shader_parameter("cut_radius",radius)
+		material.set_shader_parameter("fade_rect",rects)
+		material.set_shader_parameter("fade_count",found.size())
+
+static func _segment_hits_box(a:Vector3,b:Vector3,lo:Vector3,hi:Vector3) -> bool:
+	var d:=b-a
+	var enter:=0.
+	var leave:=.97 # stop short of the giant itself so the building it stands in stays solid
+	for k in 3:
+		if absf(d[k])<1e-5:
+			if a[k]<lo[k] or a[k]>hi[k]: return false
+			continue
+		var t0:=(lo[k]-a[k])/d[k]
+		var t1:=(hi[k]-a[k])/d[k]
+		if t0>t1:
+			var swap:=t0
+			t0=t1
+			t1=swap
+		enter=maxf(enter,t0)
+		leave=minf(leave,t1)
+		if enter>leave: return false
+	return true
+
 
 func level_for_height(metres:float) -> int:
 	if metres<=4.5: return 2
@@ -404,15 +464,18 @@ func _detail_meshes() -> void:
 	detail_shader.code="""
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled, cull_disabled;
-uniform vec3 cut_focus = vec3(0.0, -999.0, 0.0);
-uniform vec3 cut_toward = vec3(0.0, 1.0, 0.0);
-uniform float cut_radius = 0.0;
+uniform vec4 fade_rect[8];
+uniform int fade_count = 0;
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
-	vec3 d = world_pos - cut_focus;
-	float ahead = dot(d, cut_toward);
-	if (cut_radius > 0.0 && ahead > 0.6 && length(d - ahead * cut_toward) < cut_radius) discard;
+	for (int k = 0; k < fade_count; k++) {
+		vec4 r = fade_rect[k];
+		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
+			vec2 q = mod(floor(FRAGCOORD.xy), 4.0);
+			if (mod(q.x + q.y * 2.0, 4.0) > 0.5) discard;
+		}
+	}
 	ALBEDO = COLOR.rgb;
 	ROUGHNESS = 0.95;
 }
