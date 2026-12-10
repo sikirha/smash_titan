@@ -57,6 +57,12 @@ func _init() -> void:
 		frame+=frames
 	table.total_frames=frame
 	for v in variants: table.variants.append(_bake(v,table))
+	# Far copies with far fewer vertices for people beyond the near ring.
+	for v in variants.slice(0,3):
+		var low:Dictionary=v.duplicate()
+		low.name=v.name+"_far"
+		low.target=700
+		table.variants.append(_bake(low,table))
 	var f:=FileAccess.open(OUT+"crowd.json",FileAccess.WRITE)
 	f.store_string(JSON.stringify(table,"\t"))
 	f.close()

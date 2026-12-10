@@ -66,16 +66,33 @@ void fragment() {
 """
 	return shader
 
+# Beyond this many units from the camera villagers use the lighter far mesh.
+const FAR_LOD:=60.
+# Beyond this a person is a few pixels tall and is drawn as a tinted capsule.
+const DOT_LOD:=150.
+var dot_mm:MultiMesh
+var dot_buf:=PackedFloat32Array()
+var dot_count:=0
+const FLOATS:=20
+var by_name:Dictionary={}
+var buffers:Array[PackedFloat32Array]=[]
+var filled:PackedInt32Array=PackedInt32Array()
+var far_of:PackedInt32Array=PackedInt32Array()
+var frustum:Array[Plane]=[]
+var eye:=Vector3.ZERO
+
 func load_assets() -> bool:
 	if ready_: return true
 	var f:=FileAccess.open(DIR+"crowd.json",FileAccess.READ)
 	if f==null: return false
 	table=JSON.parse_string(f.get_as_text())
-	for v in table.variants: info.append(v)
-	for n in VARIANTS.size():
-		var mesh:ArrayMesh=load(DIR+VARIANTS[n]+"_mesh.res")
-		var pos_tex:Texture2D=load(DIR+VARIANTS[n]+"_pos.res")
-		var nrm_tex:Texture2D=load(DIR+VARIANTS[n]+"_nrm.res")
+	for v in table.variants:
+		var n:=info.size()
+		info.append(v)
+		by_name[v.name]=n
+		var mesh:ArrayMesh=load(DIR+String(v.name)+"_mesh.res")
+		var pos_tex:Texture2D=load(DIR+String(v.name)+"_pos.res")
+		var nrm_tex:Texture2D=load(DIR+String(v.name)+"_nrm.res")
 		for s in mesh.get_surface_count():
 			var old:=mesh.surface_get_material(s)
 			var mat:=ShaderMaterial.new()
@@ -83,10 +100,10 @@ func load_assets() -> bool:
 			mat.set_shader_parameter("vat_pos",pos_tex)
 			mat.set_shader_parameter("vat_nrm",nrm_tex)
 			mat.set_shader_parameter("vat_width",int(table.tex_w))
-			mat.set_shader_parameter("vertex_count",int(info[n].vertices))
+			mat.set_shader_parameter("vertex_count",int(v.vertices))
 			if old is BaseMaterial3D: mat.set_shader_parameter("albedo",(old as BaseMaterial3D).albedo_texture)
 			mesh.surface_set_material(s,mat)
-		# Vertices move in the shader, so give the culling box room for a lying or reaching body.
+		# Vertices move in the shader; the instance list itself is culled per person.
 		mesh.custom_aabb=AABB(Vector3(-1.2,-.2,-1.2),Vector3(2.4,2.4,2.4))
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -96,29 +113,75 @@ func load_assets() -> bool:
 		var node:=MultiMeshInstance3D.new()
 		node.multimesh=mm
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.extra_cull_margin=16384.
 		add_child(node)
 		mms.append(mm)
+		buffers.append(PackedFloat32Array())
+	filled.resize(mms.size())
+	far_of.resize(mms.size())
+	for n in info.size(): far_of[n]=by_name.get(String(info[n].name)+"_far",-1)
+	var cloth:=StandardMaterial3D.new()
+	cloth.vertex_color_use_as_albedo=true
+	cloth.roughness=.95
+	var capsule:=CapsuleMesh.new()
+	capsule.radius=.5
+	capsule.height=2.
+	capsule.radial_segments=6
+	capsule.rings=1
+	capsule.material=cloth
+	dot_mm=MultiMesh.new()
+	dot_mm.transform_format=MultiMesh.TRANSFORM_3D
+	dot_mm.use_colors=true
+	dot_mm.mesh=capsule
+	var dots:=MultiMeshInstance3D.new()
+	dots.multimesh=dot_mm
+	dots.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dots.extra_cull_margin=16384.
+	add_child(dots)
 	_gear_meshes()
 	ready_=true
 	return true
 
-# Variant per person: villagers are peasants, defenders wear the ranger outfit.
+# Variant per person (index into VARIANTS); buffers sized to the most that can show.
 func assign(variants:PackedInt32Array) -> void:
 	variant_of=variants
-	slot_of.resize(variants.size())
-	var counts:=[0,0,0,0,0]
+	var counts:=PackedInt32Array()
+	counts.resize(mms.size())
 	for i in variants.size():
-		slot_of[i]=counts[variants[i]]
-		counts[variants[i]]+=1
+		var n:int=by_name[VARIANTS[variants[i]]]
+		counts[n]+=1
+		if far_of[n]>=0: counts[far_of[n]]+=1
 	for n in mms.size():
 		mms[n].instance_count=0
 		mms[n].instance_count=counts[n]
-		for s in counts[n]: mms[n].set_instance_transform(s,Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-50,0)))
+		mms[n].visible_instance_count=0
+		buffers[n].resize(counts[n]*FLOATS)
 	for g in gear_mm: (gear_mm[g] as MultiMesh).instance_count=0
+	dot_mm.instance_count=0
+	dot_mm.instance_count=variants.size()
+	dot_mm.visible_instance_count=0
+	dot_buf.resize(variants.size()*16)
 
-func hide_person(i:int) -> void:
-	if i>=variant_of.size(): return
-	mms[variant_of[i]].set_instance_transform(slot_of[i],Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-50,0)))
+func hide_person(_i:int) -> void:
+	pass # people are drawn only when shown this frame
+
+func begin_frame(cam:Camera3D) -> void:
+	frustum=cam.get_frustum()
+	eye=cam.global_position
+	filled.fill(0)
+	dot_count=0
+
+func end_frame() -> void:
+	if dot_count>0: dot_mm.buffer=dot_buf
+	dot_mm.visible_instance_count=dot_count
+	for n in mms.size():
+		if filled[n]>0: mms[n].buffer=buffers[n]
+		mms[n].visible_instance_count=filled[n]
+
+func visible_at(at:Vector3,radius:float) -> bool:
+	for p in frustum:
+		if p.distance_to(at)>radius: return false
+	return true
 
 func anim_length(name:String) -> float:
 	return float(table.anims[name].length)
@@ -136,21 +199,47 @@ func frames_for(name:String,phase:float) -> Vector3:
 	var j:=mini(int(g),n-1)
 	return Vector3(start+j,start+mini(j+1,n-1),g-floorf(g))
 
+# Adds a person to this frame's draw list if the camera sees them; returns the
+# placed model transform (scale included) for hanging gear on, or a zero basis if culled.
 func show_person(i:int,xf:Transform3D,height_units:float,anim:String,phase:float,cloth:Color,skin:float,hair:float) -> Transform3D:
-	var n:=variant_of[i]
+	var n:int=by_name[VARIANTS[variant_of[i]]]
+	if not visible_at(xf.origin+xf.basis.y*height_units*.5,height_units*.75): return Transform3D(Basis.from_scale(Vector3.ZERO),xf.origin)
+	var dist:=xf.origin.distance_to(eye)
+	if dist>DOT_LOD:
+		var w:=height_units*.24
+		var b0:=xf.basis
+		var c:=xf.origin+b0.y*height_units*.5
+		var sx:=b0.x*w
+		var sy:=b0.y*height_units*.5
+		var sz:=b0.z*w*.8
+		var d:=dot_count*16
+		dot_count+=1
+		dot_buf[d]=sx.x; dot_buf[d+1]=sy.x; dot_buf[d+2]=sz.x; dot_buf[d+3]=c.x
+		dot_buf[d+4]=sx.y; dot_buf[d+5]=sy.y; dot_buf[d+6]=sz.y; dot_buf[d+7]=c.y
+		dot_buf[d+8]=sx.z; dot_buf[d+9]=sy.z; dot_buf[d+10]=sz.z; dot_buf[d+11]=c.z
+		dot_buf[d+12]=cloth.r; dot_buf[d+13]=cloth.g; dot_buf[d+14]=cloth.b; dot_buf[d+15]=1.
+		return Transform3D(Basis.from_scale(Vector3.ZERO),xf.origin)
+	if far_of[n]>=0 and dist>FAR_LOD: n=far_of[n]
 	var h:float=info[n].height
 	var s:=height_units/h
 	var placed:=Transform3D(xf.basis*Basis.from_scale(Vector3.ONE*s),xf.origin-xf.basis.y*float(info[n].floor)*s)
-	var mm:=mms[n]
-	mm.set_instance_transform(slot_of[i],placed)
-	mm.set_instance_color(slot_of[i],Color(cloth.r,cloth.g,cloth.b,skin))
 	var fr:=frames_for(anim,phase)
-	mm.set_instance_custom_data(slot_of[i],Color(fr.x,fr.y,fr.z,hair))
+	var o:=filled[n]*FLOATS
+	filled[n]+=1
+	var b:=placed.basis
+	var buf:=buffers[n]
+	buffers[n]=PackedFloat32Array() # drop the second reference so the writes below stay in place
+	buf[o]=b.x.x; buf[o+1]=b.y.x; buf[o+2]=b.z.x; buf[o+3]=placed.origin.x
+	buf[o+4]=b.x.y; buf[o+5]=b.y.y; buf[o+6]=b.z.y; buf[o+7]=placed.origin.y
+	buf[o+8]=b.x.z; buf[o+9]=b.y.z; buf[o+10]=b.z.z; buf[o+11]=placed.origin.z
+	buf[o+12]=cloth.r; buf[o+13]=cloth.g; buf[o+14]=cloth.b; buf[o+15]=skin
+	buf[o+16]=fr.x; buf[o+17]=fr.y; buf[o+18]=fr.z; buf[o+19]=hair
+	buffers[n]=buf
 	return placed
 
 # Model-space hand transform (0 right, 1 left) at a frame of a person's variant.
 func hand(i:int,frame:int,side:int) -> Transform3D:
-	var hands:Array=info[variant_of[i]].hands
+	var hands:Array=info[by_name[VARIANTS[variant_of[i]]]].hands
 	var o:=(frame*2+side)*12
 	return Transform3D(Vector3(hands[o],hands[o+4],hands[o+8]),Vector3(hands[o+1],hands[o+5],hands[o+9]),Vector3(hands[o+2],hands[o+6],hands[o+10]),Vector3(hands[o+3],hands[o+7],hands[o+11]))
 
