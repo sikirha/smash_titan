@@ -180,6 +180,7 @@ func _ensure_meshes() -> void:
 	if OS.get_environment("VILLAGE_NO_LOOK")=="1" or not look.load_assets():
 		look.queue_free()
 		look=null
+	elif OS.get_environment("VILLAGE_NO_SPRITES")!="1": look.bake_sprites()
 	var cloth:=StandardMaterial3D.new()
 	cloth.vertex_color_use_as_albedo=true
 	cloth.roughness=.95
@@ -430,6 +431,7 @@ func step(dt:float) -> void:
 	_move_crowd(dt,g,hg)
 	for i in physical: _touch_body(i,pose,speeds,hg)
 	for i in sweeping: _sweep(i,pose)
+	subdued=maxf(0.,subdued-dt)
 	_update_stars(dt)
 	_step_moods(dt,g,hg)
 	_step_defenders(dt)
@@ -1139,6 +1141,23 @@ func _melee(i:int,hg:float) -> void:
 	if j.is_empty(): return
 	hit_giant(j,Vector3(j.center)-at,ROLE_DAMAGE[role[i]],"melee")
 
+var debug_hits:=false
+# Once the giant is beaten down to its least size the guards think it done for and
+# draw back for a while, so a player is never pinned at the floor by an endless mob.
+const SUBDUED_S:=30.
+var subdued:=0.
+
+func _stand_down() -> void:
+	subdued=SUBDUED_S
+	heat=0.
+	quiet=0.
+	for i in pos.size():
+		if tier[i]==GONE or mood[i]!=FIGHT: continue
+		mood[i]=FLEE
+		mood_t[i]=rng.randf_range(10.,16.)
+	if game!=null: game.hud.say("경비병들이 쓰러진 거인을 두고 물러났어. 조용히 다시 먹고 커져.",2.6)
+var hit_log:Dictionary={}
+
 func hit_giant(j:Dictionary,dir:Vector3,amount:float,kind:String) -> void:
 	if player.eliminated() or amount<=0.: return
 	amount=minf(amount,maxf(0.,player.mass-MIN_MASS))
@@ -1146,8 +1165,10 @@ func hit_giant(j:Dictionary,dir:Vector3,amount:float,kind:String) -> void:
 	var axis:=Vector2(dir.x,dir.z)
 	axis=axis.normalized() if axis.length_squared()>.0001 else -player.facing
 	var lost:float=player.lose_mass(amount) if amount>0. else 0.
+	if debug_hits: hit_log[kind]=float(hit_log.get(kind,0.))+lost
 	player.record_joint_contact(str(j.get("id","chest")),point,dir.normalized(),.25 if kind=="melee" else .4)
 	if kind=="bolt" or kind=="boulder": player.imbalance(axis,(.35 if kind=="bolt" else .5)*sqrt(START_MASS*20./maxf(player.mass,1.)*(8. if kind=="boulder" else 1.)),str(j.get("part","torso")))
+	if player.mass<=MIN_MASS+.5 and subdued<=0.: _stand_down()
 	if lost<=0.: return
 	game.field.flesh_burst(point,-axis,lost*(2. if kind in ["bolt","boulder"] else 1.),player.size_factor*.5)
 	game.hud.add_hit_notice(player,point,lost)
@@ -1720,7 +1741,7 @@ var pull_clock:=0.
 # tools/village_bot.gd against 5 m at 10 min, 12 m 25, 20 m 40, 35 m 60, 50 m 80.
 # Bot run at share 1 reached 5 m at 4.2 min, 12 m 6.7, 20 m 9.5, 35 m 23.5, 42 m 34; the bot
 # beelines, so it aims at about 0.8x the targets (5 m 8, 12 m 20, 20 m 32, 35 m 48, 50 m 64).
-const GROWTH_BANDS:=[[0.,.5],[5.,.25],[12.,.22],[20.,.6],[30.,1.2],[40.,1.8],[60.,2.]]
+const GROWTH_BANDS:=[[0.,1.],[2.5,.6],[5.,.25],[12.,.22],[20.,.6],[30.,1.2],[40.,1.8],[60.,2.]]
 
 func growth_share() -> float:
 	var h:=height_meters()

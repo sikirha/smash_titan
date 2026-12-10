@@ -8,6 +8,7 @@ const DT:=1./60.
 var g
 var v
 var eat_clock:=0.
+var jab_clock:=0.
 var target:=Vector3.ZERO
 var retarget:=0.
 
@@ -85,6 +86,32 @@ func play(seconds:float) -> void:
 			target=pick_target()
 			retarget=1.5
 		g.aim_world=target
+		# Stomp the ground when mobbed, as a player would.
+		jab_clock-=DT
+		var foes:=0
+		var foe:=-1
+		var foe_d:=INF
+		var reach:float=v.giant_units()*1.4+1.
+		for i in v.pos.size():
+			if v.tier[i]==v.GONE or v.mood[i]!=v.FIGHT: continue
+			var d:=Vector2(v.pos[i].x,v.pos[i].z).distance_to(me)
+			if d<reach*3.: foes+=1
+			if d<reach and d<foe_d:
+				foe=i
+				foe_d=d
+		if foes>=3 and g.quake_ready(): g.try_quake()
+		# While small, a player slips away from a mob instead of standing in it.
+		if v.height_meters()<4. and foes>=2:
+			var away:=Vector2.ZERO
+			for i in v.pos.size():
+				if v.tier[i]==v.GONE or v.mood[i]!=v.FIGHT: continue
+				var off:=me-Vector2(v.pos[i].x,v.pos[i].z)
+				if off.length()<reach*3.: away+=off.normalized()
+			if away.length()>.1:
+				away=away.normalized()*v.giant_units()*12.
+				target=Vector3(me.x+away.x,0,me.y+away.y)
+				g.aim_world=target
+				retarget=2.5
 		eat_clock-=DT
 		if v.height_meters()<=v.AUTO_ABSORB_M and eat_clock<=0. and v._fruit_in_reach()>=0:
 			g.taps[KEY_3]=true
@@ -103,6 +130,7 @@ func full(minutes:float) -> void:
 	g.set_physics_process(false)
 	g.clear_input()
 	v=g.village
+	v.debug_hits=true
 	var p=g.fighters[0]
 	var marks:=[5.,12.,20.,35.,50.]
 	var t:=0.
@@ -110,7 +138,7 @@ func full(minutes:float) -> void:
 	while t<minutes*60. and not marks.is_empty():
 		await play(10.)
 		t+=10.
-		if OS.get_environment("BOT_DEBUG")=="1": print("dbg pos=%s target=%s state=%s speed=%.1f food=%d" % [str(p.global_position),str(target),p.state,p.move_speed,v._fruit_in_reach()])
+		if OS.get_environment("BOT_DEBUG")=="1": print("hits=%s " % str(v.hit_log),"dbg pos=%s target=%s state=%s speed=%.1f food=%d" % [str(p.global_position),str(target),p.state,p.move_speed,v._fruit_in_reach()])
 		if int(t)%60==0: print("BOT t=%dmin h=%.1fm mass=%.0f broken=%d trees=%d eaten=%d wall=%ds" % [int(t/60.),v.height_meters(),p.mass,v.world.broken_count,v.world.trees_taken,v.eaten,(Time.get_ticks_msec()-t0)/1000])
 		while not marks.is_empty() and v.height_meters()>=float(marks[0]):
 			print("BOT reached %.0f m at %.1f min" % [marks[0],t/60.])
