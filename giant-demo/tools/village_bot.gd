@@ -56,6 +56,15 @@ func pick_target() -> Vector3:
 				if d<best_d:
 					best_d=d
 					best=Vector3(w.tree_pos[k].x,0,w.tree_pos[k].y)
+	if best==Vector3.INF and h>5.:
+		# Nothing close: head for the nearest standing house anywhere, as a player would.
+		var w=v.world
+		for i in w.px.size():
+			if w.states[i]!=w.INTACT or w.building_mass(i)>p.mass*6.: continue
+			var d:float=Vector2(w.px[i],w.pz[i]).distance_to(me)
+			if d<best_d:
+				best_d=d
+				best=Vector3(w.px[i],0,w.pz[i])
 	if best==Vector3.INF: best=Vector3(randf_range(-600,600),0,randf_range(-600,600))
 	return best
 
@@ -166,10 +175,12 @@ func run() -> void:
 		g.clear_input()
 		v=g.village
 		set_height(h)
+		v.debug_hits=true
+		v.hit_log.clear()
 		var p=g.fighters[0]
 		var m0:float=p.mass
 		var t0:=Time.get_ticks_msec()
 		await play(seconds)
 		var share:float=v.growth_share()
-		print("BOT start=%.1fm end=%.1fm mass %.0f -> %.0f rate=%.1f/s (share %.2f, raw %.1f/s) wall=%.1fs broken=%d eaten=%d" % [h,v.height_meters(),m0,p.mass,(p.mass-m0)/seconds,share,(p.mass-m0)/seconds/maxf(.01,share),(Time.get_ticks_msec()-t0)/1000.,v.world.broken_count,v.eaten])
+		print("BOT start=%.1fm end=%.1fm mass %.0f -> %.0f rate=%.1f/s (share %.2f, raw %.1f/s) wall=%.1fs broken=%d eaten=%d" % [h,v.height_meters(),m0,p.mass,(p.mass-m0)/seconds,share,(p.mass-m0)/seconds/maxf(.01,share),(Time.get_ticks_msec()-t0)/1000.,v.world.broken_count,v.eaten]," hits ",v.hit_log)
 	quit()

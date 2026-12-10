@@ -434,6 +434,7 @@ func step(dt:float) -> void:
 	for i in physical: _touch_body(i,pose,speeds,hg)
 	for i in sweeping: _sweep(i,pose)
 	subdued=maxf(0.,subdued-dt)
+	_restock_fruit(dt,g)
 	_update_stars(dt)
 	_step_moods(dt,g,hg)
 	_step_defenders(dt)
@@ -1558,6 +1559,25 @@ func _tree_food(at:Vector2,label:String,tree:int) -> Dictionary:
 
 const FRUIT_COLORS:=[Color("c0392b"),Color("d9a02b"),Color("b8321f"),Color("8db34a"),Color("e0662a")]
 
+# Stalls restock and fruit trees bear again while the giant is away, so a small giant
+# knocked back down is never left with nothing to eat.
+const RESTOCK_S:=40.
+var restock_clock:=0.
+
+func _restock_fruit(dt:float,g:Vector2) -> void:
+	restock_clock+=dt
+	if restock_clock<RESTOCK_S/8.: return
+	restock_clock=0.
+	var changed:=false
+	for f in fruit:
+		if f.get("taken",false): continue
+		var full:=6 if f.stall else 4
+		if int(f.left)>=full or Vector2(f.pos.x,f.pos.z).distance_to(g)<giant_units()*6.+m(15.): continue
+		if rng.randf()<1./8.:
+			f.left=int(f.left)+1
+			changed=true
+	if changed: _draw_fruit()
+
 func _draw_fruit() -> void:
 	var balls:Array[Vector3]=[]
 	for f in fruit:
@@ -1741,9 +1761,10 @@ var pull_clock:=0.
 # Multiplier on everything the giant takes in, by height. The village alone does not
 # hold enough for 50 m at the base rate, and later stages should not drag: tuned with
 # tools/village_bot.gd against 5 m at 10 min, 12 m 25, 20 m 40, 35 m 60, 50 m 80.
-# Bot run at share 1 reached 5 m at 4.2 min, 12 m 6.7, 20 m 9.5, 35 m 23.5, 42 m 34; the bot
-# beelines, so it aims at about 0.8x the targets (5 m 8, 12 m 20, 20 m 32, 35 m 48, 50 m 64).
-const GROWTH_BANDS:=[[0.,1.],[2.5,.6],[5.,.25],[12.,.22],[20.,.6],[30.,1.2],[40.,1.8],[60.,2.]]
+# Third bot pass (guards stand down at the floor, bot seeks far houses): 5 m 9.7-11.2 min,
+# 12 m 22.5-23, 20 m 28-29, 35 m 43-44 with the old 12 m+ shares; those are scaled by the
+# segment-time ratios below (trees make 12-20 m far too fast).
+const GROWTH_BANDS:=[[0.,1.],[2.5,.8],[5.,.5],[12.,.3],[13.,.13],[20.,.45],[30.,.95],[40.,1.45],[60.,1.8]]
 
 func growth_share() -> float:
 	var h:=height_meters()
