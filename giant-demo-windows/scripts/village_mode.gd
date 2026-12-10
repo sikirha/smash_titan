@@ -27,6 +27,20 @@ const WALK:=1.3/UNIT_M
 const RUN:=4.2/UNIT_M
 const RADIUS:=.22/UNIT_M
 const CROWD_STEPS:=[500,1000,2000]
+const MAX_DEFENDERS:=90
+# Roles and moods for the crowd's reactions.
+const VILLAGER:=0
+const GUARD:=1
+const SPEAR:=2
+const ARCHER:=3
+const KNIGHT:=4
+const CALM:=0
+const ALERT:=1
+const FLEE:=2
+const FIGHT:=3
+const COWER:=4
+const REFUGE:=5
+const HELD:=6
 const LIMBS:=["left_hand","right_hand","left_forearm","right_forearm","left_foot","right_foot","left_shin","right_shin"]
 
 var game
@@ -47,6 +61,16 @@ var tier:=PackedByteArray()
 var down:=PackedFloat32Array()
 var think:=PackedFloat32Array()
 var turn_sign:=PackedFloat32Array()
+var role:=PackedByteArray()
+var mood:=PackedByteArray()
+var mood_t:=PackedFloat32Array()
+var next_mood:=PackedByteArray()
+var courage:=PackedFloat32Array()
+var cool:=PackedFloat32Array()
+var villagers:=0
+var sheltered:=0
+var eaten:=0
+var defenders_down:=0
 var bodies:Array=[]
 var physical:PackedInt32Array=PackedInt32Array()
 var sweeping:PackedInt32Array=PackedInt32Array()
@@ -80,6 +104,8 @@ func begin(owner_game,village_world,player_fighter) -> void:
 	rng.seed=20261210
 	_ensure_meshes()
 	_spawn_people(crowd_size)
+	_plant_fruit()
+	if not world.building_fell.is_connected(_on_building_fell): world.building_fell.connect(_on_building_fell)
 	world.update_live(player.global_position,live_radius())
 
 func clear() -> void:
@@ -87,6 +113,8 @@ func clear() -> void:
 		if bodies[i]!=null: _release_body(i)
 	pos.clear(); vel.clear(); goal.clear(); tall.clear(); kg.clear(); tier.clear()
 	down.clear(); think.clear(); turn_sign.clear(); bodies.clear()
+	role.clear(); mood.clear(); mood_t.clear(); next_mood.clear(); courage.clear(); cool.clear()
+	_clear_threats()
 	physical.clear(); sweeping.clear()
 	previous_joints.clear()
 	swept=0
@@ -142,13 +170,15 @@ func _ensure_meshes() -> void:
 		add_child(node)
 
 func _spawn_people(n:int) -> void:
+	villagers=n
+	var total:=n+MAX_DEFENDERS
 	mm_body.instance_count=0
 	mm_head.instance_count=0
-	mm_body.instance_count=n
-	mm_head.instance_count=n
+	mm_body.instance_count=total
+	mm_head.instance_count=total
 	var clothes:=[Color("7a5a3c"),Color("5f6b3a"),Color("8c3b2e"),Color("3f5670"),Color("b89a62"),Color("6b4a6e"),Color("d8ccb0"),Color("4a4a42")]
 	var skins:=[Color("e2b896"),Color("c99a72"),Color("a87652"),Color("eac3a6")]
-	for i in n:
+	for i in total:
 		var at:=_free_spot()
 		pos.append(Vector3(at.x,0.,at.y))
 		vel.append(Vector3.ZERO)
@@ -156,14 +186,22 @@ func _spawn_people(n:int) -> void:
 		var metres:=rng.randf_range(1.55,1.85)
 		tall.append(metres/UNIT_M)
 		kg.append(70.*pow(metres/1.75,3.))
-		tier.append(DRAWN)
+		tier.append(DRAWN if i<n else GONE)
 		down.append(0.)
 		think.append(rng.randf_range(0.,4.))
 		turn_sign.append(1. if rng.randf()<.5 else -1.)
 		bodies.append(null)
+		role.append(VILLAGER)
+		mood.append(CALM)
+		mood_t.append(0.)
+		next_mood.append(CALM)
+		courage.append(pow(rng.randf(),1.6))
+		cool.append(rng.randf_range(0.,1.5))
 		mm_body.set_instance_color(i,clothes[rng.randi()%clothes.size()])
 		mm_head.set_instance_color(i,skins[rng.randi()%skins.size()])
-	counts=[n,0,0,0,0]
+		if i>=n: _hide(i)
+	counts=[n,0,0,0,total-n]
+
 
 func _free_spot() -> Vector2:
 	for attempt in 60:
@@ -223,6 +261,7 @@ func _assign_tiers() -> void:
 		elif ratio>=6. and d<sweep_r: want=SWEEP
 		# A tumbling body finishes its fall before it changes tier.
 		if down[i]>0. and now>=CAPSULE: want=now
+		if mood[i]==HELD: want=DRAWN
 		if want==BODY: bodies_left-=1
 		elif want==CAPSULE: capsules_left-=1
 		if want!=now: _set_tier(i,want)
@@ -312,6 +351,9 @@ func step(dt:float) -> void:
 	frame+=1
 	world.heft_reference=player.mass
 	world.collider_floor=.85*player.size_factor
+	world.giant_height_m=height_meters()
+	var cam:Camera3D=game.camera
+	world.set_cutaway(player.global_position+Vector3.UP*giant_units()*.5,cam.global_basis.z,giant_units()*.9+3. if height_meters()<10. else 0.)
 	world.update_live(player.global_position,live_radius())
 	tier_clock-=dt
 	if tier_clock<=0.:
@@ -328,9 +370,16 @@ func step(dt:float) -> void:
 	_move_crowd(dt,g,hg)
 	for i in physical: _touch_body(i,pose,speeds,hg)
 	for i in sweeping: _sweep(i,pose)
+	_update_stars(dt)
+	_step_moods(dt,g,hg)
+	_step_defenders(dt)
+	_step_missiles(dt,pose)
+	_step_ballistae(dt,pose)
+	_step_meals(dt)
 	_draw_crowd()
 	step_ms=lerpf(step_ms,(Time.get_ticks_usec()-started)/1000.,.1)
 	if bench_stage>=0: _step_bench(dt)
+	if shot_dir!="": _step_shots(dt)
 
 func _process(dt:float) -> void:
 	if active: frame_ms=lerpf(frame_ms,dt*1000.,.05)
@@ -338,8 +387,30 @@ func _process(dt:float) -> void:
 func _desire(i:int,here:Vector2,g:Vector2,hg:float) -> Vector2:
 	var away:=here-g
 	var d:=away.length()
-	if hg/tall[i]>1.5 and d<5.*hg+8.:
-		return (away/maxf(d,.01))*RUN
+	var ratio:=hg/tall[i]
+	var m:=int(mood[i])
+	if m==CALM and ratio>1.5 and d<5.*hg+8.:
+		# Something that big walking up the lane is alarming on its own.
+		_alert(i,d)
+		m=int(mood[i])
+	match m:
+		ALERT, COWER, HELD:
+			return Vector2.ZERO
+		FLEE:
+			var out:=away/maxf(d,.01)
+			return out.rotated(sin(clock*1.3+i)*.35)*RUN
+		REFUGE:
+			var gate:Vector2=world.CASTLE+Vector2(0,world.CASTLE_HALF+6.)
+			var inside:Vector2=world.CASTLE
+			var to:=(gate if here.distance_to(inside)>world.CASTLE_HALF+4. and absf(here.x-gate.x)>4. else inside)-here
+			if to.length()<6.:
+				sheltered+=1
+				_hide(i)
+				tier[i]=GONE
+				return Vector2.ZERO
+			return to.normalized()*RUN
+		FIGHT:
+			return _fight_move(i,here,g,hg,away,d)
 	var to:=goal[i]-here
 	think[i]-=1.
 	if to.length()<2. or think[i]<=0.:
@@ -370,6 +441,7 @@ func _move_crowd(dt:float,g:Vector2,hg:float) -> void:
 		if far and i%4!=slice: continue
 		var step_dt:=dt*(4. if far else 1.)
 		down[i]=maxf(0.,down[i]-step_dt)
+		if mood[i]==HELD: continue
 		if t>=CAPSULE:
 			var b:RigidBody3D=bodies[i]
 			if b==null: continue
@@ -442,6 +514,10 @@ func _touch_body(i:int,pose:Array[Dictionary],speeds:Dictionary,hg:float) -> voi
 		if closing*ratio>6.:
 			lv.y=maxf(lv.y,closing*.35)
 			down[i]=rng.randf_range(1.4,2.6)
+			if role[i]==VILLAGER:
+				mood[i]=FLEE
+				mood_t[i]=rng.randf_range(8.,14.)
+			raise_heat(1.5,p,18.)
 			if b.get_meta("full",false):
 				_lock(b,false)
 				b.angular_velocity=flat.cross(Vector3.UP)*-closing*.6
@@ -458,15 +534,21 @@ func _sweep(i:int,pose:Array[Dictionary]) -> void:
 			_remove(i,true)
 			return
 
+func _hide(i:int) -> void:
+	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(pos[i].x,-5,pos[i].z))
+	mm_body.set_instance_transform(i,gone)
+	mm_head.set_instance_transform(i,gone)
+
 func _remove(i:int,collected:bool) -> void:
 	if bodies[i]!=null: _release_body(i)
 	tier[i]=GONE
-	if collected:
+	if role[i]!=VILLAGER: defenders_down+=1
+	elif collected:
 		swept+=1
 		swept_kg+=kg[i]
 	else: crushed+=1
-	mm_body.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(pos[i].x,-5,pos[i].z)))
-	mm_head.set_instance_transform(i,Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(pos[i].x,-5,pos[i].z)))
+	_hide(i)
+	raise_heat(5.,Vector3(pos[i].x,0,pos[i].z),30.)
 
 func _draw_crowd() -> void:
 	var w:=RADIUS*2.
@@ -483,6 +565,12 @@ func _draw_crowd() -> void:
 		elif down[i]>0. and origin.y<=0.:
 			# A fallen walker lies flat until it gets up.
 			frame_basis=Basis(Vector3.RIGHT,PI*.5)
+		elif mood[i]==COWER:
+			# Crouched, arms over the head.
+			frame_basis=Basis.from_scale(Vector3(1.15,.55,1.15))
+		elif mood[i]==HELD:
+			# Kicking in the giant's grip.
+			frame_basis=Basis(Vector3.FORWARD,sin(clock*14.+i)*.5)
 		else:
 			var speed:=Vector2(vel[i].x,vel[i].z).length()
 			if speed>.3: origin.y+=absf(sin(clock*speed*1.6+i))*h*.025
@@ -492,8 +580,11 @@ func _draw_crowd() -> void:
 # --- HUD -------------------------------------------------------------------------
 
 func status_line() -> String:
-	var alive:int=pos.size()-int(counts[GONE])
-	return "마을 사람 %d/%d · 쓸어 담음 %d명 (%s kg) · 밟힘 %d명" % [alive,pos.size(),swept,str(roundi(swept_kg)),crushed]
+	var alive:=0
+	for i in villagers:
+		if tier[i]!=GONE: alive+=1
+	var star_text:="★".repeat(stars)+"☆".repeat(5-stars)
+	return "경계 %s · 마을 사람 %d/%d (성 대피 %d) · 먹음 %d · 밟힘 %d · 쓸어 담음 %d · 쓰러진 수비병 %d" % [star_text,alive,villagers,sheltered,eaten,crushed,swept,defenders_down]
 
 func village_line() -> String:
 	return "무너진 건물 %d / %d채" % [world.broken_count,world.building_count]
@@ -573,3 +664,562 @@ func _bench_log(line:String) -> void:
 	file.seek_end()
 	file.store_line(line)
 	file.close()
+
+# --- Screenshots (VILLAGE_SHOT_DIR=...): one picture per detail level, then quit. ---
+
+var shot_dir:=""
+var shot_stage:=0
+var shot_clock:=0.
+const SHOT_MASSES:=[100.,1860.,18300.]
+
+func begin_shots(dir:String) -> void:
+	shot_dir=dir
+	shot_stage=0
+	shot_clock=0.
+	player.mass=SHOT_MASSES[0]
+	player.refresh_size()
+
+func _step_shots(dt:float) -> void:
+	shot_clock+=dt
+	if shot_clock<3.: return
+	var image:=get_viewport().get_texture().get_image()
+	image.save_png(shot_dir.path_join("village-%d.png" % shot_stage))
+	shot_stage+=1
+	shot_clock=0.
+	if shot_stage>=SHOT_MASSES.size():
+		get_tree().quit()
+		return
+	player.mass=SHOT_MASSES[shot_stage]
+	player.refresh_size()
+
+# =====================================================================================
+# Reactions (GTA-style), alarm stars, defenders, fruit and eating
+# =====================================================================================
+# Every violent act raises "heat" at a point. People who see or hear it turn to look,
+# then run, cower, fight back or make for the castle according to their courage and
+# how big the giant is. A fleeing person may scream, which alarms people around them,
+# so panic spreads street by street. Heat sets the alarm stars; the stars (and the
+# giant's own size) call out defenders: guards, then spears and archers, knights,
+# and ballistae once the giant is tall. Quiet time lets the heat fall back.
+
+const STAR_HEAT:=[6.,22.,45.,70.,90.]
+const STAR_SAYS:=["","경계 1단계 · 주민들이 비명을 지르며 흩어져","경계 2단계 · 경비병이 칼을 들고 달려와","경계 3단계 · 창병과 궁수가 나왔어","경계 4단계 · 성에서 기사단이 출격했어","경계 5단계 · 성문을 닫고 쇠뇌로 쏜다. 주민은 성으로 대피 중"]
+const ROLE_COLORS:=[Color(), Color("8c2f2a"), Color("6f5a3a"), Color("3f6b3a"), Color("b8bcc2")]
+const ROLE_SPEED:=[1., 1.05, 1., 1., 1.45]
+# Mass taken from the giant per blow, in game mass (100 = the 1.8 m start).
+const ROLE_DAMAGE:=[.35, 1.6, 2.4, 0., 3.5]
+const ARROW_DAMAGE:=.7
+const BOLT_DAMAGE:=180.
+const FRUIT_GAIN:=6.
+const PERSON_GAIN_SHARE:=.6
+const EDIBLE_SHARE:=.07
+const MIN_MASS:=70.
+
+var heat:=0.
+var stars:=0
+var quiet:=0.
+var scream_budget:=0.
+var spawn_clock:=0.
+var arrows:Array[Dictionary]=[]
+var ballistae:Array[Dictionary]=[]
+var fruit:Array[Dictionary]=[]
+var meals:Array[Dictionary]=[]
+var mm_arrow:MultiMesh
+var mm_fruit:MultiMesh
+var mm_tree:MultiMesh
+var mm_crown:MultiMesh
+var scream_stream:AudioStreamWAV
+var voices:Array[AudioStreamPlayer3D]=[]
+var voice_at:=0
+var building_hooked:=false
+
+func _clear_threats() -> void:
+	heat=0.
+	stars=0
+	quiet=0.
+	sheltered=0
+	eaten=0
+	defenders_down=0
+	spawn_clock=0.
+	arrows.clear()
+	for b in ballistae: if is_instance_valid(b.node): b.node.queue_free()
+	ballistae.clear()
+	fruit.clear()
+	meals.clear()
+	if mm_arrow!=null: mm_arrow.instance_count=0
+
+# --- Heat and alarm --------------------------------------------------------------
+
+func raise_heat(amount:float,at:Vector3,radius:float) -> void:
+	heat=minf(100.,heat+amount)
+	quiet=0.
+	alarm_at(Vector2(at.x,at.z),radius,true)
+
+func _size_floor() -> int:
+	return clampi(floori((height_meters()-2.)/4.),0,4)
+
+func _update_stars(dt:float) -> void:
+	quiet+=dt
+	if quiet>12.: heat=maxf(0.,heat-dt*(3. if quiet<30. else 6.))
+	var from_heat:=0
+	for s in STAR_HEAT.size():
+		if heat>=STAR_HEAT[s]: from_heat=s+1
+	var now:=maxi(from_heat,_size_floor() if heat>0. or height_meters()>6. else 0)
+	if now>stars and game!=null: game.hud.say(STAR_SAYS[now],2.6)
+	stars=now
+
+# People within the radius notice: those with a clear view react after a beat.
+func alarm_at(at:Vector2,radius:float,violent:bool) -> void:
+	var r2:=radius*radius
+	for i in villagers:
+		if tier[i]==GONE or mood[i] in [HELD,REFUGE]: continue
+		var d2:=Vector2(pos[i].x-at.x,pos[i].z-at.y).length_squared()
+		if d2>r2: continue
+		if mood[i]==CALM or (violent and mood[i]==ALERT): _alert(i,sqrt(d2))
+
+func _alert(i:int,distance:float) -> void:
+	var ratio:=giant_units()/tall[i]
+	mood[i]=ALERT
+	# Sound and sight take a moment to turn into action.
+	mood_t[i]=.25+distance/60.+rng.randf()*.35
+	var brave:=courage[i]
+	if ratio<1.7 and brave>.62: next_mood[i]=FIGHT
+	elif brave<.12: next_mood[i]=COWER
+	elif stars>=5 or (ratio>4. and rng.randf()<.35): next_mood[i]=REFUGE
+	else: next_mood[i]=FLEE
+
+func _step_moods(dt:float,g:Vector2,hg:float) -> void:
+	scream_budget=minf(6.,scream_budget+dt*5.)
+	for i in pos.size():
+		if tier[i]==GONE: continue
+		if role[i]!=VILLAGER:
+			cool[i]=maxf(0.,cool[i]-dt)
+			continue
+		var m:=int(mood[i])
+		if m==CALM or m==HELD: continue
+		mood_t[i]-=dt
+		if m==ALERT:
+			if mood_t[i]>0.: continue
+			mood[i]=next_mood[i]
+			mood_t[i]=rng.randf_range(8.,16.) if mood[i]!=COWER else rng.randf_range(4.,9.)
+			if mood[i] in [FLEE,COWER,REFUGE] and scream_budget>=1. and rng.randf()<.45:
+				scream_budget-=1.
+				_scream(pos[i])
+				alarm_at(Vector2(pos[i].x,pos[i].z),22.,false)
+			continue
+		cool[i]=maxf(0.,cool[i]-dt)
+		if mood_t[i]>0.: continue
+		var d:=Vector2(pos[i].x-g.x,pos[i].z-g.y).length()
+		var near:=d<4.*hg+30.
+		if m==FIGHT and hg/tall[i]>2.2: mood[i]=FLEE
+		elif m==COWER: mood[i]=FLEE if near else CALM
+		elif near and stars>0: mood_t[i]=rng.randf_range(5.,10.)
+		else:
+			mood[i]=CALM
+			think[i]=0.
+
+# --- Fighting back ---------------------------------------------------------------
+
+func _reach(i:int,hg:float) -> float:
+	return player.radius()+RADIUS+(1.9 if role[i]==SPEAR else 1.1)+hg*.05
+
+func _fight_move(i:int,here:Vector2,g:Vector2,hg:float,away:Vector2,d:float) -> Vector2:
+	var speed:float=RUN*ROLE_SPEED[role[i]]
+	if role[i]==ARCHER:
+		# Keep a shooting distance and loose when ready.
+		var want_d:=maxf(22.,2.2*hg)
+		if cool[i]<=0. and d<want_d*2.2: _shoot(i,hg)
+		if d<want_d*.8: return away/maxf(d,.01)*speed
+		if d>want_d*1.3: return -away/maxf(d,.01)*speed*.8
+		return Vector2.ZERO
+	var reach:=_reach(i,hg)
+	if d>reach: return -away/maxf(d,.01)*speed
+	if cool[i]<=0.: _melee(i,hg)
+	return Vector2.ZERO
+
+func _nearest_joint(at:Vector3,legs_only:bool) -> Dictionary:
+	var best:Dictionary={}
+	var best_d:=INF
+	for j in Duel.contact_pose(player):
+		if legs_only and str(j.part)!="legs": continue
+		var d:=Vector3(j.center).distance_squared_to(at)
+		if d<best_d:
+			best_d=d
+			best=j
+	return best
+
+func _melee(i:int,hg:float) -> void:
+	cool[i]=rng.randf_range(1.,1.6)*(1.4 if role[i]==VILLAGER else 1.)
+	var at:=pos[i]+Vector3.UP*tall[i]*.6
+	var j:=_nearest_joint(at,hg/tall[i]>2.)
+	if j.is_empty(): return
+	hit_giant(j,Vector3(j.center)-at,ROLE_DAMAGE[role[i]],"melee")
+
+func hit_giant(j:Dictionary,dir:Vector3,amount:float,kind:String) -> void:
+	if player.eliminated() or amount<=0.: return
+	amount=minf(amount,maxf(0.,player.mass-MIN_MASS))
+	var point:Vector3=j.get("center",player.global_position)
+	var axis:=Vector2(dir.x,dir.z)
+	axis=axis.normalized() if axis.length_squared()>.0001 else -player.facing
+	var lost:float=player.lose_mass(amount) if amount>0. else 0.
+	player.record_joint_contact(str(j.get("id","chest")),point,dir.normalized(),.25 if kind=="melee" else .4)
+	if kind=="bolt": player.imbalance(axis,.35*sqrt(START_MASS*20./maxf(player.mass,1.)),str(j.get("part","torso")))
+	if lost<=0.: return
+	game.field.flesh_burst(point,-axis,lost*(2. if kind=="bolt" else 1.),player.size_factor*.5)
+	game.hud.add_hit_notice(player,point,lost)
+
+# --- Arrows and bolts ------------------------------------------------------------
+
+func _missile_meshes() -> void:
+	if mm_arrow!=null: return
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	var box:=BoxMesh.new()
+	box.size=Vector3.ONE
+	box.material=mat
+	mm_arrow=MultiMesh.new()
+	mm_arrow.transform_format=MultiMesh.TRANSFORM_3D
+	mm_arrow.use_colors=true
+	mm_arrow.mesh=box
+	var node:=MultiMeshInstance3D.new()
+	node.multimesh=mm_arrow
+	add_child(node)
+
+func _shoot(i:int,hg:float) -> void:
+	cool[i]=rng.randf_range(2.2,3.4)
+	var from:=pos[i]+Vector3.UP*tall[i]*.85
+	var j:=_nearest_joint(player.global_position+Vector3.UP*hg*.6,false)
+	if j.is_empty(): return
+	_launch(from,Vector3(j.center)+Vector3(rng.randf_range(-1,1),rng.randf_range(-1,1),rng.randf_range(-1,1))*hg*.04,55./UNIT_M,ARROW_DAMAGE,"arrow")
+
+func _launch(from:Vector3,to:Vector3,speed:float,damage:float,kind:String) -> void:
+	var g:=9.8/UNIT_M
+	var flat:=Vector2(to.x-from.x,to.z-from.z)
+	var t:=flat.length()/speed
+	var v:=Vector3(flat.x/maxf(t,.01),(to.y-from.y+.5*g*t*t)/maxf(t,.01),flat.y/maxf(t,.01))
+	arrows.append({"pos":from,"vel":v,"damage":damage,"kind":kind,"age":0.})
+
+func _step_missiles(dt:float,pose:Array[Dictionary]) -> void:
+	_missile_meshes()
+	var g:=9.8/UNIT_M
+	for n in range(arrows.size()-1,-1,-1):
+		var a:Dictionary=arrows[n]
+		a.age=float(a.age)+dt
+		var v:Vector3=a.vel
+		v.y-=g*dt
+		var p:Vector3=a.pos
+		var next:=p+v*dt
+		var hit:={}
+		for j in pose:
+			var r:=float(j.radius)
+			var c:Vector3=j.center
+			var seg:=next-p
+			var u:=clampf((c-p).dot(seg)/maxf(seg.length_squared(),.0001),0.,1.)
+			if (p+seg*u).distance_squared_to(c)<r*r:
+				hit=j
+				break
+		a.vel=v
+		a.pos=next
+		if not hit.is_empty():
+			hit_giant(hit,v,float(a.damage),str(a.kind))
+			arrows.remove_at(n)
+		elif next.y<0. or a.age>6.:
+			arrows.remove_at(n)
+	mm_arrow.instance_count=arrows.size()
+	for n in arrows.size():
+		var a:Dictionary=arrows[n]
+		var v:Vector3=a.vel
+		var bolt:bool=a.kind=="bolt"
+		var length:=(2.2 if bolt else .8)/UNIT_M
+		var width:=(.12 if bolt else .03)/UNIT_M
+		var look:=Basis.looking_at(v.normalized(),Vector3.UP if absf(v.normalized().y)<.98 else Vector3.RIGHT)
+		mm_arrow.set_instance_transform(n,Transform3D(look*Basis.from_scale(Vector3(width,width,length)),a.pos))
+		mm_arrow.set_instance_color(n,Color("4a3622") if bolt else Color("6b5235"))
+
+# --- Defenders -------------------------------------------------------------------
+
+func _wanted_defenders() -> Dictionary:
+	var scale:=1.+height_meters()/10.
+	var want:={GUARD:0,SPEAR:0,ARCHER:0,KNIGHT:0}
+	if stars>=2: want[GUARD]=roundi(4*scale)
+	if stars>=3:
+		want[SPEAR]=roundi(5*scale)
+		want[ARCHER]=roundi(6*scale)
+	if stars>=4: want[KNIGHT]=roundi(5*scale)
+	if stars>=5:
+		want[ARCHER]=roundi(12*scale)
+		want[SPEAR]=roundi(8*scale)
+	return want
+
+func _step_defenders(dt:float) -> void:
+	spawn_clock-=dt
+	if spawn_clock>0.: return
+	spawn_clock=.35
+	var have:={GUARD:0,SPEAR:0,ARCHER:0,KNIGHT:0}
+	var free:=-1
+	for i in range(villagers,pos.size()):
+		if tier[i]==GONE:
+			if free<0: free=i
+		else: have[int(role[i])]+=1
+	if free<0: return
+	var want:=_wanted_defenders()
+	for r in [GUARD,SPEAR,ARCHER,KNIGHT]:
+		if have[r]<want[r]:
+			_spawn_defender(free,r)
+			break
+	var bolts:=0 if height_meters()<9. or stars<4 else (1 if stars==4 else 3)
+	if ballistae.size()<bolts: _spawn_ballista()
+
+func _spawn_point() -> Vector2:
+	var gate:Vector2=world.CASTLE+Vector2(rng.randf_range(-6,6),world.CASTLE_HALF+8.)
+	if rng.randf()<.5: return gate
+	# Watch posts at the edge of town.
+	var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*(float(world.CORE)-10.)
+	for attempt in 10:
+		if not world.blocked(at.x,at.y): return at
+		at=at.move_toward(Vector2.ZERO,8.)
+	return gate
+
+func _spawn_defender(i:int,r:int) -> void:
+	var at:=_spawn_point()
+	pos[i]=Vector3(at.x,0,at.y)
+	vel[i]=Vector3.ZERO
+	role[i]=r
+	mood[i]=FIGHT
+	mood_t[i]=9999.
+	down[i]=0.
+	cool[i]=rng.randf_range(.5,1.5)
+	var metres:=rng.randf_range(1.68,1.88)
+	tall[i]=metres/UNIT_M
+	kg[i]=(95. if r==KNIGHT else 80.)*pow(metres/1.75,3.)
+	tier[i]=DRAWN
+	mm_body.set_instance_color(i,ROLE_COLORS[r])
+	mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
+
+func _ballista_mesh() -> Node3D:
+	var root:=Node3D.new()
+	var wood:=StandardMaterial3D.new()
+	wood.albedo_color=Color("6b4a2e")
+	for spec in [[Vector3(2.,.4,3.2),Vector3(0,.6,0)],[Vector3(3.6,.25,.3),Vector3(0,1.2,.9)],[Vector3(.3,.3,3.4),Vector3(0,1.05,0)],[Vector3(.25,1.,.25),Vector3(-.8,.5,1.2)],[Vector3(.25,1.,.25),Vector3(.8,.5,1.2)]]:
+		var part:=MeshInstance3D.new()
+		var box:=BoxMesh.new()
+		box.size=spec[0]/UNIT_M
+		box.material=wood
+		part.mesh=box
+		part.position=spec[1]/UNIT_M
+		root.add_child(part)
+	add_child(root)
+	return root
+
+func _spawn_ballista() -> void:
+	var g:Vector2=player.planar_position()
+	var at:Vector2=g+Vector2.RIGHT.rotated(rng.randf()*TAU)*maxf(60.,4.*giant_units())
+	for attempt in 12:
+		if not world.blocked(at.x,at.y): break
+		at=at.move_toward(g,6.)
+	var node:=_ballista_mesh()
+	node.position=Vector3(at.x,0,at.y)
+	ballistae.append({"node":node,"pos":at,"cool":rng.randf_range(2.,4.)})
+
+func _step_ballistae(dt:float,pose:Array[Dictionary]) -> void:
+	var g:Vector2=player.planar_position()
+	for n in range(ballistae.size()-1,-1,-1):
+		var b:Dictionary=ballistae[n]
+		var node:Node3D=b.node
+		var at:Vector2=b.pos
+		var to:=g-at
+		node.rotation.y=atan2(to.x,to.y)
+		# A foot or hand on it smashes it.
+		var hit:=false
+		for j in pose:
+			if Vector2(j.center.x-at.x,j.center.z-at.y).length()<float(j.radius)+2./UNIT_M and float(j.center.y)<float(j.radius)+2./UNIT_M:
+				hit=true
+				break
+		if hit:
+			node.queue_free()
+			ballistae.remove_at(n)
+			raise_heat(4.,Vector3(at.x,0,at.y),30.)
+			continue
+		b.cool=float(b.cool)-dt
+		if b.cool<=0. and to.length()<10.*giant_units()+80.:
+			b.cool=rng.randf_range(5.,7.)
+			var j:=_nearest_joint(player.global_position+Vector3.UP*giant_units()*.55,false)
+			if not j.is_empty(): _launch(node.position+Vector3.UP*1.2/UNIT_M,j.center,75./UNIT_M,BOLT_DAMAGE,"bolt")
+
+# --- Fruit -------------------------------------------------------------------------
+# Market stalls and orchard trees outside the walls hold a few handfuls each.
+
+func _plant_fruit() -> void:
+	if mm_fruit==null:
+		var mat:=StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo=true
+		mat.roughness=.7
+		var ball:=SphereMesh.new()
+		ball.radius=.5
+		ball.height=1.
+		ball.radial_segments=8
+		ball.rings=4
+		ball.material=mat
+		var trunk:=CylinderMesh.new()
+		trunk.top_radius=.5
+		trunk.bottom_radius=.5
+		trunk.height=1.
+		trunk.radial_segments=6
+		trunk.material=mat
+		var made:=[]
+		for mesh in [ball,trunk,ball]:
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_colors=true
+			mm.mesh=mesh
+			var node:=MultiMeshInstance3D.new()
+			node.multimesh=mm
+			add_child(node)
+			made.append(mm)
+		mm_fruit=made[0]
+		mm_tree=made[1]
+		mm_crown=made[2]
+	fruit.clear()
+	var square:Vector2=world.SQUARE
+	for s in 10:
+		var a:=TAU*s/10.
+		var at:Vector2=square+Vector2.RIGHT.rotated(a)*24.+Vector2(rng.randf_range(-2,2),rng.randf_range(-2,2))
+		fruit.append({"pos":Vector3(at.x,1.0/UNIT_M,at.y),"left":4,"stall":true})
+	var trees:Array=[]
+	for t in 48:
+		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.VILLAGE_HALF)-20.)
+		if world.blocked(at.x,at.y) or world.in_castle(at.x,at.y,20.): continue
+		trees.append(at)
+		fruit.append({"pos":Vector3(at.x,4.2/UNIT_M,at.y),"left":3,"stall":false})
+	mm_tree.instance_count=trees.size()
+	mm_crown.instance_count=trees.size()
+	for n in trees.size():
+		var at:Vector2=trees[n]
+		mm_tree.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(.35,3.,.35)/UNIT_M),Vector3(at.x,1.5/UNIT_M,at.y)))
+		mm_tree.set_instance_color(n,Color("5a4128"))
+		mm_crown.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3(4.,3.2,4.)/UNIT_M),Vector3(at.x,4.4/UNIT_M,at.y)))
+		mm_crown.set_instance_color(n,Color("4f7a3a"))
+	_draw_fruit()
+
+func _draw_fruit() -> void:
+	var balls:=[]
+	for f in fruit:
+		for k in int(f.left):
+			var spread:=(.35 if f.stall else 1.4)/UNIT_M
+			var p:Vector3=f.pos+Vector3(sin(k*2.4)*spread,(.1+.05*k)/UNIT_M if f.stall else -sin(k*1.7)*spread*.6,cos(k*2.4)*spread)
+			balls.append(p)
+	mm_fruit.instance_count=balls.size()
+	for n in balls.size():
+		mm_fruit.set_instance_transform(n,Transform3D(Basis.from_scale(Vector3.ONE*.22/UNIT_M),balls[n]))
+		mm_fruit.set_instance_color(n,[Color("c0392b"),Color("e6a723"),Color("d35400"),Color("7fae3a")][n%4])
+
+# --- Eating (key 3 with empty hands) -----------------------------------------------
+
+func _mouth() -> Vector3:
+	var rig=player.get_meta("joint_rig") if player.has_meta("joint_rig") else null
+	if rig!=null and rig.has_method("mouth_point"): return rig.mouth_point()
+	return player.global_position+Vector3.UP*giant_units()*.9
+
+func try_eat() -> bool:
+	if not meals.is_empty(): return true
+	var hg:=giant_units()
+	var me:Vector3=player.global_position
+	var reach:float=2.6*player.size_factor+1.5
+	# Fruit first: a handful from the nearest stall or tree in reach.
+	var best:=-1
+	var best_d:=INF
+	for n in fruit.size():
+		if int(fruit[n].left)<=0: continue
+		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
+		if d<reach+(2.5/UNIT_M if not fruit[n].stall else 0.) and d<best_d:
+			best=n
+			best_d=d
+	if best>=0:
+		var f:Dictionary=fruit[best]
+		f.left=int(f.left)-1
+		_draw_fruit()
+		player.gain_mass(FRUIT_GAIN,true)
+		game.swallowed_food(_mouth(),player)
+		if f.stall: raise_heat(2.5,f.pos,24.)
+		return true
+	# Then a person small enough to swallow whole.
+	var pick:=-1
+	best_d=INF
+	for i in pos.size():
+		if tier[i]==GONE or mood[i]==HELD: continue
+		if kg[i]*100./70.>player.mass*EDIBLE_SHARE: continue
+		var d:=Vector2(pos[i].x-me.x,pos[i].z-me.z).length()
+		if d<reach and d<best_d:
+			pick=i
+			best_d=d
+	if pick<0:
+		game.hud.say("손 닿는 곳에 먹을 게 없어." if player.mass*EDIBLE_SHARE>=100. else "손 닿는 곳에 과일이 없어. 사람은 더 커야 먹을 수 있어.",1.4)
+		return false
+	if bodies[pick]!=null: _release_body(pick)
+	tier[pick]=DRAWN
+	mood[pick]=HELD
+	meals.append({"i":pick,"t":0.,"from":pos[pick]})
+	raise_heat(8.,pos[pick],40.)
+	_scream(pos[pick])
+	return true
+
+func _step_meals(dt:float) -> void:
+	for n in range(meals.size()-1,-1,-1):
+		var meal:Dictionary=meals[n]
+		meal.t=float(meal.t)+dt
+		var i:int=meal.i
+		var u:=clampf(meal.t/.75,0.,1.)
+		var mouth:=_mouth()-Vector3.UP*tall[i]*.5
+		pos[i]=Vector3(meal.from).lerp(mouth,smoothstep(0.,1.,u))+Vector3.UP*sin(PI*u)*giant_units()*.15
+		if u<1.: continue
+		meals.remove_at(n)
+		tier[i]=GONE
+		mood[i]=CALM
+		_hide(i)
+		if role[i]==VILLAGER: eaten+=1
+		else: defenders_down+=1
+		player.gain_mass(kg[i]*100./70.*PERSON_GAIN_SHARE,true)
+		game.swallowed_food(_mouth(),player)
+
+# --- Screams -----------------------------------------------------------------------
+
+func _scream_sound() -> AudioStreamWAV:
+	if scream_stream!=null: return scream_stream
+	var rate:=22050
+	var frames:=int(rate*.7)
+	var data:=PackedByteArray()
+	data.resize(frames*2)
+	var phase:=0.
+	var noise:=RandomNumberGenerator.new()
+	noise.seed=7
+	for n in frames:
+		var t:=float(n)/rate
+		var f:=lerpf(780.,1180.,smoothstep(0.,.18,t))*(1.+.04*sin(t*38.))-260.*smoothstep(.45,.7,t)
+		phase+=TAU*f/rate
+		var env:=smoothstep(0.,.04,t)*(1.-smoothstep(.5,.7,t))
+		var s:=(sin(phase)*.6+sin(phase*2.)*.25+sin(phase*3.)*.12+noise.randf_range(-.08,.08))*env
+		data.encode_s16(n*2,int(clampf(s,-1.,1.)*12000.))
+	scream_stream=AudioStreamWAV.new()
+	scream_stream.format=AudioStreamWAV.FORMAT_16_BITS
+	scream_stream.mix_rate=rate
+	scream_stream.data=data
+	return scream_stream
+
+func _scream(at:Vector3) -> void:
+	if voices.is_empty():
+		for v in 5:
+			var p:=AudioStreamPlayer3D.new()
+			p.stream=_scream_sound()
+			p.unit_size=30.
+			p.max_db=-2.
+			add_child(p)
+			voices.append(p)
+	var p:=voices[voice_at]
+	voice_at=(voice_at+1)%voices.size()
+	p.position=at+Vector3.UP*2.
+	p.pitch_scale=rng.randf_range(.85,1.25)
+	p.volume_db=rng.randf_range(-12.,-6.)
+	p.play()
+
+func _on_building_fell(point:Vector3,_height:float,kind:int) -> void:
+	if active: raise_heat(3.+2.*kind,point,45.)

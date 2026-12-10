@@ -13,6 +13,7 @@ const SQUARE_R:=42.
 const CASTLE:=Vector2(0.,-205.)
 const CASTLE_HALF:=62.
 const KIND_NAMES:=["집","큰 건물","성벽·탑"]
+var roof_colors:=PackedColorArray()
 
 func _init() -> void:
 	city_half=VILLAGE_HALF
@@ -23,8 +24,9 @@ func _init() -> void:
 	reach_pad=22.
 	# Timber, wattle and stone are light for their size next to a modern block.
 	density=25.
-	# Rubble left for the giant is tuned in the growth step; keep it small here.
-	absorb=.0015
+	# Rubble share of a fallen building, tuned with fruit and people for slow growth:
+	# about 10 min to 5 m, 25 min to 12 m, 45 min to 20 m.
+	absorb=.006
 
 func m(metres:float) -> float:
 	return metres/UNIT_M
@@ -55,6 +57,7 @@ func walkable(x:float,z:float) -> bool:
 # --- Layout ------------------------------------------------------------------
 
 func _layout(buffers:Array[PackedFloat32Array]) -> void:
+	roof_colors.clear()
 	_castle(buffers)
 	_square(buffers)
 	var blocks:=ceili(CORE/LANE_PITCH)+1
@@ -70,6 +73,7 @@ func _piece(at:Vector2,foot:Vector2,h:float,k:int,wall:Color,roof:Color,buffers:
 	var c:=_chunk_index(at.x,at.y)
 	wall.a=[0.,.5,1.][k]
 	colors.append(wall)
+	roof_colors.append(roof)
 	chunk_of.append(c)
 	var data:PackedFloat32Array=buffers[c]
 	buffers[c]=PackedFloat32Array()
@@ -200,6 +204,7 @@ func generate() -> void:
 	grid=PackedByteArray()
 	grid.resize(grid_wide*grid_wide)
 	for i in px.size(): _mark(i,1)
+	detail_dirty=true
 
 func _mark(i:int,value:int) -> void:
 	var x0:=floori((px[i]-sx[i]*.5+city_half)/GRID)
@@ -219,15 +224,19 @@ func blocked(x:float,z:float) -> bool:
 func _collapse(i:int,point:Vector3,source:Node,dir:Vector2) -> void:
 	var standing:=i>=0 and states[i]==INTACT
 	super(i,point,source,dir)
-	if standing and states[i]!=INTACT: _mark(i,0)
+	if standing and states[i]!=INTACT:
+		_mark(i,0)
+		detail_dirty=true
 
 func block_lifted(block:Node) -> void:
 	super(block)
 	if block.index>=0: _mark(block.index,0)
+	detail_dirty=true
 
 func reset_structures() -> void:
 	super()
 	for i in px.size(): _mark(i,1)
+	detail_dirty=true
 
 # --- Queries -------------------------------------------------------------------
 
@@ -236,6 +245,18 @@ func height_at(x:float,z:float) -> float:
 	for i in buildings_near(Vector3(x,0,z),0.):
 		if absf(px[i]-x)<=sx[i]*.5 and absf(pz[i]-z)<=sz[i]*.5: return hh[i]
 	return 0.
+
+# Stone is about two and a half times heavier than timber and wattle.
+func building_mass(i:int) -> float:
+	return super(i)*(2.5 if kinds[i]==2 else 1.)
+
+# No cap, unlike the city: strength follows real weight by the same law as the
+# giant's own power (mass^0.48), so the giant/building weight ratio decides.
+# A 1.8 m giant only scuffs a house (a stall breaks to a few punches); at 5-8 m a
+# few blows bring a small house down; from about 12 m walking through flattens
+# houses; castle walls give at 20 m.
+func building_resistance(i:int) -> float:
+	return 3.5*pow(building_mass(i)/100.,.48)
 
 func _activate(i:int) -> Node:
 	var block:=super(i)
@@ -250,11 +271,18 @@ shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 varying vec3 world_pos;
 varying vec3 world_normal;
+uniform vec3 cut_focus = vec3(0.0, -999.0, 0.0);
+uniform vec3 cut_toward = vec3(0.0, 1.0, 0.0);
+uniform float cut_radius = 0.0;
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 void fragment() {
+	// See-through hole around a small giant: anything between the camera and the giant drops out.
+	vec3 d = world_pos - cut_focus;
+	float ahead = dot(d, cut_toward);
+	if (cut_radius > 0.0 && ahead > 0.6 && length(d - ahead * cut_toward) < cut_radius) discard;
 	vec3 base = COLOR.rgb;
 	float kind = COLOR.a;
 	vec3 n = normalize(world_normal);
@@ -334,3 +362,219 @@ void fragment() {
 	ROUGHNESS = 1.0;
 }
 """ % [str(LANE_PITCH),str(LANE_HALF),str(CORE),str(SQUARE.x),str(SQUARE.y),str(SQUARE_R),str(CASTLE.x),str(CASTLE.y),str(CASTLE_HALF),str(VILLAGE_HALF)]
+
+# --- Detail levels -----------------------------------------------------------------
+# Close to a small giant the town is drawn in full: pitched roofs with gable ends,
+# window frames with shutters, doors, chimneys, barrels, crates, woodpiles and
+# fences, all at true size. As the giant grows the extras drop out in steps, by the
+# same measure the crowd uses (giant height), so drawing and physics thin together:
+#   2  giant up to 4.5 m : roofs, openings and yard props
+#   1  up to 10 m        : roofs only (wall and roof shapes)
+#   0  above that        : plain blocks, no props
+# Each part kind is one MultiMesh. A building's parts are worked out once and cached,
+# so a refresh only joins cached arrays.
+
+const DETAIL_PARTS:=["roof","gable","window","shutter","door","chimney","barrel","crate","woodpile","fence"]
+var giant_height_m:=1.8
+var detail_level:=-1
+var detail_center:=Vector3(INF,0,INF)
+var detail_radius:=0.
+var detail_dirty:=true
+var detail_mm:Dictionary={}
+var detail_cache:Dictionary={}
+var detail_shown:PackedInt32Array=PackedInt32Array()
+var detail_material:=ShaderMaterial.new()
+
+# Cut a see-through hole between the camera and a small giant (radius 0 turns it off).
+func set_cutaway(focus:Vector3,toward_camera:Vector3,radius:float) -> void:
+	for material in [building_material,detail_material]:
+		material.set_shader_parameter("cut_focus",focus)
+		material.set_shader_parameter("cut_toward",toward_camera)
+		material.set_shader_parameter("cut_radius",radius)
+
+func level_for_height(metres:float) -> int:
+	if metres<=4.5: return 2
+	if metres<=10.: return 1
+	return 0
+
+func _detail_meshes() -> void:
+	if not detail_mm.is_empty(): return
+	var mat:=detail_material
+	var detail_shader:=Shader.new()
+	detail_shader.code="""
+shader_type spatial;
+render_mode diffuse_lambert, specular_disabled, cull_disabled;
+uniform vec3 cut_focus = vec3(0.0, -999.0, 0.0);
+uniform vec3 cut_toward = vec3(0.0, 1.0, 0.0);
+uniform float cut_radius = 0.0;
+varying vec3 world_pos;
+void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec3 d = world_pos - cut_focus;
+	float ahead = dot(d, cut_toward);
+	if (cut_radius > 0.0 && ahead > 0.6 && length(d - ahead * cut_toward) < cut_radius) discard;
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.95;
+}
+"""
+	mat.shader=detail_shader
+	var meshes:={}
+	meshes.roof=_prism_mesh(false)
+	meshes.gable=_prism_mesh(true)
+	var box:=BoxMesh.new()
+	box.size=Vector3.ONE
+	for part in ["window","shutter","door","chimney","crate","woodpile","fence"]: meshes[part]=box
+	var barrel:=CylinderMesh.new()
+	barrel.top_radius=.5
+	barrel.bottom_radius=.5
+	barrel.height=1.
+	barrel.radial_segments=10
+	barrel.rings=1
+	meshes.barrel=barrel
+	for part in DETAIL_PARTS:
+		var mm:=MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.use_colors=true
+		mm.mesh=meshes[part]
+		var node:=MultiMeshInstance3D.new()
+		node.multimesh=mm
+		node.material_override=mat
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if part in ["roof","chimney"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(node)
+		detail_mm[part]=mm
+
+# Unit prism, ridge along z: slopes (roof) or the two triangular ends (gable).
+static func _prism_mesh(ends:bool) -> ArrayMesh:
+	var st:=SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var l:=Vector3(-.5,0,-.5)
+	var r:=Vector3(.5,0,-.5)
+	var t:=Vector3(0,1,-.5)
+	var z:=Vector3(0,0,1)
+	if ends:
+		for tri in [[l,t,r],[r+z,t+z,l+z]]:
+			for v in tri: st.add_vertex(v)
+	else:
+		for quad in [[l,l+z,t+z,t],[t,t+z,r+z,r]]:
+			st.add_vertex(quad[0]); st.add_vertex(quad[1]); st.add_vertex(quad[2])
+			st.add_vertex(quad[0]); st.add_vertex(quad[2]); st.add_vertex(quad[3])
+	st.generate_normals()
+	return st.commit()
+
+func _instance(out:Dictionary,part:String,basis:Basis,origin:Vector3,color:Color) -> void:
+	var data:PackedFloat32Array=out.get(part,PackedFloat32Array())
+	data.append_array([basis.x.x,basis.y.x,basis.z.x,origin.x, basis.x.y,basis.y.y,basis.z.y,origin.y, basis.x.z,basis.y.z,basis.z.z,origin.z, color.r,color.g,color.b,color.a])
+	out[part]=data
+
+# Parts of one building at a level, cached per building and level.
+func _parts(i:int,level:int) -> Dictionary:
+	var key:=i*4+level
+	if detail_cache.has(key): return detail_cache[key]
+	var out:={}
+	var roof:=roof_colors[i]
+	var foot:=Vector2(sx[i],sz[i])
+	var h:=hh[i]
+	var at:=Vector3(px[i],0,pz[i])
+	if kinds[i]==2 or roof.a<=0. or minf(foot.x,foot.y)<m(4.):
+		detail_cache[key]=out
+		return out
+	var pick:=RandomNumberGenerator.new()
+	pick.seed=i*7919+31
+	# Ridge along the long side; roof pitch about 35 degrees, eaves overhanging.
+	var along_x:=foot.x>=foot.y
+	var span:=minf(foot.x,foot.y)+m(.7)
+	var length:=maxf(foot.x,foot.y)+m(.5)
+	var rise:=span*.36
+	var turn:=Basis(Vector3.UP,PI*.5) if along_x else Basis()
+	var wall:=colors[i]
+	wall.a=1.
+	roof.a=1.
+	_instance(out,"roof",turn*Basis.from_scale(Vector3(span,rise,length)),at+Vector3.UP*h-turn*Vector3(0,0,length*.5),roof)
+	_instance(out,"gable",turn*Basis.from_scale(Vector3(span-m(.7),rise*.93,length-m(.5))),at+Vector3.UP*h-turn*Vector3(0,0,(length-m(.5))*.5),wall)
+	if level>=2:
+		var stone:=Color("8f8a80")
+		var end:float=(length*.5-m(1.))*(1. if pick.randf()<.5 else -1.)
+		_instance(out,"chimney",Basis.from_scale(Vector3(m(.8),rise+m(1.2),m(.8))),at+Vector3.UP*(h+(rise+m(1.2))*.5)+turn*Vector3(span*.18,0,end),stone)
+		var shutter_color:Color=[Color("3d5a3a"),Color("7a2e26"),Color("3a4f6b"),Color("5b4632")][pick.randi()%4]
+		var frame:=Color("2a211b")
+		var floors:=1 if h<m(4.6) else 2
+		var door_side:=pick.randi()%4
+		for side in 4:
+			var normal:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][side]
+			var half_depth:=(foot.x if side<2 else foot.y)*.5
+			var wall_len:=foot.y if side<2 else foot.x
+			var tangent:=Vector3(normal.z,0,-normal.x)
+			var face:=Basis(tangent,Vector3.UP,normal)
+			var count:=int(wall_len/m(2.6))
+			for f in floors:
+				var y:=m(1.5)+f*m(2.6)
+				for n in count:
+					var u:=(n+.5)/count-.5
+					var spot:Vector3=at+normal*(half_depth+m(.05))+tangent*u*wall_len+Vector3.UP*y
+					if side==door_side and f==0 and n==count/2:
+						_instance(out,"door",face*Basis.from_scale(Vector3(m(1.1),m(2.1),m(.12))),at+normal*(half_depth+m(.05))+tangent*u*wall_len+Vector3.UP*m(1.05),Color("5a3b24"))
+						continue
+					_instance(out,"window",face*Basis.from_scale(Vector3(m(.8),m(1.),m(.12))),spot,frame)
+					for s in [-1.,1.]:
+						_instance(out,"shutter",face*Basis.from_scale(Vector3(m(.42),m(1.),m(.06))),spot+tangent*s*m(.62),shutter_color)
+		# Yard clutter on the door side: barrels, crates, a woodpile, a short fence.
+		var front:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][door_side]
+		var depth:=(foot.x if door_side<2 else foot.y)*.5
+		var side_axis:=Vector3(front.z,0,-front.x)
+		var yard:=at+front*(depth+m(1.2))
+		for b in pick.randi_range(0,3):
+			var spot:Vector3=yard+side_axis*pick.randf_range(-depth,depth)+front*pick.randf_range(-.3,.6)
+			if blocked(spot.x,spot.z): continue
+			if pick.randf()<.55:
+				_instance(out,"barrel",Basis.from_scale(Vector3(m(.6),m(.9),m(.6))),spot+Vector3.UP*m(.45),Color("7b5634"))
+			else:
+				_instance(out,"crate",Basis(Vector3.UP,pick.randf()*.6)*Basis.from_scale(Vector3.ONE*m(.6)),spot+Vector3.UP*m(.3),Color("a07a4c"))
+		if pick.randf()<.6:
+			var wood:=yard-side_axis*depth*.7
+			if not blocked(wood.x,wood.z):
+				_instance(out,"woodpile",Basis(Vector3.UP,atan2(side_axis.x,side_axis.z))*Basis.from_scale(Vector3(m(.7),m(.9),m(1.6))),wood+Vector3.UP*m(.45),Color("6e4a2e"))
+		if pick.randf()<.5:
+			# Wattle fence along the far side of the yard.
+			var line:=at+front*(depth+m(3.))
+			for post in 6:
+				var spot:Vector3=line+side_axis*(post-2.5)*m(1.6)
+				if blocked(spot.x,spot.z): continue
+				_instance(out,"fence",Basis(Vector3.UP,atan2(side_axis.x,side_axis.z))*Basis.from_scale(Vector3(m(.08),m(1.),m(1.6))),spot+Vector3.UP*m(.5),Color("6b5338"))
+	detail_cache[key]=out
+	return out
+
+func update_view(center:Vector3,radius:float) -> void:
+	super(center,radius)
+	var level:=level_for_height(giant_height_m)
+	var reach:=maxf(radius*1.6,60.)
+	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15: return
+	_refresh_detail(center,reach,level)
+
+func _refresh_detail(center:Vector3,reach:float,level:int) -> void:
+	_detail_meshes()
+	detail_level=level
+	detail_center=center
+	detail_radius=reach
+	detail_dirty=false
+	# Put back the flat ridge blocks of buildings that leave detail.
+	for i in detail_shown:
+		if states[i]==INTACT and crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],_original_pose(chunk_of[i],crown_of[i]))
+	detail_shown.clear()
+	var joined:={}
+	if level>=1:
+		for i in buildings_near(center,reach):
+			var parts:=_parts(i,level)
+			if parts.is_empty(): continue
+			detail_shown.append(i)
+			if crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(px[i],-5.,pz[i])))
+			for part in parts:
+				var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
+				data.append_array(parts[part])
+				joined[part]=data
+	for part in DETAIL_PARTS:
+		var mm:MultiMesh=detail_mm[part]
+		var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
+		mm.instance_count=0
+		mm.instance_count=data.size()/16
+		if mm.instance_count>0: mm.buffer=data
+
