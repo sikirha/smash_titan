@@ -312,6 +312,9 @@ func step(dt:float) -> void:
 	frame+=1
 	world.heft_reference=player.mass
 	world.collider_floor=.85*player.size_factor
+	world.giant_height_m=height_meters()
+	var cam:Camera3D=game.camera
+	world.set_cutaway(player.global_position+Vector3.UP*giant_units()*.5,cam.global_basis.z,giant_units()*.9+3. if height_meters()<10. else 0.)
 	world.update_live(player.global_position,live_radius())
 	tier_clock-=dt
 	if tier_clock<=0.:
@@ -331,6 +334,7 @@ func step(dt:float) -> void:
 	_draw_crowd()
 	step_ms=lerpf(step_ms,(Time.get_ticks_usec()-started)/1000.,.1)
 	if bench_stage>=0: _step_bench(dt)
+	if shot_dir!="": _step_shots(dt)
 
 func _process(dt:float) -> void:
 	if active: frame_ms=lerpf(frame_ms,dt*1000.,.05)
@@ -573,3 +577,30 @@ func _bench_log(line:String) -> void:
 	file.seek_end()
 	file.store_line(line)
 	file.close()
+
+# --- Screenshots (VILLAGE_SHOT_DIR=...): one picture per detail level, then quit. ---
+
+var shot_dir:=""
+var shot_stage:=0
+var shot_clock:=0.
+const SHOT_MASSES:=[100.,1860.,18300.]
+
+func begin_shots(dir:String) -> void:
+	shot_dir=dir
+	shot_stage=0
+	shot_clock=0.
+	player.mass=SHOT_MASSES[0]
+	player.refresh_size()
+
+func _step_shots(dt:float) -> void:
+	shot_clock+=dt
+	if shot_clock<3.: return
+	var image:=get_viewport().get_texture().get_image()
+	image.save_png(shot_dir.path_join("village-%d.png" % shot_stage))
+	shot_stage+=1
+	shot_clock=0.
+	if shot_stage>=SHOT_MASSES.size():
+		get_tree().quit()
+		return
+	player.mass=SHOT_MASSES[shot_stage]
+	player.refresh_size()

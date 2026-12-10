@@ -156,7 +156,7 @@ class OpponentCues extends Control:
 			badge.position=badge.position.clamp(Vector2(4,4),size-badge.size-Vector2(4,4))
 			draw_rect(badge,Color("#302819ed"))
 			draw_rect(badge,Color("#ffcf6d"),false,1.5)
-			draw_string(font,badge.position+Vector2(0,18),"R   삼키기   ×2",HORIZONTAL_ALIGNMENT_CENTER,150,16,Color("#fff1c2"))
+			draw_string(font,badge.position+Vector2(0,18),"3   삼키기   ×2",HORIZONTAL_ALIGNMENT_CENTER,150,16,Color("#fff1c2"))
 		for tag in hit_tags:
 			if tag.word=="BLOCK" and tag.age<.27:
 				var pulse:float=tag.age/.27
@@ -471,7 +471,8 @@ const BINDINGS = [
 	["E", "점프 공격 · 등 뒤에서 등을 가리키고 R을 누른 채 점프하면 허리에서 등까지 오르기"],
 	["W", "달리며 하단 태클 · 한쪽 잡기는 무릎찍기 · 정면 맞잡기는 발로 밀어내기"],
 	["Q 누르기 / 떼기", "제자리에서 머리를 감싸 방어 · 떼면 일어서며 공중 반격"],
-	["R", "커서를 댄 부위로 접근해 잡기 · 사물 집기 · 먹을 수 있으면 한 번 더 눌러 삼키기 ×2"],
+	["R", "커서를 댄 부위로 접근해 잡기 · 사물 집기 · 들고 있으면 커서 쪽으로 던지기"],
+	["1 · 2 · 3", "1 무거운 물건 두 손으로 들기 · 2 내려놓기 · 3 들고 있는 작은 것 삼키기 ×2"],
 	["사물을 든 채", "좌클릭 휘둘러 치기 · 우클릭 유지 후 떼서 던지기"],
 	["상대를 잡은 채", "작으면 커서로 휘두르기 · 내 키 절반 이상은 우클릭을 유지해 회전하다 떼서 던지기"],
 	["사물을 든 채 우클릭", "누르고 돌리며 커서 방향으로 이동 · 스페이스로 발 멈추기 · 우클릭을 떼서 던지기"],

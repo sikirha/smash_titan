@@ -61,9 +61,9 @@ const LESSONS := [
 	{"id":"grab","title":"잡기","say":[],
 		"goal":"열매 집어 들기","keys":["우클릭|집기"]},
 	{"id":"throw","title":"던지기","say":[],
-		"goal":"들고 있는 열매 던지기","keys":["우클릭 유지 → 떼기|던지기","좌클릭|휘두르기"]},
-	{"id":"grow","title":"성장","say":[["거인","그 쥐 녀석… 가만두지 않겠어",false],["안내","입보다 작은 걸 들고 R을 누르면 삼켜서 두 배",true]],
-		"card":["◉","삼키기","R","들고 있는 작은 것을 삼켜 두 배로 흡수"],
+		"goal":"들고 있는 열매 던지기","keys":["R|커서 쪽으로 던지기","좌클릭|물건으로 치기"]},
+	{"id":"grow","title":"성장","say":[["거인","그 쥐 녀석… 가만두지 않겠어",false],["안내","입보다 작은 걸 들고 3을 누르면 삼켜서 두 배",true]],
+		"card":["◉","삼키기","3","들고 있는 작은 것을 삼켜 두 배로 흡수"],
 		"goal":"쥐만큼 커지기  %s / %s","keys":[]},
 	{"id":"revenge","title":"복수","say":[["거인","이제 덩치가 비슷해",false]],
 		"goal":"레페노마무스 쓰러뜨리기","keys":["좌클릭|때리기","우클릭|붙잡기","Q 유지|막기"]},
@@ -349,8 +349,8 @@ func lesson_tick(game, player) -> bool:
 				refresh_goal(game,player)
 			return lesson_count>=2
 		"throw":
-			# Winding up (right button held) and then letting go counts as a throw.
-			if game.keys.get(&"prop_swing",false): lesson_flag=true
+			# Pressing R to throw what is held counts as a throw.
+			if game.throw_windups.has(game.fighters[0]): lesson_flag=true
 			if not is_instance_valid(game.held_prop):
 				if lesson_flag: return true
 				# Let go some other way: pick one up again.

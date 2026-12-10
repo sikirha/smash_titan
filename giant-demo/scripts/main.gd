@@ -113,6 +113,11 @@ var held_prop:
 var prop_velocity:Vector3:
 	get: return carry_velocities.get(fighters[0],Vector3.ZERO) if not fighters.is_empty() else Vector3.ZERO
 var flying_props:Array[Dictionary]=[]
+# R throws: wind-up and release toward a cursor point, per carrier.
+var throw_windups:Dictionary={}
+# One hand carries up to this share of the carrier's mass; both hands (key 1) up to the second.
+const ONE_HAND_SHARE:=.15
+const TWO_HAND_SHARE:=.6
 
 func carried_prop(actor):
 	return carried_items.get(actor)
@@ -130,6 +135,9 @@ func clear_carried_prop(actor) -> void:
 	if actor.has_meta("prop_braced"): actor.remove_meta("prop_braced")
 	if actor.has_meta("prop_spin_sign"): actor.remove_meta("prop_spin_sign")
 	if actor.has_meta("carried_prop"): actor.remove_meta("carried_prop")
+	if actor.has_meta("two_hand"): actor.remove_meta("two_hand")
+	if actor.has_meta("lift_time"): actor.remove_meta("lift_time")
+	throw_windups.erase(actor)
 
 func prop_mass(item) -> float:
 	return field.ROCK_MASS if item==field.rock else float(item.get_meta("structure_mass"))
@@ -158,8 +166,8 @@ func move_prop(item,point:Vector3) -> void:
 	item.global_position=point
 	if item.has_method("_grounded_transform"): item.pos=point
 
-func available_prop(actor,item) -> bool:
-	if not is_instance_valid(item) or not item.visible or carried_items.values().has(item) or prop_mass(item)>actor.mass*.35: return false
+func available_prop(actor,item,share:=ONE_HAND_SHARE) -> bool:
+	if not is_instance_valid(item) or not item.visible or carried_items.values().has(item) or prop_mass(item)>actor.mass*share: return false
 	if item==field.rock: return field.carrier==null and field.momentum.length()<=2.
 	return not item.broken and item.collision_layer!=0
 
@@ -169,8 +177,8 @@ func prop_surface(actor,item) -> Vector3:
 	var half:Vector3=item.size_box*.5
 	return item.to_global(local.clamp(Vector3(-half.x,0,-half.z),Vector3(half.x,item.height,half.z)))
 
-func reachable_prop(actor,item) -> bool:
-	if not available_prop(actor,item): return false
+func reachable_prop(actor,item,share:=ONE_HAND_SHARE) -> bool:
+	if not available_prop(actor,item,share): return false
 	var point:=prop_surface(actor,item)
 	var hand_height:Vector3=actor.global_position+Vector3.UP*actor.size_factor
 	if point.distance_to(hand_height)>2.9*actor.size_factor: return false
@@ -479,11 +487,121 @@ func prop_input(actor,dt:float,grab:bool,release:bool,punch:bool,requested_item=
 			clear_carried_prop(actor)
 			if item!=field.rock: item.broken=true
 			item.hide()
+	elif throw_windups.has(actor): _throw_step(actor,item,dt)
+	elif actor.get_meta("two_hand",false): _carry_overhead(actor,item,dt)
 	else:
 		var offset:=Vector2(aim_world.x-actor.position.x,aim_world.z-actor.position.z) if actor==fighters[0] else aim_offset
 		if punch and not braced: begin_prop_strike(actor,item,offset)
 		_swing_prop(actor,item,dt,offset,braced or (actor!=fighters[0] and not prop_strikes.has(actor)))
 	return true
+
+# --- Aimed throws and two-hand lifts ------------------------------------------------
+# R with an item in hand: turn to the cursor point, draw the item back (over the
+# shoulder one-handed, overhead with both hands), whip it forward and let go where
+# the arm is fastest, on an arc that lands on the target if the arm is strong
+# enough. Heavier items wind up longer and fly flatter and shorter.
+
+const THROW_GRAVITY:=12.
+
+func _item_center_offset(item) -> Vector3:
+	return Vector3.ZERO if item==field.rock else Vector3.UP*float(item.height)*.5
+
+func _throw_step(actor,item,dt:float) -> void:
+	var th:Dictionary=throw_windups[actor]
+	var share:=prop_mass(item)/maxf(.01,actor.mass)
+	var weight:=smoothstep(.01,TWO_HAND_SHARE,share)
+	var two:bool=actor.get_meta("two_hand",false)
+	var s:float=actor.size_factor
+	var wind:=lerpf(.2,.5,weight)*(1.2 if two else 1.)
+	var whip:=lerpf(.12,.24,weight)
+	th.t=float(th.t)+dt
+	var target:Vector3=th.target
+	var flat:Vector2=Vector2(target.x,target.z)-actor.planar_position()
+	var dir:Vector2=flat.normalized() if flat.length()>.05 else actor.facing
+	var ahead:=Vector3(dir.x,0,dir.y)
+	var right:=Vector3(-dir.y,0,dir.x)
+	var base:Vector3=actor.global_position
+	var back:Vector3=base+Vector3.UP*2.3*s-ahead*.3*s if two else base+Vector3.UP*1.95*s-ahead*.75*s+right*.45*s
+	var release:Vector3=base+Vector3.UP*2.05*s+ahead*.6*s if two else base+Vector3.UP*1.6*s+ahead*.85*s+right*.25*s
+	var from:Vector3=th.from
+	var point:Vector3
+	if th.t<wind:
+		var u:=smoothstep(0.,1.,th.t/wind)
+		# Arc up and back rather than straight through the body.
+		point=from.lerp(back,u)+Vector3.UP*sin(PI*u)*.25*s
+	else:
+		var u:=clampf((th.t-wind)/whip,0.,1.)
+		point=back.lerp(release,u*u)+Vector3.UP*sin(PI*u)*.15*s
+	move_prop(item,point-_item_center_offset(item))
+	if th.t<wind+whip: return
+	# Speed that lands on the target from the release point, capped by arm strength.
+	var angle:=deg_to_rad(lerpf(32.,18.,weight))
+	var distance:=maxf(.3,Vector2(target.x-release.x,target.z-release.z).length())
+	var drop:=release.y-target.y
+	var denom:=2.*pow(cos(angle),2)*(distance*tan(angle)+drop)
+	var speed:=sqrt(THROW_GRAVITY*distance*distance/maxf(.01,denom))
+	var top:=(13.-6.*weight)*sqrt(s)*(.85 if two else 1.)
+	var power:=clampf(speed/top,.25,1.)
+	if speed>top:
+		speed=top
+		angle=deg_to_rad(35.)
+	var velocity:=ahead*speed*cos(angle)+Vector3.UP*speed*sin(angle)
+	actor.prop_throw_dir=dir
+	actor.prop_throw_age=0.
+	actor.prop_throw_power=power
+	actor.recoil-=Vector2(velocity.x,velocity.z)*minf(.5,share)*.3
+	play_sound(swish,lerpf(-15.,-6.,power),lerpf(1.16,.77,weight))
+	clear_carried_prop(actor)
+	if item==field.rock:
+		field.momentum=velocity
+		field.rock_owner=actor
+		field.thrown_by=actor
+		field.lockout=.42
+	else:
+		var sphere:=SphereShape3D.new()
+		sphere.radius=prop_contact_radius(item)
+		flying_props.append({"item":item,"owner":actor,"velocity":velocity,"shape":sphere,"spin":randf_range(-3.,3.),"struck":[]})
+
+# Both hands under the item: bend down to it, rise and press it overhead.
+func _carry_overhead(actor,item,dt:float) -> void:
+	var lift:float=float(actor.get_meta("lift_time",0.))+dt
+	actor.set_meta("lift_time",lift)
+	var s:float=actor.size_factor
+	var ahead:=Vector3(actor.facing.x,0,actor.facing.y)
+	var low:Vector3=actor.global_position+ahead*.7*s+Vector3.UP*.75*s
+	var chest:Vector3=actor.global_position+ahead*.45*s+Vector3.UP*1.6*s
+	var high:Vector3=actor.global_position+ahead*.1*s+Vector3.UP*(2.35*s+float(item.height if item!=field.rock else .4)*.5)
+	var goal:Vector3
+	if lift<.35: goal=low
+	elif lift<.75: goal=low.lerp(chest,smoothstep(.35,.75,lift))
+	else: goal=chest.lerp(high,smoothstep(.75,1.15,lift))
+	var center:Vector3=item.global_position+_item_center_offset(item)
+	var previous:=center
+	center=center.lerp(goal,1.-exp(-dt*(9. if lift<1.15 else 14.)))
+	move_prop(item,center-_item_center_offset(item))
+	carry_velocities[actor]=(center-previous)/maxf(dt,.0001)
+
+# Key 1: lift something too heavy for one hand (up to TWO_HAND_SHARE of own mass).
+func lift_with_both_hands(actor,item) -> void:
+	if item==null:
+		hud.say("두 손으로 들 물건을 커서로 가리켜.",1.2)
+		return
+	if not available_prop(actor,item,TWO_HAND_SHARE):
+		hud.say("너무 무거워서 두 손으로도 못 들어.",1.2)
+		return
+	if not reachable_prop(actor,item,TWO_HAND_SHARE):
+		hud.say("물건에 더 가까이 가서 1을 눌러.",1.2)
+		return
+	if actor.grace>0 or actor.stun_left>0 or actor.link_owner!=null or actor.state not in ["run","idle","brace","brake"]: return
+	carried_items[actor]=item
+	actor.carried_prop_mass=prop_mass(item)
+	actor.set_meta("carried_prop",item)
+	actor.set_meta("two_hand",true)
+	actor.set_meta("lift_time",0.)
+	if item!=field.rock: item.set_meta("original_layer",item.collision_layer)
+	prop_layers(item,false)
+	carry_velocities[actor]=Vector3.ZERO
+	if actor==fighters[0]: arena.clear_hover()
 
 func advance_thrown_props(dt:float) -> void:
 	for i in range(flying_props.size()-1,-1,-1):
@@ -666,6 +784,9 @@ func _ready() -> void:
 	if "--village-bench" in OS.get_cmdline_user_args() or "--village-bench" in OS.get_cmdline_args() or OS.get_environment("VILLAGE_BENCH")=="1":
 		start_village()
 		village.begin_bench()
+	elif OS.get_environment("VILLAGE_SHOT_DIR")!="":
+		start_village()
+		village.begin_shots(OS.get_environment("VILLAGE_SHOT_DIR"))
 
 func plain_mat(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -1062,7 +1183,7 @@ func start_grip_practice() -> void:
 	rival.configure(310.,Vector2.LEFT)
 	field.rock.position=Vector3(-2.75,field.ROCK_RADIUS,2.55)
 	for i in fighters.size(): models[i].sync(.016,fighters[i])
-	hud.say("청록 거인 곁에서 R로 잡아. 마우스로 휘두르다 우클릭하면 던지고, R을 한 번 더 누르면 삼켜.",5.8)
+	hud.say("청록 거인 곁에서 R로 잡아. 들고 R을 한 번 더 누르면 커서로 던지고, 3을 누르면 먹어.",5.8)
 
 func start_rex_practice() -> void:
 	start_game(Hunt.MODE)
@@ -1140,7 +1261,7 @@ func pause_game() -> void:
 	hud.open_menu("숨 고르기","다시 시작하거나 훈련 상대를 바꿀 수 있어.")
 
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing and not (village!=null and village.bench_stage>=0): pause_game()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing and not (village!=null and (village.bench_stage>=0 or village.shot_dir!="")): pause_game()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: growth.save()
 
 func _input(e: InputEvent) -> void:
@@ -1200,11 +1321,8 @@ func _input(e: InputEvent) -> void:
 						if not e.pressed and keys.has(&"monster_spin"):
 							taps[&"spin_release"]=keys[&"monster_spin"]
 							keys.erase(&"monster_spin")
-						if not e.pressed and is_instance_valid(held_prop) and keys.get(&"prop_swing",false):
-							taps[&"prop_throw"]=true
-							keys.erase(&"prop_swing")
 						if e.pressed:
-							if is_instance_valid(held_prop): keys[&"prop_swing"]=true
+							if is_instance_valid(held_prop): pass # Held items are thrown with R now, not swung on the mouse.
 							elif is_instance_valid(link) and link.rider==player and link.can_spin_monster():
 								keys[&"monster_spin"]=link
 								taps[&"spin_press"]=link
@@ -1310,6 +1428,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		if not playing: return
 		if e.pressed and pin_practice_mass>0. and code in [KEY_1,KEY_2,KEY_3]:
 			start_intervention(true,55. if code==KEY_1 else (100. if code==KEY_2 else 185.),pin_practice_rear)
+			get_viewport().set_input_as_handled()
+			return
+		# 1 lift with both hands / put down · 2 set the held item down · 3 eat it.
+		if e.pressed and code in [KEY_1,KEY_2,KEY_3]:
+			taps[code]=true
 			get_viewport().set_input_as_handled()
 			return
 		if e.pressed and code==KEY_F:
@@ -1545,8 +1668,9 @@ func _process(dt: float) -> void:
 			if player.get_meta("prop_braced",false):
 				info="회전 %.2f바퀴/초 · 커서 방향 이동 · 우클릭 떼서 던지기" % (absf(float(prop_turn_rates.get(player,0.)))/TAU)
 			else:
-				info="좌클릭 물건으로 치기 · 우클릭 유지로 회전 던지기"
-			if prop_edible(held_prop,player): info+="   ·   R 삼키기 ×2"
+				info="좌클릭 물건으로 치기 · R 커서로 던지기 · 2 내려놓기"
+			if prop_edible(held_prop,player): info+="   ·   3 먹기"
+			if player.get_meta("two_hand",false): info="두 손으로 드는 중 · R 머리 위에서 던지기 · 1 또는 2 내려놓기"
 		if is_instance_valid(fighters[0].swallow_target): info="입으로 가져가는 중"
 		elif is_instance_valid(pending_item): info="물건을 집으러 접근 중"
 		elif is_instance_valid(pursuit) and pursuit_action=="grab":
@@ -1946,9 +2070,23 @@ func _physics_process(dt: float) -> void:
 		item_approach_left-=dt
 		if item_approach_left<=0. or player.link_owner!=null or player.grace>0 or player.stun_left>0 or player.grounded_target() or not available_prop(player,pending_item):
 			pending_item=null
+	var set_down:=false
+	if is_instance_valid(held_prop) and not throw_windups.has(player):
+		if grab and has_pointer_aim:
+			# R with something in hand: throw it at the ground under the cursor.
+			throw_windups[player]={"target":aim_world,"t":0.,"from":held_prop.global_position}
+			grab=false
+		elif taps.has(KEY_2) or (taps.has(KEY_1) and player.get_meta("two_hand",false)):
+			set_down=true
+			carry_velocities[player]=Vector3(player.facing.x,-.5,player.facing.y)*.4
+			player.set_meta("prop_braced",false)
+		elif taps.has(KEY_3) and prop_edible(held_prop,player): grab=true
+		else: grab=false
+	elif taps.has(KEY_1) and not is_instance_valid(held_prop) and has_pointer_aim:
+		lift_with_both_hands(player,grab_selection(aim_screen).get("item"))
 	var prop_command:bool=pending_item!=null or (is_instance_valid(held_prop) and grab)
 	var swing_prop:bool=is_instance_valid(held_prop) and keys.get(&"prop_swing",false) and not covering
-	var handling_prop:=prop_input(player,dt,prop_command,taps.has(&"prop_throw"),left_click,pending_item,Vector2.ZERO,swing_prop,covering)
+	var handling_prop:=prop_input(player,dt,prop_command,taps.has(&"prop_throw") or set_down,left_click,pending_item,Vector2.ZERO,swing_prop,covering)
 	if handling_prop:
 		pending_item=null
 		pursuit=null
@@ -1982,6 +2120,15 @@ func _physics_process(dt: float) -> void:
 		"grab":grab and not rock_input and not mutual,"jump":taps.has(KEY_E),"slide":free_attack and (taps.has(KEY_W) or (right_click and ground_target==null and running_tackle)),
 		"act":left_click and (ground_target!=null or player.state in ["clash","mount","mounted","pound"])}
 	if trial==CITY: input.speed_limit=city.speed_limit()
+	if throw_windups.has(player):
+		# Plant and turn to the target for the throw.
+		var at:Vector3=throw_windups[player].target
+		var toward:=Vector2(at.x-player.position.x,at.z-player.position.z)
+		if toward.length()>.05: input.aim=toward.normalized()
+		input.move=false
+	elif player.get_meta("two_hand",false) and is_instance_valid(held_prop):
+		# Arms full overhead: a slow, careful walk.
+		input.speed_limit=minf(float(input.get("speed_limit",99.)),2.2*sqrt(player.size_factor))
 	if is_instance_valid(player.link_owner) and player.link_owner.rider==player:
 		if player.link_owner.connection=="ride": input.climb_back=holding_r
 		if not regrip.is_empty(): input.regrip_joint=regrip
