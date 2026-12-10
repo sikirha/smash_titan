@@ -159,7 +159,7 @@ func _ensure_meshes() -> void:
 	if mm_body!=null: return
 	look=CrowdLook.new()
 	add_child(look)
-	if not look.load_assets():
+	if OS.get_environment("VILLAGE_NO_LOOK")=="1" or not look.load_assets():
 		look.queue_free()
 		look=null
 	var cloth:=StandardMaterial3D.new()
@@ -625,6 +625,7 @@ func _draw_crowd() -> void:
 func _draw_people() -> void:
 	var dt:=draw_dt
 	look.begin_gear()
+	look.begin_frame(game.camera)
 	var cam:Camera3D=game.camera
 	var eye:=cam.global_position
 	var gear_reach:=90./UNIT_M+giant_units()*4.
@@ -672,6 +673,7 @@ func _draw_people() -> void:
 			anim_phase[i]+=dt/look.anim_length("idle")
 			phase=anim_phase[i]
 		var placed:Transform3D=look.show_person(i,xf,h,anim,phase,cloth_tint[i],skin_tone[i],hair_tone[i])
+		if placed.basis.x==Vector3.ZERO: continue
 		if role[i]==VILLAGER or origin.distance_to(eye)>gear_reach: continue
 		var frame:=int(look.frames_for(anim,phase).x)
 		var right:Transform3D=placed*look.hand(i,frame,0)
@@ -699,6 +701,7 @@ func _draw_people() -> void:
 			look.add_gear("shaft",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.03,.9,.03)/UNIT_M),right.origin+along*.4/UNIT_M),steel)
 			look.add_gear("shield",Transform3D(_aim_basis(fwd)*Basis.from_scale(Vector3(.6,.04,.6)/UNIT_M),left.origin+fwd*.12/UNIT_M),Color("7a2e26"))
 	look.end_gear()
+	look.end_frame()
 
 const NOMINAL_SPEED:={"walk":1.35,"jog":3.,"sprint":5.2}
 
@@ -813,16 +816,32 @@ func _step_shots(dt:float) -> void:
 	shot_clock+=dt
 	if shot_clock<3.: return
 	var image:=get_viewport().get_texture().get_image()
-	image.save_png(shot_dir.path_join("village-%d.png" % shot_stage))
+	var name:="village-%d.png" % shot_stage if shot_stage<SHOT_MASSES.size() else "village-street-%d.png" % (shot_stage-SHOT_MASSES.size())
+	image.save_png(shot_dir.path_join(name))
 	shot_stage+=1
 	shot_clock=0.
-	if shot_stage>=SHOT_MASSES.size():
+	if shot_stage<SHOT_MASSES.size():
+		player.mass=SHOT_MASSES[shot_stage]
+		player.refresh_size()
+		return
+	# Then eye-level views of the street with a small giant: a free camera at 1.7 m.
+	var street:=shot_stage-SHOT_MASSES.size()
+	if street>=2:
 		get_tree().quit()
 		return
-	player.mass=SHOT_MASSES[shot_stage]
+	player.mass=START_MASS
 	player.refresh_size()
+	var cam:=get_node_or_null("ShotCamera") as Camera3D
+	if cam==null:
+		cam=Camera3D.new()
+		cam.name="ShotCamera"
+		cam.fov=70.
+		add_child(cam)
+	var g:Vector3=player.global_position
+	var eye:Vector3=g+Vector3(-3.,1.7,7.)/UNIT_M if street==0 else g+Vector3(10.,6.,14.)/UNIT_M
+	cam.look_at_from_position(eye,g+Vector3(0,1.4/UNIT_M,0)+Vector3(4.,0,-14.)/UNIT_M)
+	cam.make_current()
 
-# =====================================================================================
 # Reactions (GTA-style), alarm stars, defenders, fruit and eating
 # =====================================================================================
 # Every violent act raises "heat" at a point. People who see or hear it turn to look,
@@ -1128,8 +1147,8 @@ func _spawn_defender(i:int,r:int) -> void:
 	tall[i]=metres/UNIT_M
 	kg[i]=(95. if r==KNIGHT else 80.)*pow(metres/1.75,3.)
 	tier[i]=DRAWN
-	mm_body.set_instance_color(i,ROLE_COLORS[r])
-	mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
+	if look==null: mm_body.set_instance_color(i,ROLE_COLORS[r])
+	if look==null: mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
 	cloth_tint[i]=ROLE_COLORS[r]
 	act_kind[i]=0
 

@@ -17,6 +17,7 @@ const ORCHARD:=Vector2(-74.,22.)
 const ORCHARD_HALF:=28.
 var stall_spots:Array[Vector2]=[]
 var garden_spots:Array[Vector2]=[]
+var stall_ids:={}
 const KIND_NAMES:=["집","큰 건물","성벽·탑"]
 var roof_colors:=PackedColorArray()
 
@@ -68,6 +69,7 @@ func _layout(buffers:Array[PackedFloat32Array]) -> void:
 	roof_colors.clear()
 	stall_spots.clear()
 	garden_spots.clear()
+	stall_ids.clear()
 	_castle(buffers)
 	_square(buffers)
 	var blocks:=ceili(CORE/LANE_PITCH)+1
@@ -150,6 +152,7 @@ func _square(buffers:Array[PackedFloat32Array]) -> void:
 		var at:=SQUARE+Vector2.RIGHT.rotated(a)*rng.randf_range(20.,28.)
 		var foot:=Vector2(m(3.),m(2.)) if s%2 else Vector2(m(2.),m(3.))
 		stall_spots.append(at)
+		stall_ids[px.size()]=true
 		_piece(at,foot,m(2.2),0,Color("8a6a48"),[Color("b8443a"),Color("d8c9a0"),Color("3f6b8a"),Color("6b8a3f")][s%4],buffers)
 	# Church on the square's east edge: nave and bell tower.
 	_piece(SQUARE+Vector2(62.,-4.),Vector2(m(24.),m(12.)),m(13.),1,Color("cfc6b0"),Color("5d6670"),buffers)
@@ -392,7 +395,7 @@ void fragment() {
 # Each part kind is one MultiMesh. A building's parts are worked out once and cached,
 # so a refresh only joins cached arrays.
 
-const DETAIL_PARTS:=["roof","gable","window","shutter","door","chimney","barrel","crate","woodpile","fence"]
+const DETAIL_PARTS:=["roof","gable","window","shutter","door","chimney","barrel","crate","woodpile","fence","bush","flower"]
 var giant_height_m:=1.8
 var detail_level:=-1
 var detail_center:=Vector3(INF,0,INF)
@@ -428,7 +431,9 @@ func set_occluders(camera:Vector3,targets:Array) -> void:
 				rects.append(Vector4(lo.x,lo.z,hi.x,hi.z))
 	fade_ids=found
 	while rects.size()<FADE_MAX: rects.append(Vector4.ZERO)
-	for material in [building_material,detail_material]:
+	var faded:Array=[building_material,detail_material]
+	faded.append_array(kit_materials)
+	for material in faded:
 		material.set_shader_parameter("fade_rect",rects)
 		material.set_shader_parameter("fade_count",found.size())
 
@@ -494,6 +499,13 @@ void fragment() {
 	barrel.radial_segments=10
 	barrel.rings=1
 	meshes.barrel=barrel
+	var blob:=SphereMesh.new()
+	blob.radius=.5
+	blob.height=1.
+	blob.radial_segments=9
+	blob.rings=5
+	meshes.bush=blob
+	meshes.flower=blob
 	for part in DETAIL_PARTS:
 		var mm:=MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -613,31 +625,315 @@ func update_view(center:Vector3,radius:float) -> void:
 	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15: return
 	_refresh_detail(center,reach,level)
 
+# Near a small giant, houses are built from the Medieval Village MegaKit pieces
+# (timber frames, glazed windows with shutters, doors, tiled roofs, chimneys); a
+# wider ring keeps the cheaper prism roofs and painted windows. The kit house hides
+# the building's own box while it is shown.
+const KIT_NEAR:=130.
+var kit_shown:PackedInt32Array=PackedInt32Array()
+
 func _refresh_detail(center:Vector3,reach:float,level:int) -> void:
 	_detail_meshes()
+	var use_kit:=level>=2 and _kit_ready()
+	if use_kit: reach=maxf(reach,KIT_NEAR*2.)
 	detail_level=level
 	detail_center=center
 	detail_radius=reach
 	detail_dirty=false
-	# Put back the flat ridge blocks of buildings that leave detail.
+	# Put back the flat ridge blocks and boxes of buildings that leave detail.
 	for i in detail_shown:
 		if states[i]==INTACT and crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],_original_pose(chunk_of[i],crown_of[i]))
+	for i in kit_shown:
+		if states[i]==INTACT: chunks[chunk_of[i]].set_instance_transform(slot_of[i],_original_pose(chunk_of[i],slot_of[i]))
 	detail_shown.clear()
+	kit_shown.clear()
 	var joined:={}
+	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-5.,0))
 	if level>=1:
 		for i in buildings_near(center,reach):
+			var near:=use_kit and Vector2(px[i]-center.x,pz[i]-center.z).length()<KIT_NEAR
 			var parts:=_parts(i,level)
+			if near:
+				var kit:=_kit_parts(i)
+				if not kit.is_empty():
+					parts=parts.duplicate()
+					for k in ["roof","gable","window","shutter","door","chimney","crate","fence"]: parts.erase(k)
+					parts.merge(kit)
+					kit_shown.append(i)
+					chunks[chunk_of[i]].set_instance_transform(slot_of[i],gone)
 			if parts.is_empty(): continue
 			detail_shown.append(i)
-			if crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(px[i],-5.,pz[i])))
+			if crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],gone)
 			for part in parts:
 				var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
 				data.append_array(parts[part])
 				joined[part]=data
-	for part in DETAIL_PARTS:
-		var mm:MultiMesh=detail_mm[part]
+	var keys:Array=DETAIL_PARTS.duplicate()
+	for k in kit_mm: keys.append(k)
+	for k in joined:
+		if not keys.has(k):
+			_kit_multimesh(k)
+			keys.append(k)
+	for part in keys:
+		var mm:MultiMesh=detail_mm[part] if detail_mm.has(part) else kit_mm[part]
 		var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
 		mm.instance_count=0
 		mm.instance_count=data.size()/16
 		if mm.instance_count>0: mm.buffer=data
 
+# --- Medieval Village MegaKit houses ------------------------------------------------
+
+const KIT_DIR:="res://assets/village/"
+const KIT_STOREY:=3.12
+var kit:Dictionary={}
+var kit_meshes:Dictionary={}
+var kit_mm:Dictionary={}
+var kit_materials:Array[ShaderMaterial]=[]
+var kit_failed:=false
+static var kit_shader:Shader
+
+func _kit_ready() -> bool:
+	if not kit.is_empty(): return true
+	if kit_failed: return false
+	var f:=FileAccess.open(KIT_DIR+"kit.json",FileAccess.READ)
+	if f==null:
+		kit_failed=true
+		return false
+	kit=JSON.parse_string(f.get_as_text())
+	return true
+
+func _kit_material(name:String) -> ShaderMaterial:
+	for mat in kit_materials:
+		if mat.resource_name==name: return mat
+	if kit_shader==null:
+		kit_shader=Shader.new()
+		kit_shader.code="""
+shader_type spatial;
+render_mode diffuse_burley, cull_disabled;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, hint_default_white;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic;
+uniform vec4 base_color : source_color = vec4(1.0);
+uniform bool use_normal = false;
+uniform int tint_mode = 0;
+uniform bool glass = false;
+uniform vec4 fade_rect[8];
+uniform int fade_count = 0;
+varying vec3 world_pos;
+void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	for (int k = 0; k < fade_count; k++) {
+		vec4 r = fade_rect[k];
+		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
+			vec2 q = mod(floor(FRAGCOORD.xy), 4.0);
+			if (mod(q.x + q.y * 2.0, 4.0) > 0.5) discard;
+		}
+	}
+	vec3 c = texture(albedo_tex, UV).rgb * base_color.rgb;
+	if (tint_mode == 1) c *= mix(vec3(1.0), COLOR.rgb * 1.25, 0.75);
+	if (glass) {
+		ALBEDO = vec3(0.10, 0.13, 0.16);
+		ROUGHNESS = 0.08;
+		SPECULAR = 0.9;
+		METALLIC = 0.2;
+	} else {
+		ALBEDO = c;
+		ROUGHNESS = 0.85;
+		SPECULAR = 0.25;
+		if (use_normal) NORMAL_MAP = texture(normal_tex, UV).rgb;
+	}
+}
+"""
+	var mat:=ShaderMaterial.new()
+	mat.resource_name=name
+	mat.shader=kit_shader
+	var info:Dictionary=kit.materials.get(name,{})
+	if info.get("albedo",false): mat.set_shader_parameter("albedo_tex",load(KIT_DIR+"mat_"+name+"_albedo.res"))
+	if info.get("normal",false):
+		mat.set_shader_parameter("normal_tex",load(KIT_DIR+"mat_"+name+"_normal.res"))
+		mat.set_shader_parameter("use_normal",true)
+	var col:Array=info.get("color",[1,1,1,1])
+	mat.set_shader_parameter("base_color",Color(col[0],col[1],col[2],1.))
+	mat.set_shader_parameter("tint_mode",1 if name in ["MI_Plaster","MI_RoundTiles"] else 0)
+	mat.set_shader_parameter("glass",name=="MI_WindowGlass")
+	kit_materials.append(mat)
+	return mat
+
+func _kit_multimesh(piece:String) -> MultiMesh:
+	if kit_mm.has(piece): return kit_mm[piece]
+	var mesh:ArrayMesh=load(KIT_DIR+piece+".res")
+	for s in mesh.get_surface_count(): mesh.surface_set_material(s,_kit_material(mesh.surface_get_name(s)))
+	var mm:=MultiMesh.new()
+	mm.transform_format=MultiMesh.TRANSFORM_3D
+	mm.use_colors=true
+	mm.mesh=mesh
+	var node:=MultiMeshInstance3D.new()
+	node.multimesh=mm
+	var big:=piece.begins_with("Wall") or piece.begins_with("Roof") or piece.begins_with("Prop_Chimney")
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if big else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	kit_mm[piece]=mm
+	return mm
+
+func _kit_add(out:Dictionary,piece:String,basis:Basis,origin_m:Vector3,at:Vector3,color:=Color.WHITE) -> void:
+	# Kit pieces are in metres; the world is in units.
+	_instance(out,piece,basis*Basis.from_scale(Vector3.ONE/UNIT_M),at+origin_m/UNIT_M,color)
+
+func _kit_parts(i:int) -> Dictionary:
+	var key:=i*4+3
+	if detail_cache.has(key): return detail_cache[key]
+	var out:={}
+	var foot:=Vector2(sx[i],sz[i])*UNIT_M
+	var h:=hh[i]*UNIT_M
+	if stall_ids.has(i):
+		out=_stall_parts(i)
+		detail_cache[key]=out
+		return out
+	if kinds[i]==2 or roof_colors[i].a<=0. or minf(foot.x,foot.y)<3.8:
+		detail_cache[key]=out
+		return out
+	var pick:=RandomNumberGenerator.new()
+	pick.seed=i*104729+7
+	var at:=Vector3(px[i],0,pz[i])
+	var hall:=kinds[i]==1
+	var plaster:Color=colors[i].lightened(.25)
+	plaster.a=1.
+	var tiles:Color=roof_colors[i]
+	tiles.a=1.
+	var nx:=maxi(2,roundi(foot.x/2.))
+	var nz:=maxi(2,roundi(foot.y/2.))
+	var floors:=clampi(roundi(h/KIT_STOREY),1,3)
+	var ys:=h/(floors*KIT_STOREY)
+	var top:=floors*KIT_STOREY*ys
+	var door_side:=pick.randi()%4
+	var door_slot:=-1
+	var window_wall:="Wall_UnevenBrick_Window_Wide_Round" if hall else "Wall_Plaster_Window_Wide_Flat"
+	var window_piece:="Window_Wide_Round1" if hall else "Window_Wide_Flat1"
+	for side in 4:
+		# Sides: +x, -x, +z, -z. Kit walls face +z outward.
+		var normal:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][side]
+		var modules:=nz if side<2 else nx
+		var length:=foot.y if side<2 else foot.x
+		var depth:=(foot.x if side<2 else foot.y)*.5
+		var stretch:=length/(modules*2.)
+		var face:=Basis(Vector3.UP,atan2(normal.x,normal.z))
+		var tangent:=face.x
+		if side==door_side: door_slot=modules/2
+		for f in floors:
+			for k in modules:
+				var u:=((k+.5)*2.-modules)*stretch
+				var o:=normal*(depth-.1)+tangent*u+Vector3.UP*f*KIT_STOREY*ys
+				var shape:=face*Basis.from_scale(Vector3(stretch,ys,1.))
+				var is_door:=side==door_side and f==0 and k==door_slot
+				var windowed:=not is_door and (k+f+side)%2==0
+				var wall:String
+				if is_door: wall="Wall_UnevenBrick_Door_Round" if hall else "Wall_Plaster_Door_Flat"
+				elif windowed: wall=window_wall if f==0 or hall else "Wall_Plaster_Window_Thin_Round"
+				elif hall: wall="Wall_UnevenBrick_Straight"
+				else: wall="Wall_Plaster_Straight_Base" if f==0 else ("Wall_Plaster_WoodGrid" if pick.randf()<.6 else "Wall_Plaster_Straight")
+				_kit_add(out,wall,shape,o,at,plaster)
+				if is_door: _kit_add(out,"Door_1_Round" if hall else "Door_1_Flat",shape,o,at)
+				elif windowed:
+					var glass:=window_piece if f==0 or hall else "Window_Thin_Round1"
+					_kit_add(out,glass,shape,o,at)
+					if glass=="Window_Wide_Flat1" and pick.randf()<.7:
+						_kit_add(out,"WindowShutters_Wide_Flat_Open" if pick.randf()<.6 else "WindowShutters_Wide_Flat_Closed",shape,o,at)
+		# Corner posts.
+		var corner:Vector3=normal*depth+tangent*length*.5
+		for f in floors:
+			_kit_add(out,"Corner_Exterior_Brick" if hall else "Corner_Exterior_Wood",Basis.from_scale(Vector3(1.,ys,1.)),corner+Vector3.UP*f*KIT_STOREY*ys,at)
+	# Roof: ridge along the long side, the closest kit size stretched to fit.
+	var along_x:=foot.x>foot.y
+	var span:=minf(foot.x,foot.y)
+	var run:=maxf(foot.x,foot.y)
+	var w:=4 if span<5. else (6 if span<7. else 8)
+	var lengths:Array={4:[4,6,8],6:[6,8,10,12],8:[8,10,12]}[w]
+	var l:int=lengths[0]
+	for c in lengths:
+		if absf(c-run)<absf(l-run): l=c
+	var roof:="Roof_RoundTiles_%dx%d" % [w,l]
+	var turn:=Basis(Vector3.UP,PI*.5) if along_x else Basis()
+	var box:Dictionary=kit.pieces[roof]
+	var centre:=Vector3(float(box.pos[0])+float(box.size[0])*.5,0,float(box.pos[2])+float(box.size[2])*.5)
+	var rs:=Vector3(span/w,(ys+1.)*.5,run/l)
+	_kit_add(out,roof,turn*Basis.from_scale(rs),Vector3.UP*top-turn*(centre*rs),at,tiles)
+	# Gable ends under the roof at both ends of the ridge.
+	var gable:="Roof_Front_Brick%d" % w
+	for e in [-1.,1.]:
+		var outward:=turn*Vector3(0,0,e)
+		_kit_add(out,gable,Basis(Vector3.UP,atan2(outward.x,outward.z))*Basis.from_scale(Vector3(span/w,rs.y,1.)),Vector3.UP*top+outward*(run*.5-.1),at,plaster)
+	# Chimney through the roof on one side of the ridge.
+	if pick.randf()<.8:
+		var side_off:=turn*Vector3(span*.22*(1. if pick.randf()<.5 else -1.),0,run*pick.randf_range(-.3,.3))
+		_kit_add(out,"Prop_Chimney2",Basis(),Vector3.UP*(top+.3)+side_off,at)
+	# Yard: crates by the door, a picket fence, bushes and flowers along the walls.
+	var front:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][door_side]
+	var front_depth:=(foot.x if door_side<2 else foot.y)*.5
+	var along:=Vector3(front.z,0,-front.x)
+	var front_len:=foot.y if door_side<2 else foot.x
+	for c in pick.randi_range(0,3):
+		var spot:=at+(front*(front_depth+.9)+along*pick.randf_range(-.45,.45)*front_len)/UNIT_M
+		if blocked(spot.x,spot.z): continue
+		var size:=pick.randf_range(.55,.8)
+		_kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf()*.5)*Basis.from_scale(Vector3.ONE*size),Vector3.ZERO,spot)
+		if pick.randf()<.35: _kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf())*Basis.from_scale(Vector3.ONE*size*.8),Vector3.UP*size*1.05,spot)
+	if pick.randf()<.45:
+		var line:=at+front*(front_depth+3.2)/UNIT_M
+		var posts:=int(front_len/2.)+1
+		for p in posts:
+			var spot:=line+along*((p-(posts-1)*.5)*2.06)/UNIT_M
+			if blocked(spot.x,spot.z) or on_lane(spot.x,spot.z): continue
+			_kit_add(out,"Prop_WoodenFence_Single",Basis(Vector3.UP,atan2(along.x,along.z)-PI*.5),Vector3.ZERO,spot)
+	for side in 4:
+		var normal:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][side]
+		var tangent:=Vector3(normal.z,0,-normal.x)
+		var len_:=foot.y if side<2 else foot.x
+		var depth:=(foot.x if side<2 else foot.y)*.5
+		for b in pick.randi_range(0,2):
+			var spot:=at+(normal*(depth+.45)+tangent*pick.randf_range(-.45,.45)*len_)/UNIT_M
+			if blocked(spot.x,spot.z) or on_lane(spot.x,spot.z): continue
+			var r:=pick.randf_range(.45,.8)
+			_instance(out,"bush",Basis.from_scale(Vector3(r*2.,r*1.5,r*2.)/UNIT_M),spot+Vector3.UP*r*.6/UNIT_M,Color("4c6e34").lerp(Color("6a8a3c"),pick.randf()))
+			if pick.randf()<.6:
+				var bloom:Color=[Color("d84a5a"),Color("e8c84a"),Color("f0eef0"),Color("9a5ad0"),Color("e8823a")][pick.randi()%5]
+				for k in 5:
+					var a:=k*2.4+pick.randf()
+					_instance(out,"flower",Basis.from_scale(Vector3.ONE*.14/UNIT_M),spot+Vector3(cos(a)*r*.8,r*1.05+sin(k*1.7)*r*.25,sin(a)*r*.8)/UNIT_M,bloom)
+	# A cart by some doors.
+	if pick.randf()<.18:
+		var n2:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][door_side]
+		var spot:=at+n2*((foot.x if door_side<2 else foot.y)*.5+2.2)/UNIT_M
+		if not blocked(spot.x,spot.z): _kit_add(out,"Prop_Wagon",Basis(Vector3.UP,atan2(n2.z,-n2.x)),Vector3.ZERO,spot)
+	detail_cache[key]=out
+	return out
+
+
+
+# Market stall: four posts, a counter with a cloth, and a sloping striped awning.
+func _stall_parts(i:int) -> Dictionary:
+	var out:={}
+	var at:=Vector3(px[i],0,pz[i])
+	var foot:=Vector2(sx[i],sz[i])
+	var cloth:Color=roof_colors[i]
+	cloth.a=1.
+	var wood:=Color("6b4a2e")
+	var to_square:=Vector2(SQUARE.x-px[i],SQUARE.y-pz[i]).normalized()
+	var front:=Vector3(to_square.x,0,to_square.y)
+	var side:=Vector3(front.z,0,-front.x)
+	var wide:=maxf(foot.x,foot.y)
+	var deep:=minf(foot.x,foot.y)
+	var face:=Basis(side,Vector3.UP,front)
+	for sx_ in [-1.,1.]:
+		for sz_ in [-1.,1.]:
+			var post_h:float=m(2.5) if sz_>0. else m(2.1)
+			var spot:Vector3=at+side*sx_*(wide*.5-m(.1))+front*sz_*(deep*.5-m(.1))
+			_instance(out,"door",face*Basis.from_scale(Vector3(m(.12),post_h,m(.12))),spot+Vector3.UP*post_h*.5,wood)
+	# Counter and its cloth.
+	_instance(out,"window",face*Basis.from_scale(Vector3(wide-m(.3),m(.9),deep*.45)),at+front*deep*.2+Vector3.UP*m(.45),Color("8a6440"))
+	_instance(out,"shutter",face*Basis.from_scale(Vector3(wide-m(.2),m(.06),deep*.5)),at+front*deep*.2+Vector3.UP*m(.93),cloth.lightened(.35))
+	# Awning sloping down toward the customers, in two cloth colours.
+	var slope:=atan2(m(.45),deep)
+	for k in 4:
+		var u:=(k+.5)/4.-.5
+		var color:Color=cloth if k%2==0 else Color("efe6d2")
+		_instance(out,"shutter",face*Basis(Vector3.RIGHT,slope)*Basis.from_scale(Vector3(wide/4.+m(.02),m(.05),deep+m(.5))),at+side*u*wide+Vector3.UP*m(2.35),color)
+	return out
