@@ -158,5 +158,43 @@ func run() -> void:
 	check(v.heat>heat0+5.,"and raises the alarm (%.1f -> %.1f)" % [heat0,v.heat])
 	check(not g.try_quake() and g.quake_cooldown>0.,"then needs to cool down (%.1f s)" % g.quake_cooldown)
 
+	# 10. Key 3 only up to 5 m; above that, fruit trees, stalls and small people are pulled in by touch.
+	await fresh()
+	p=g.fighters[0]
+	set_height(4.)
+	var tree:Dictionary={}
+	for f in v.fruit:
+		if not f.stall:
+			tree=f
+			break
+	p.global_position=Vector3(tree.pos.x+1.,0,tree.pos.z+1.)
+	await steps(2)
+	var before_eat:float=p.mass
+	check(v.try_eat() and p.mass>before_eat,"a 4 m giant still picks fruit with 3")
+	await fresh()
+	p=g.fighters[0]
+	set_height(7.)
+	p.global_position=Vector3(tree.pos.x+1.,0,tree.pos.z+1.)
+	check(not v.try_eat(),"over 5 m key 3 no longer picks fruit")
+	var before_pull:float=p.mass
+	await steps(70)
+	var taken:=false
+	for f in v.fruit:
+		if f.get("taken",false): taken=true
+	check(taken and p.mass>before_pull,"walking up to a fruit tree pulls it in (%.0f -> %.0f)" % [before_pull,p.mass])
+	check(v.food_target<0,"and no '3' prompt shows over 5 m")
+	var small:=-1
+	for i in v.villagers:
+		if v.tier[i]!=v.GONE:
+			small=i
+			break
+	set_height(14.)
+	v.pos[small]=p.global_position+Vector3(2.,0,0)
+	v.vel[small]=Vector3.ZERO
+	var eaten0:int=v.eaten
+	var mass0:float=p.mass
+	await steps(80)
+	check(v.eaten>eaten0 and p.mass>mass0,"a person beside a 14 m giant is pulled in (%d)" % (v.eaten-eaten0))
+
 	print("VILLAGE39 %d checks, %d failures" % [checks,failures])
 	quit(1 if failures>0 else 0)

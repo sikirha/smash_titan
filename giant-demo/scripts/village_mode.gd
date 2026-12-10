@@ -398,6 +398,7 @@ func step(dt:float) -> void:
 	clock+=dt
 	frame+=1
 	world.heft_reference=player.mass
+	world.absorb=RUBBLE_SHARE*growth_share()
 	world.collider_floor=.85*player.size_factor
 	world.giant_height_m=height_meters()
 	var cam:Camera3D=game.camera
@@ -427,6 +428,7 @@ func step(dt:float) -> void:
 	_step_missiles(dt,pose)
 	_step_ballistae(dt,pose)
 	_step_meals(dt)
+	_step_absorb(dt)
 	draw_dt=dt
 	_draw_crowd()
 	player.speed_scale=pace_scale()
@@ -951,6 +953,7 @@ var building_hooked:=false
 
 func _clear_threats() -> void:
 	evacuated=false
+	pulls.clear()
 	heat=0.
 	stars=0
 	quiet=0.
@@ -1412,7 +1415,7 @@ func _plant_fruit() -> void:
 			crates.append(Transform3D(tilt*Basis.from_scale(Vector3(m(.65),m(.5),m(.5))),Vector3(p.x,m(.25),p.y)))
 			crate_colors.append(Color("8a6440").lerp(Color("b08955"),rng.randf()))
 			tops.append(Vector3(p.x,m(.5),p.y))
-		fruit.append({"pos":Vector3(base.x,m(.6),base.y),"left":6,"stall":true,"tops":tops,"name":"노점 과일"})
+		fruit.append({"pos":Vector3(base.x,m(.6),base.y),"left":6,"stall":true,"tops":tops,"name":"노점 과일","crate":crates.size()-3,"stall_n":fruit.size()})
 	# Orchard rows beside the square, fruit trees in garden lots, and a few wild ones outside.
 	var trees:Array[Vector2]=[]
 	var orchard:Vector2=world.ORCHARD
@@ -1423,18 +1426,18 @@ func _plant_fruit() -> void:
 		for j in count:
 			var at:=orchard+Vector2(-half+step_*(i+.5),-half+step_*(j+.5))+Vector2(rng.randf_range(-.6,.6),rng.randf_range(-.6,.6))
 			if world.blocked(at.x,at.y) or world.on_lane(at.x,at.y): continue
+			fruit.append(_tree_food(at,"과수원",trees.size()))
 			trees.append(at)
-			fruit.append(_tree_food(at,"과수원"))
 	for at in world.garden_spots:
 		var spot:Vector2=at
 		if world.blocked(spot.x,spot.y): continue
+		fruit.append(_tree_food(spot,"마당 과일나무",trees.size()))
 		trees.append(spot)
-		fruit.append(_tree_food(spot,"마당 과일나무"))
 	for t in 30:
 		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.VILLAGE_HALF)-20.)
 		if world.blocked(at.x,at.y) or world.in_castle(at.x,at.y,20.): continue
+		fruit.append(_tree_food(at,"과일나무",trees.size()))
 		trees.append(at)
-		fruit.append(_tree_food(at,"과일나무"))
 	mm_tree.instance_count=trees.size()
 	mm_crown.instance_count=trees.size()*2
 	for n in trees.size():
@@ -1457,8 +1460,8 @@ func _plant_fruit() -> void:
 func m(metres:float) -> float:
 	return metres/UNIT_M
 
-func _tree_food(at:Vector2,label:String) -> Dictionary:
-	return {"pos":Vector3(at.x,m(3.2),at.y),"left":4,"stall":false,"name":label}
+func _tree_food(at:Vector2,label:String,tree:int) -> Dictionary:
+	return {"pos":Vector3(at.x,m(3.2),at.y),"left":4,"stall":false,"name":label,"tree":tree}
 
 const FRUIT_COLORS:=[Color("c0392b"),Color("d9a02b"),Color("b8321f"),Color("8db34a"),Color("e0662a")]
 
@@ -1495,7 +1498,7 @@ func _fruit_in_reach() -> int:
 	var best:=-1
 	var best_d:=INF
 	for n in fruit.size():
-		if int(fruit[n].left)<=0: continue
+		if int(fruit[n].left)<=0 or fruit[n].get("taken",false): continue
 		var d:=Vector2(fruit[n].pos.x-me.x,fruit[n].pos.z-me.z).length()
 		if d<reach+(m(2.2) if not fruit[n].stall else m(.8)) and d<best_d:
 			best=n
@@ -1504,7 +1507,7 @@ func _fruit_in_reach() -> int:
 
 # Halo on the reachable food, and screen marks: a prompt over it, arrows to the nearest others.
 func _step_food_marks(cam:Camera3D) -> void:
-	food_target=_fruit_in_reach()
+	food_target=_fruit_in_reach() if height_meters()<=AUTO_ABSORB_M else -1
 	if food_target>=0:
 		var f:Dictionary=fruit[food_target]
 		var size:=Vector3(m(2.4),m(1.4),m(2.4)) if f.stall else Vector3(m(4.4),m(3.6),m(4.4))
@@ -1525,7 +1528,7 @@ func _step_food_marks(cam:Camera3D) -> void:
 		var top:Vector3=f.pos+Vector3.UP*(m(1.) if f.stall else m(2.4))
 		if not cam.is_position_behind(top): marks.append({"at":cam.unproject_position(top),"text":"3  훔쳐 먹기","main":true})
 	# Only nudge toward food while the giant is still small enough to live on it.
-	if height_meters()<9.:
+	if height_meters()<=AUTO_ABSORB_M:
 		var shown:={}
 		for e in near:
 			if marks.size()>=4: break
@@ -1586,6 +1589,9 @@ func _mouth() -> Vector3:
 	return player.global_position+Vector3.UP*giant_units()*.9
 
 func try_eat() -> bool:
+	if height_meters()>AUTO_ABSORB_M:
+		game.hud.say("5 m가 넘으면 과일나무·노점·작은 사람 곁에 가기만 해도 저절로 빨아들여.",1.6)
+		return false
 	if not meals.is_empty(): return true
 	var hg:=giant_units()
 	var me:Vector3=player.global_position
@@ -1597,7 +1603,7 @@ func try_eat() -> bool:
 		var f:Dictionary=fruit[best]
 		f.left=int(f.left)-1
 		_draw_fruit()
-		player.gain_mass(FRUIT_GAIN,true)
+		player.gain_mass(FRUIT_GAIN*growth_share(),true)
 		game.swallowed_food(_mouth(),player)
 		if f.stall: raise_heat(2.5,f.pos,24.)
 		return true
@@ -1622,6 +1628,101 @@ func try_eat() -> bool:
 	_scream(pos[pick])
 	return true
 
+# --- Absorbing by touch (over 5 m) ---------------------------------------------------
+# A giant this big no longer picks fruit by hand: fruit trees, market stalls and people
+# small enough to swallow are pulled into it when it comes within reach, shrinking as
+# they fly to the mouth. The gain shows as the usual mass number over the giant.
+
+const AUTO_ABSORB_M:=5.
+# Base share of a fallen house's mass left as rubble to absorb (the world's own default).
+const RUBBLE_SHARE:=.006
+const TREE_GAIN:=30.
+const STALL_GAIN:=45.
+const MAX_PULLS:=8
+var pulls:Array[Dictionary]=[]
+var pull_clock:=0.
+
+# Multiplier on everything the giant takes in, by height. The village alone does not
+# hold enough for 50 m at the base rate, and later stages should not drag: tuned with
+# tools/village_bot.gd against 5 m at 10 min, 12 m 25, 20 m 40, 35 m 60, 50 m 80.
+const GROWTH_BANDS:=[[0.,1.],[5.,1.],[12.,1.],[20.,1.],[35.,1.],[60.,1.]]
+
+func growth_share() -> float:
+	var h:=height_meters()
+	for k in range(GROWTH_BANDS.size()-1,-1,-1):
+		if h>=GROWTH_BANDS[k][0]:
+			if k==GROWTH_BANDS.size()-1: return GROWTH_BANDS[k][1]
+			var a:Array=GROWTH_BANDS[k]
+			var b:Array=GROWTH_BANDS[k+1]
+			return lerpf(a[1],b[1],(h-a[0])/(b[0]-a[0]))
+	return 1.
+
+func absorb_reach() -> float:
+	return giant_units()*.42+m(1.5)
+
+func _step_absorb(dt:float) -> void:
+	_step_pulls(dt)
+	if height_meters()<=AUTO_ABSORB_M: return
+	pull_clock-=dt
+	if pull_clock>0.: return
+	pull_clock=.12
+	var me:Vector2=player.planar_position()
+	var reach:=absorb_reach()
+	for n in fruit.size():
+		if pulls.size()>=MAX_PULLS: return
+		var f:Dictionary=fruit[n]
+		if f.get("taken",false): continue
+		var d:=Vector2(f.pos.x-me.x,f.pos.z-me.y).length()
+		if d>reach+(m(1.5) if f.stall else m(2.2)): continue
+		f.taken=true
+		var gain:=(STALL_GAIN if f.stall else TREE_GAIN)+int(f.left)*FRUIT_GAIN
+		f.left=0
+		var parts:Array=[]
+		if f.stall:
+			for k in 3: parts.append([mm_crate,int(f.crate)+k,mm_crate.get_instance_transform(int(f.crate)+k)])
+			var ids:Array=world.stall_ids.keys()
+			var stall_n:=int(f.stall_n)
+			if stall_n<ids.size(): world.break_building(int(ids[stall_n]),Vector3(f.pos),player,Vector2.RIGHT)
+			raise_heat(2.,f.pos,30.)
+		else:
+			var t:=int(f.tree)
+			parts.append([mm_tree,t,mm_tree.get_instance_transform(t)])
+			parts.append([mm_crown,t*2,mm_crown.get_instance_transform(t*2)])
+			parts.append([mm_crown,t*2+1,mm_crown.get_instance_transform(t*2+1)])
+		pulls.append({"parts":parts,"t":0.,"gain":gain*growth_share()})
+		_draw_fruit()
+	# People small enough to swallow whole.
+	var share:float=player.mass*EDIBLE_SHARE
+	var me3:Vector3=player.global_position
+	for i in villagers:
+		if meals.size()>=MAX_PULLS: return
+		if tier[i]==GONE or mood[i]==HELD or kg[i]*100./70.>share: continue
+		if absf(pos[i].x-me3.x)>reach or absf(pos[i].z-me3.z)>reach: continue
+		if Vector2(pos[i].x-me3.x,pos[i].z-me3.z).length()>reach: continue
+		if bodies[i]!=null: _release_body(i)
+		tier[i]=DRAWN
+		mood[i]=HELD
+		meals.append({"i":i,"t":0.,"from":pos[i]})
+		raise_heat(3.,pos[i],30.)
+
+func _step_pulls(dt:float) -> void:
+	if pulls.is_empty(): return
+	var mouth:=_mouth()
+	for n in range(pulls.size()-1,-1,-1):
+		var pull:Dictionary=pulls[n]
+		pull.t=float(pull.t)+dt
+		var u:=clampf(pull.t/.7,0.,1.)
+		var e:=u*u
+		for part in pull.parts:
+			var mm:MultiMesh=part[0]
+			var xf:Transform3D=part[2]
+			mm.set_instance_transform(int(part[1]),Transform3D(xf.basis*(1.-e*.95),xf.origin.lerp(mouth,e)+Vector3.UP*sin(PI*u)*giant_units()*.1))
+		if u<1.: continue
+		for part in pull.parts: (part[0] as MultiMesh).set_instance_transform(int(part[1]),Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-50,0)))
+		player.gain_mass(float(pull.gain),true)
+		game.swallowed_food(mouth,player)
+		pulls.remove_at(n)
+
 func _step_meals(dt:float) -> void:
 	for n in range(meals.size()-1,-1,-1):
 		var meal:Dictionary=meals[n]
@@ -1637,7 +1738,7 @@ func _step_meals(dt:float) -> void:
 		_hide(i)
 		if role[i]==VILLAGER: eaten+=1
 		else: defenders_down+=1
-		player.gain_mass(kg[i]*100./70.*PERSON_GAIN_SHARE,true)
+		player.gain_mass(kg[i]*100./70.*PERSON_GAIN_SHARE*growth_share(),true)
 		game.swallowed_food(_mouth(),player)
 
 # --- Screams -----------------------------------------------------------------------
