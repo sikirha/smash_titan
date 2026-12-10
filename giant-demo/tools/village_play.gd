@@ -112,6 +112,18 @@ func run() -> void:
 		set_height(h)
 		await physics(90)
 		await shot(name)
+	if want("far"):
+		# Crowd seen from far: sprites past 150 units, far meshes, near models.
+		game_camera()
+		set_height(1.8)
+		await physics(30)
+		var at:Vector3=p.global_position
+		eye_camera(at+Vector3(0,M.call(40.),M.call(110.)),at+Vector3(0,0,M.call(-20.)),35.)
+		await frames(4)
+		await shot("far")
+		eye_camera(at+Vector3(0,M.call(25.),M.call(70.)),at+Vector3(0,0,M.call(-10.)),20.)
+		await frames(4)
+		await shot("far_zoom")
 	if want("giant20"):
 		game_camera()
 		set_height(20.)
