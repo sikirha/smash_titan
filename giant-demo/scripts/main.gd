@@ -1318,11 +1318,14 @@ func _input(e: InputEvent) -> void:
 						keys[&"right"]=e.pressed
 						var player:Fighter=fighters[0]
 						var link:=player.link_owner
+						if not e.pressed and is_instance_valid(held_prop) and keys.get(&"prop_swing",false):
+							taps[&"prop_throw"]=true
+							keys.erase(&"prop_swing")
 						if not e.pressed and keys.has(&"monster_spin"):
 							taps[&"spin_release"]=keys[&"monster_spin"]
 							keys.erase(&"monster_spin")
 						if e.pressed:
-							if is_instance_valid(held_prop): pass # Held items are thrown with R now, not swung on the mouse.
+							if is_instance_valid(held_prop): keys[&"prop_swing"]=true
 							elif is_instance_valid(link) and link.rider==player and link.can_spin_monster():
 								keys[&"monster_spin"]=link
 								taps[&"spin_press"]=link
@@ -1668,7 +1671,7 @@ func _process(dt: float) -> void:
 			if player.get_meta("prop_braced",false):
 				info="회전 %.2f바퀴/초 · 커서 방향 이동 · 우클릭 떼서 던지기" % (absf(float(prop_turn_rates.get(player,0.)))/TAU)
 			else:
-				info="좌클릭 물건으로 치기 · R 커서로 던지기 · 2 내려놓기"
+				info="좌클릭 치기 · 우클릭 유지 회전 던지기 · R 커서로 던지기 · 2 내려놓기"
 			if prop_edible(held_prop,player): info+="   ·   3 먹기"
 			if player.get_meta("two_hand",false): info="두 손으로 드는 중 · R 머리 위에서 던지기 · 1 또는 2 내려놓기"
 		if is_instance_valid(fighters[0].swallow_target): info="입으로 가져가는 중"
