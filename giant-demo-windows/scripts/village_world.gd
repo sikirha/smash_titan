@@ -4,7 +4,11 @@ extends "res://scripts/city_world.gd"
 # 모든 크기는 실제 크기다: 1 단위 ≈ 0.554 m, 사람 키(1.8 m)가 거인 시작 키와 같다.
 
 const UNIT_M:=1.8/3.248
-const VILLAGE_HALF:=300.
+# The town (CORE) sits in open country: farmsteads, hamlets and woods out to the edge,
+# so a giant that outgrows the town (up to 50 m) still has a land to walk and eat.
+const VILLAGE_HALF:=1100.
+# The town and its first ring of farms, where the crowd lives.
+const TOWN_HALF:=300.
 const CORE:=215.
 const LANE_PITCH:=34.
 const LANE_HALF:=3.6
@@ -27,6 +31,8 @@ func _init() -> void:
 	seed_value=1347
 	chunk_size=60.
 	cell_size=16.
+	# Wide chunks: the countryside is sparse, and each chunk is one draw call.
+	chunk_size=110.
 	reach_pad=22.
 	# Timber, wattle and stone are light for their size next to a modern block.
 	density=25.
@@ -195,7 +201,26 @@ func _town_block(bi:int,bj:int,buffers:Array[PackedFloat32Array]) -> void:
 			var at:=Vector2(x,z)+slack.max(Vector2.ZERO)*.5*Vector2(rng.randf_range(-1,1),rng.randf_range(-1,1))
 			_piece(at,foot,h,k,_wall_color(),_roof_color(),buffers)
 
+# Woods: soft blobs of forest away from the town, from a few overlapping waves.
+static func forest_at(x:float,z:float) -> float:
+	var r:=Vector2(x,z).length()
+	if r<CORE+70.: return 0.
+	var w:=sin(x*.0061+1.1)*sin(z*.0053+.4)+.6*sin(x*.013-z*.009+2.)+.35*sin(x*.031+z*.027)
+	return smoothstep(.55,.95,w)*smoothstep(CORE+70.,CORE+150.,r)
+
+# Hamlet centres out in the fields.
+const HAMLETS:=[Vector2(520.,140.),Vector2(-480.,380.),Vector2(160.,-620.),Vector2(-700.,-260.),Vector2(780.,-520.),Vector2(-180.,820.),Vector2(640.,700.),Vector2(-860.,640.)]
+
 func _farms(buffers:Array[PackedFloat32Array]) -> void:
+	for c in HAMLETS:
+		var centre:Vector2=c
+		# A small green with a chapel and a ring of cottages.
+		_piece(centre+Vector2(0,-14.),Vector2(m(14.),m(8.)),m(8.),1,Color("cfc6b0"),Color("5d6670"),buffers)
+		var houses:=rng.randi_range(7,11)
+		for h in houses:
+			var a:=TAU*h/houses+rng.randf_range(-.2,.2)
+			var at:=centre+Vector2.RIGHT.rotated(a)*rng.randf_range(24.,40.)
+			_piece(at,Vector2(rng.randf_range(m(5.),m(7.)),rng.randf_range(m(5.),m(7.))),rng.randf_range(m(4.),m(6.)),0,_wall_color(),_roof_color(),buffers)
 	var step:=56.
 	var n:=int(city_half/step)
 	for i in range(-n,n+1):
@@ -203,10 +228,139 @@ func _farms(buffers:Array[PackedFloat32Array]) -> void:
 			var at:=Vector2(i*step,j*step)+Vector2(rng.randf_range(-14,14),rng.randf_range(-14,14))
 			var r:=at.length()
 			if r<CORE+18. or absf(at.x)>city_half-20. or absf(at.y)>city_half-20.: continue
-			if in_castle(at.x,at.y,30.) or rng.randf()>.32: continue
+			if in_castle(at.x,at.y,30.) or rng.randf()>(.32 if r<TOWN_HALF+60. else .2): continue
+			if forest_at(at.x,at.y)>.1 or _near_hamlet(at,60.): continue
 			_piece(at,Vector2(m(8.),m(6.)),m(4.5),0,_wall_color(),_roof_color(),buffers)
 			var barn:=at+Vector2(rng.randf_range(16,22)*(1 if rng.randf()<.5 else -1),rng.randf_range(-6,6))
 			_piece(barn,Vector2(m(12.),m(8.)),m(6.),1,Color("7a5a3c"),Color("a38b55"),buffers)
+
+func _near_hamlet(at:Vector2,r:float) -> bool:
+	for c in HAMLETS:
+		if at.distance_to(c)<r: return true
+	return false
+
+# --- Trees -----------------------------------------------------------------------
+# Woods and hedgerow trees, drawn in wide chunks so off-screen woods cost nothing.
+# Each tree is a row in packed arrays; a big giant pulls them in by touch (village mode).
+
+const TREE_CHUNK:=220.
+const TREE_CELL:=40.
+var tree_pos:=PackedVector2Array()
+var tree_size:=PackedFloat32Array()
+var tree_alive:=PackedByteArray()
+var tree_chunk:=PackedInt32Array()
+var tree_slot:=PackedInt32Array()
+var tree_cells:Dictionary={}
+var tree_trunks:Array[MultiMesh]=[]
+var tree_crowns:Array[MultiMesh]=[]
+
+func _plant_trees() -> void:
+	tree_pos.clear(); tree_size.clear(); tree_alive.clear(); tree_chunk.clear(); tree_slot.clear(); tree_cells.clear()
+	var spots:Array[Vector2]=[]
+	var step:=m(7.)
+	var n:=int(city_half/step)
+	for i in range(-n,n+1):
+		for j in range(-n,n+1):
+			var at:=Vector2(i*step,j*step)+Vector2(rng.randf_range(-.45,.45),rng.randf_range(-.45,.45))*step
+			if absf(at.x)>city_half-8. or absf(at.y)>city_half-8.: continue
+			var f:=forest_at(at.x,at.y)
+			if f<=0. or rng.randf()>f: continue
+			if blocked(at.x,at.y) or _near_hamlet(at,50.) or in_castle(at.x,at.y,40.): continue
+			spots.append(at)
+	var chunks_n:=ceili(city_half*2./TREE_CHUNK)
+	var per:Array[PackedFloat32Array]=[]
+	var per_crown:Array[PackedFloat32Array]=[]
+	per.resize(chunks_n*chunks_n)
+	per_crown.resize(chunks_n*chunks_n)
+	for at in spots:
+		var k:=tree_pos.size()
+		var s:=rng.randf_range(.8,1.35)
+		tree_pos.append(at)
+		tree_size.append(s)
+		tree_alive.append(1)
+		var c:=clampi(floori((at.x+city_half)/TREE_CHUNK),0,chunks_n-1)+clampi(floori((at.y+city_half)/TREE_CHUNK),0,chunks_n-1)*chunks_n
+		tree_chunk.append(c)
+		tree_slot.append(per[c].size()/16)
+		var trunk:=Transform3D(Basis.from_scale(Vector3(m(.45),m(5.),m(.45))*s),Vector3(at.x,m(2.5)*s,at.y))
+		var green:=Color("3f6b34").lerp(Color("5a7f3a"),rng.randf())
+		var crown:=Transform3D(Basis(Vector3.UP,rng.randf()*TAU)*Basis.from_scale(Vector3(m(5.5),m(6.5),m(5.5))*s),Vector3(at.x,m(7.2)*s,at.y))
+		per[c].append_array(_xf_floats(trunk,Color("4e3a26")))
+		per_crown[c].append_array(_xf_floats(crown,green))
+		var cell:=Vector2i(floori(at.x/TREE_CELL),floori(at.y/TREE_CELL))
+		if not tree_cells.has(cell): tree_cells[cell]=PackedInt32Array()
+		var list:PackedInt32Array=tree_cells[cell]
+		list.append(k)
+		tree_cells[cell]=list
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.roughness=.95
+	var trunk_mesh:=CylinderMesh.new()
+	trunk_mesh.top_radius=.35
+	trunk_mesh.bottom_radius=.5
+	trunk_mesh.height=1.
+	trunk_mesh.radial_segments=5
+	trunk_mesh.rings=1
+	trunk_mesh.material=mat
+	var crown_mesh:=SphereMesh.new()
+	crown_mesh.radius=.5
+	crown_mesh.height=1.
+	crown_mesh.radial_segments=8
+	crown_mesh.rings=4
+	crown_mesh.material=mat
+	tree_trunks.clear()
+	tree_crowns.clear()
+	for c in per.size():
+		for pair in [[per[c],trunk_mesh,tree_trunks],[per_crown[c],crown_mesh,tree_crowns]]:
+			var data:PackedFloat32Array=pair[0]
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_colors=true
+			mm.mesh=pair[1]
+			mm.instance_count=data.size()/16
+			if mm.instance_count>0:
+				mm.buffer=data
+				var node:=MultiMeshInstance3D.new()
+				node.multimesh=mm
+				node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(node)
+			pair[2].append(mm)
+
+static func _xf_floats(xf:Transform3D,col:Color) -> PackedFloat32Array:
+	var b:=xf.basis
+	return PackedFloat32Array([b.x.x,b.y.x,b.z.x,xf.origin.x,b.x.y,b.y.y,b.z.y,xf.origin.y,b.x.z,b.y.z,b.z.z,xf.origin.z,col.r,col.g,col.b,col.a])
+
+func trees_near(at:Vector2,r:float) -> PackedInt32Array:
+	var out:=PackedInt32Array()
+	for cx in range(floori((at.x-r)/TREE_CELL),floori((at.x+r)/TREE_CELL)+1):
+		for cz in range(floori((at.y-r)/TREE_CELL),floori((at.y+r)/TREE_CELL)+1):
+			var list=tree_cells.get(Vector2i(cx,cz))
+			if list==null: continue
+			for k in list:
+				if tree_alive[k]==1 and tree_pos[k].distance_squared_to(at)<r*r: out.append(k)
+	return out
+
+func tree_transforms(k:int) -> Array:
+	var c:=tree_chunk[k]
+	var s:=tree_slot[k]
+	return [[tree_trunks[c],s,tree_trunks[c].get_instance_transform(s)],[tree_crowns[c],s,tree_crowns[c].get_instance_transform(s)]]
+
+# Real mass of a tree (about 1.5 t for a full-grown one), in game mass (100 = 70 kg).
+func tree_mass(k:int) -> float:
+	return 1500.*pow(tree_size[k],3.)*100./70.
+
+var trees_taken:=0
+
+func take_tree(k:int) -> void:
+	tree_alive[k]=0
+	trees_taken+=1
+
+func reset_trees() -> void:
+	trees_taken=0
+	# Transforms were moved by the pull; rebuild them from scratch.
+	rng.seed=seed_value+77
+	for node in get_children():
+		if node is MultiMeshInstance3D and (node.multimesh in tree_trunks or node.multimesh in tree_crowns): node.queue_free()
+	_plant_trees()
 
 # --- Walk grid -----------------------------------------------------------------
 # One byte per 2-unit square: 1 under a standing building. The crowd asks it every
@@ -223,6 +377,8 @@ func generate() -> void:
 	grid.resize(grid_wide*grid_wide)
 	for i in px.size(): _mark(i,1)
 	detail_dirty=true
+	rng.seed=seed_value+77
+	_plant_trees()
 
 func _mark(i:int,value:int) -> void:
 	var x0:=floori((px[i]-sx[i]*.5+city_half)/GRID)
@@ -255,6 +411,7 @@ func reset_structures() -> void:
 	super()
 	for i in px.size(): _mark(i,1)
 	detail_dirty=true
+	if trees_taken>0: reset_trees()
 
 # --- Queries -------------------------------------------------------------------
 
@@ -291,7 +448,32 @@ varying vec3 world_pos;
 varying vec3 world_normal;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
+// COLOR.a: 0 / 0.5 / 1 wall kinds, 0.25 roof crown; +2 while it hands over to nearer detail.
+float kind_of(float a) { return a > 1.5 ? a - 2.0 : a; }
 void vertex() {
+	float k = kind_of(COLOR.a);
+	if (k > 0.2 && k < 0.3) {
+		// The ridge block becomes a pitched roof with eaves: the same 0.36 rise per
+		// span and overhang as the nearer prism roofs, so nothing jumps at the hand-over.
+		float wx = length(MODEL_MATRIX[0].xyz);
+		float wy = length(MODEL_MATRIX[1].xyz);
+		float wz = length(MODEL_MATRIX[2].xyz);
+		float span = min(wx, wz) * 1.9;
+		float f = VERTEX.y > 0.0 ? 0.0 : 1.9;
+		if (wx < wz) VERTEX.x *= f; else VERTEX.z *= f;
+		VERTEX.y = -0.5 + (VERTEX.y + 0.5) * span * 0.36 / wy;
+	}
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
@@ -305,8 +487,18 @@ void fragment() {
 		}
 	}
 	vec3 base = COLOR.rgb;
-	float kind = COLOR.a;
+	float kind = kind_of(COLOR.a);
+	bool crown = kind > 0.2 && kind < 0.3;
+	if (COLOR.a > 1.5) {
+		float d = distance(world_pos.xz, lod.xy);
+		if (bayer4(FRAGCOORD.xy) < lod_fade(d, crown ? lod.w : lod.z)) discard;
+	}
 	vec3 n = normalize(world_normal);
+	if (crown) {
+		n = normalize(cross(dFdx(world_pos), dFdy(world_pos)));
+		if (dot(n, CAMERA_POSITION_WORLD - world_pos) < 0.0) n = -n;
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	}
 	float along = abs(n.x) > 0.5 ? world_pos.z : world_pos.x;
 	if (kind > 0.2 && kind < 0.3) {
 		// Roof: courses of tile or thatch.
@@ -323,14 +515,16 @@ void fragment() {
 		ALBEDO = mix(base, base * 0.72, mortar);
 	} else {
 		// Timber frame over plaster, with dark windows and doors.
+		// Storeys and a stone plinth at the kit houses' spacing (3.12 m a floor).
 		float fx = fract(along / 3.6);
-		float fy = fract(world_pos.y / 4.8);
+		float fy = fract(world_pos.y / 5.63);
 		float post = 1.0 - step(0.08, fx);
 		float rail = 1.0 - step(0.07, fy);
 		float hole = step(0.38, fx) * (1.0 - step(0.62, fx)) * step(0.36, fy) * (1.0 - step(0.7, fy));
 		vec3 timber = vec3(0.30, 0.21, 0.14);
 		vec3 col = mix(base, timber, max(post, rail) * (1.0 - kind));
-		ALBEDO = mix(col, vec3(0.16, 0.13, 0.11), hole);
+		col = mix(col, vec3(0.16, 0.13, 0.11), hole);
+		ALBEDO = mix(col, vec3(0.52, 0.50, 0.46), (1.0 - step(1.1, world_pos.y)) * (1.0 - kind));
 	}
 	ROUGHNESS = 0.95;
 }
@@ -365,6 +559,10 @@ void fragment() {
 		vec3 crop = pick < 0.33 ? vec3(0.72, 0.64, 0.38) : (pick < 0.66 ? vec3(0.50, 0.60, 0.30) : vec3(0.55, 0.45, 0.32));
 		float furrow = 0.92 + 0.08 * step(0.5, fract((pick < 0.5 ? p.x : p.y) * 0.5));
 		col = mix(grass, crop * furrow, 0.85);
+		// Woods: dark leaf litter under the trees (same waves as forest_at).
+		float w = sin(p.x * 0.0061 + 1.1) * sin(p.y * 0.0053 + 0.4) + 0.6 * sin(p.x * 0.013 - p.y * 0.009 + 2.0) + 0.35 * sin(p.x * 0.031 + p.y * 0.027);
+		float wood = smoothstep(0.5, 0.9, w) * smoothstep(core + 70.0, core + 150.0, r);
+		col = mix(col, mix(vec3(0.27, 0.36, 0.20), vec3(0.33, 0.40, 0.22), grain), wood);
 	}
 	float lane = min(lane_d(u), lane_d(v));
 	float in_town = 1.0 - smoothstep(core - 6.0, core + 6.0, r);
@@ -457,10 +655,57 @@ static func _segment_hits_box(a:Vector3,b:Vector3,lo:Vector3,hi:Vector3) -> bool
 	return true
 
 
+# Detail rings shrink smoothly as the giant (and so the camera) grows, rather than
+# popping off at a set height: kit houses fade out between 3.5 and 5.5 m, the painted
+# middle level between 9 and 12 m. Inside each ring's outer band both looks are drawn
+# and a screen-door dither hands one over to the other over LOD_BAND units.
+const LOD_BAND:=24.
+const LOD_PAD:=10.
+
 func level_for_height(metres:float) -> int:
-	if metres<=4.5: return 2
-	if metres<=10.: return 1
+	if metres<=5.5: return 2
+	if metres<=12.: return 1
 	return 0
+
+func kit_radius() -> float:
+	return KIT_NEAR*(1.-smoothstep(3.5,5.5,giant_height_m))
+
+func middle_radius(reach:float) -> float:
+	return maxf(reach,MID_NEAR)*(1.-smoothstep(9.,12.,giant_height_m))
+
+const MID_NEAR:=180.
+
+# Fraction of the nearer look at a distance from the detail centre (1 inside, 0 outside).
+static func lod_fade(d:float,r:float) -> float:
+	return 1.-smoothstep(r-LOD_PAD-LOD_BAND,r-LOD_PAD,d)
+
+var lod_now:=Vector4.ZERO
+
+# The shader reads COLOR.a above 1.5 as "hand over to the nearer look in the band".
+func _flag_slot(c:int,slot:int) -> void:
+	var o:=slot*FLOATS
+	var d:=chunk_original[c]
+	chunks[c].set_instance_color(slot,Color(d[o+12],d[o+13],d[o+14],d[o+15]+2.))
+
+func _restore_slot(c:int,slot:int) -> void:
+	var o:=slot*FLOATS
+	var d:=chunk_original[c]
+	chunks[c].set_instance_transform(slot,_original_pose(c,slot))
+	chunks[c].set_instance_color(slot,Color(d[o+12],d[o+13],d[o+14],d[o+15]))
+
+static func _yielding(data:PackedFloat32Array) -> PackedFloat32Array:
+	var out:=data.duplicate()
+	for o in range(15,out.size(),16): out[o]=.5
+	return out
+
+func _lod_uniforms(center:Vector3,kit_r:float,mid_r:float) -> void:
+	var lod:=Vector4(center.x,center.z,kit_r,mid_r)
+	lod_now=lod
+	var mats:Array=[building_material,detail_material]
+	mats.append_array(kit_materials)
+	for mat in mats:
+		mat.set_shader_parameter("lod",lod)
+		mat.set_shader_parameter("lod_band",Vector2(LOD_PAD,LOD_BAND))
 
 func _detail_meshes() -> void:
 	if not detail_mm.is_empty(): return
@@ -471,9 +716,25 @@ shader_type spatial;
 render_mode diffuse_lambert, specular_disabled, cull_disabled;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
+	// Fades out towards the painted level's ring; alpha 0.5 also hands over to kit houses.
+	float d = distance(world_pos.xz, lod.xy);
+	float b = bayer4(FRAGCOORD.xy);
+	if (b >= lod_fade(d, lod.w)) discard;
+	if (COLOR.a < 0.75 && b < lod_fade(d, lod.z)) discard;
 	for (int k = 0; k < fade_count; k++) {
 		vec4 r = fade_rect[k];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
@@ -622,8 +883,12 @@ func update_view(center:Vector3,radius:float) -> void:
 	super(center,radius)
 	var level:=level_for_height(giant_height_m)
 	var reach:=maxf(radius*1.6,60.)
-	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15: return
+	var rings:=Vector2(kit_radius(),middle_radius(reach))
+	if level==detail_level and not detail_dirty and center.distance_to(detail_center)<reach*.2 and absf(reach-detail_radius)<reach*.15 and rings.distance_to(detail_rings)<4.: return
+	detail_rings=rings
 	_refresh_detail(center,reach,level)
+
+var detail_rings:=Vector2.ZERO
 
 # Near a small giant, houses are built from the Medieval Village MegaKit pieces
 # (timber frames, glazed windows with shutters, doors, tiled roofs, chimneys); a
@@ -634,36 +899,55 @@ var kit_shown:PackedInt32Array=PackedInt32Array()
 
 func _refresh_detail(center:Vector3,reach:float,level:int) -> void:
 	_detail_meshes()
-	var use_kit:=level>=2 and _kit_ready()
+	var kit_r:=kit_radius()
+	var use_kit:=level>=2 and kit_r>LOD_PAD+4. and _kit_ready()
 	if use_kit: reach=maxf(reach,KIT_NEAR*2.)
+	var mid_r:=middle_radius(reach) if level>=1 else 0.
+	reach=maxf(reach,mid_r)
+	if not use_kit: kit_r=0.
+	_lod_uniforms(center,kit_r,mid_r)
 	detail_level=level
 	detail_center=center
 	detail_radius=reach
 	detail_dirty=false
-	# Put back the flat ridge blocks and boxes of buildings that leave detail.
+	# Put back the ridge blocks and boxes of buildings that leave detail.
 	for i in detail_shown:
-		if states[i]==INTACT and crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],_original_pose(chunk_of[i],crown_of[i]))
+		if states[i]==INTACT and crown_of[i]>=0: _restore_slot(chunk_of[i],crown_of[i])
 	for i in kit_shown:
-		if states[i]==INTACT: chunks[chunk_of[i]].set_instance_transform(slot_of[i],_original_pose(chunk_of[i],slot_of[i]))
+		if states[i]==INTACT: _restore_slot(chunk_of[i],slot_of[i])
 	detail_shown.clear()
 	kit_shown.clear()
 	var joined:={}
 	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(0,-5.,0))
 	if level>=1:
 		for i in buildings_near(center,reach):
-			var near:=use_kit and Vector2(px[i]-center.x,pz[i]-center.z).length()<KIT_NEAR
+			var d:=Vector2(px[i]-center.x,pz[i]-center.z).length()
+			var reach_i:=maxf(sx[i],sz[i])*.6
+			# Within a ring's inner part only the nearer look is drawn; in its band both.
+			var near:=use_kit and d<kit_r
+			var kit_only:=near and d+reach_i<kit_r-LOD_PAD-LOD_BAND
+			# Wholly past the painted ring: nothing of it would survive the dither.
+			if not near and d-reach_i>mid_r-LOD_PAD: continue
+			var mid_only:=d+reach_i<mid_r-LOD_PAD-LOD_BAND
 			var parts:=_parts(i,level)
 			if near:
 				var kit:=_kit_parts(i)
 				if not kit.is_empty():
 					parts=parts.duplicate()
-					for k in ["roof","gable","window","shutter","door","chimney","crate","fence"]: parts.erase(k)
+					if kit_only:
+						for k in ["roof","gable","window","shutter","door","chimney","crate","fence"]: parts.erase(k)
+						chunks[chunk_of[i]].set_instance_transform(slot_of[i],gone)
+					else:
+						# In the kit ring's band the box and painted parts hand over to the kit house.
+						_flag_slot(chunk_of[i],slot_of[i])
+						for k in parts.keys(): parts[k]=_yielding(parts[k])
 					parts.merge(kit)
 					kit_shown.append(i)
-					chunks[chunk_of[i]].set_instance_transform(slot_of[i],gone)
 			if parts.is_empty(): continue
 			detail_shown.append(i)
-			if crown_of[i]>=0: chunks[chunk_of[i]].set_instance_transform(crown_of[i],gone)
+			if crown_of[i]>=0:
+				if mid_only or kit_only: chunks[chunk_of[i]].set_instance_transform(crown_of[i],gone)
+				else: _flag_slot(chunk_of[i],crown_of[i])
 			for part in parts:
 				var data:PackedFloat32Array=joined.get(part,PackedFloat32Array())
 				data.append_array(parts[part])
@@ -718,9 +1002,22 @@ uniform int tint_mode = 0;
 uniform bool glass = false;
 uniform vec4 fade_rect[8];
 uniform int fade_count = 0;
+uniform vec4 lod = vec4(0.0);
+uniform vec2 lod_band = vec2(10.0, 24.0);
+float lod_fade(float d, float r) {
+	if (r <= 0.0) return 0.0;
+	return 1.0 - smoothstep(r - lod_band.x - lod_band.y, r - lod_band.x, d);
+}
+float bayer4(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
 varying vec3 world_pos;
 void vertex() { world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
+	// Kit houses fade out over the ring's band; loose props (alpha 0.5) never do.
+	if (COLOR.a > 0.75 && bayer4(FRAGCOORD.xy) >= lod_fade(distance(world_pos.xz, lod.xy), lod.z)) discard;
 	for (int k = 0; k < fade_count; k++) {
 		vec4 r = fade_rect[k];
 		if (world_pos.x > r.x && world_pos.x < r.z && world_pos.z > r.y && world_pos.z < r.w) {
@@ -755,6 +1052,8 @@ void fragment() {
 	mat.set_shader_parameter("base_color",Color(col[0],col[1],col[2],1.))
 	mat.set_shader_parameter("tint_mode",1 if name in ["MI_Plaster","MI_RoundTiles"] else 0)
 	mat.set_shader_parameter("glass",name=="MI_WindowGlass")
+	mat.set_shader_parameter("lod",lod_now)
+	mat.set_shader_parameter("lod_band",Vector2(LOD_PAD,LOD_BAND))
 	kit_materials.append(mat)
 	return mat
 
@@ -773,6 +1072,31 @@ func _kit_multimesh(piece:String) -> MultiMesh:
 	add_child(node)
 	kit_mm[piece]=mm
 	return mm
+
+# Yard clutter (crates, fences, carts). When the village mode takes it over as loose,
+# grabbable props, the house only lists it here instead of drawing it.
+var yard_external:=false
+var yard_of:Dictionary={}
+
+func set_yard_external(on:bool) -> void:
+	if yard_external==on: return
+	yard_external=on
+	yard_of.clear()
+	detail_cache.clear()
+	detail_dirty=true
+
+func yard_props(i:int) -> Array:
+	if not yard_of.has(i):
+		yard_of[i]=[]
+		_kit_parts(i)
+	return yard_of[i]
+
+func _yard_add(out:Dictionary,i:int,piece:String,basis:Basis,origin_m:Vector3,at:Vector3) -> void:
+	if not yard_external:
+		_kit_add(out,piece,basis,origin_m,at)
+		return
+	if not yard_of.has(i): yard_of[i]=[]
+	yard_of[i].append([piece,basis,at+origin_m/UNIT_M])
 
 func _kit_add(out:Dictionary,piece:String,basis:Basis,origin_m:Vector3,at:Vector3,color:=Color.WHITE) -> void:
 	# Kit pieces are in metres; the world is in units.
@@ -874,15 +1198,15 @@ func _kit_parts(i:int) -> Dictionary:
 		var spot:=at+(front*(front_depth+.9)+along*pick.randf_range(-.45,.45)*front_len)/UNIT_M
 		if blocked(spot.x,spot.z): continue
 		var size:=pick.randf_range(.55,.8)
-		_kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf()*.5)*Basis.from_scale(Vector3.ONE*size),Vector3.ZERO,spot)
-		if pick.randf()<.35: _kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf())*Basis.from_scale(Vector3.ONE*size*.8),Vector3.UP*size*1.05,spot)
+		_yard_add(out,i,"Prop_Crate",Basis(Vector3.UP,pick.randf()*.5)*Basis.from_scale(Vector3.ONE*size),Vector3.ZERO,spot)
+		if pick.randf()<.35: _yard_add(out,i,"Prop_Crate",Basis(Vector3.UP,pick.randf())*Basis.from_scale(Vector3.ONE*size*.8),Vector3.UP*size*1.05,spot)
 	if pick.randf()<.45:
 		var line:=at+front*(front_depth+3.2)/UNIT_M
 		var posts:=int(front_len/2.)+1
 		for p in posts:
 			var spot:=line+along*((p-(posts-1)*.5)*2.06)/UNIT_M
 			if blocked(spot.x,spot.z) or on_lane(spot.x,spot.z): continue
-			_kit_add(out,"Prop_WoodenFence_Single",Basis(Vector3.UP,atan2(along.x,along.z)-PI*.5),Vector3.ZERO,spot)
+			_yard_add(out,i,"Prop_WoodenFence_Single",Basis(Vector3.UP,atan2(along.x,along.z)-PI*.5),Vector3.ZERO,spot)
 	for side in 4:
 		var normal:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][side]
 		var tangent:=Vector3(normal.z,0,-normal.x)
@@ -902,7 +1226,7 @@ func _kit_parts(i:int) -> Dictionary:
 	if pick.randf()<.18:
 		var n2:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][door_side]
 		var spot:=at+n2*((foot.x if door_side<2 else foot.y)*.5+2.2)/UNIT_M
-		if not blocked(spot.x,spot.z): _kit_add(out,"Prop_Wagon",Basis(Vector3.UP,atan2(n2.z,-n2.x)),Vector3.ZERO,spot)
+		if not blocked(spot.x,spot.z): _yard_add(out,i,"Prop_Wagon",Basis(Vector3.UP,atan2(n2.z,-n2.x)),Vector3.ZERO,spot)
 	detail_cache[key]=out
 	return out
 

@@ -48,6 +48,8 @@ var wear_scale := 1.0
 # slower, so a 10 cm giant and a 3 m dinosaur share one world.
 var scaled_world := false
 var speed_scale := 1.0
+# Seconds from standing to top speed; 0 keeps the size-based rates of the duel modes.
+var accel_time := 0.0
 # Story bodies: drawn height (world units) per unit of size_factor for this body
 # plan, measured from its model. 0 keeps the plain size law.
 var height_per_size := 0.0
@@ -872,7 +874,8 @@ func sway_clock() -> float:
 	return 1.
 
 func balance_step(dt: float, intent: Dictionary) -> void:
-	var target := facing * (0.31 * move_speed / TOP_SPEED * (1.0 - brace_amount))
+	# Lean into the run relative to this body's own top speed (long legs run faster).
+	var target := facing * (0.31 * move_speed / (TOP_SPEED*maxf(1.,speed_scale)) * (1.0 - brace_amount))
 	if state=="shove" and move_speed > 0.2:
 		target += facing * 0.06
 	var rate := (5.6 + 3.6 * brace_amount) / maxf(0.5, upper_ratio / 0.57)
@@ -1280,6 +1283,12 @@ func advance(dt: float, intent: Dictionary) -> void:
 			change_rate = (TOP_SPEED/FULL_SPEED_TIME) / pow(size_factor, 1.55)
 			change_rate *= lerpf(2.35,1.0,smoothstep(0.0,.57,move_speed/TOP_SPEED))
 			change_rate/=1.+tail_load
+		if accel_time>0.:
+			# Height-scaled pace (village): reach the pace of this body's legs in a set time.
+			var top:=TOP_SPEED*speed_scale
+			if braking: change_rate=top/(accel_time*.5)
+			elif target_speed>move_speed: change_rate=top/accel_time
+			else: change_rate=top/(accel_time*.8)
 		move_speed = move_toward(move_speed, target_speed, dt * change_rate)
 		if defending: move_speed=0.
 		if dinosaur:
