@@ -19,6 +19,11 @@ const CityWorld := preload("res://scripts/city_world.gd")
 const CityMode := preload("res://scripts/city_mode.gd")
 const CITY := CityMode.MODE
 var city := CityMode.new()
+const VillageWorld := preload("res://scripts/village_world.gd")
+const VillageMode := preload("res://scripts/village_mode.gd")
+const VILLAGE := VillageMode.MODE
+# Created on first use, so other modes keep their physics setup untouched.
+var village:Node3D
 var camera_reach := 1.0
 var prologue := Prologue.new()
 # Ground slam skill unlocked through the persistent growth tree.
@@ -637,6 +642,7 @@ func _ready() -> void:
 	hud.growth_unlock_requested.connect(unlock_growth_node)
 	hud.prologue_requested.connect(start_prologue)
 	hud.city_requested.connect(start_city)
+	hud.village_requested.connect(start_village)
 	add_child(city)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
@@ -656,6 +662,10 @@ func _ready() -> void:
 	build_round()
 	hud.open_menu("거인의 무게","청록 거인과 자줏빛 거인도 서로 싸워. 한 거인이 상대를 깔고 앉으면 옆에서 끼어들어 봐.")
 	hud.refresh(0,fighters[0],fighters[1],trial,live_enemies(),drive)
+	# Measurement run: GiantArena.exe ... -- --village-bench (writes VILLAGE_BENCH lines, then quits).
+	if "--village-bench" in OS.get_cmdline_user_args() or "--village-bench" in OS.get_cmdline_args() or OS.get_environment("VILLAGE_BENCH")=="1":
+		start_village()
+		village.begin_bench()
 
 func plain_mat(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -798,6 +808,7 @@ func select_world() -> void:
 	var wanted:Script=Arena
 	if trial==Hunt.MODE: wanted=PrologueWorld if hunt.story else Valley
 	elif trial==CITY: wanted=CityWorld
+	elif trial==VILLAGE: wanted=VillageWorld
 	if arena!=null and arena.get_script()==wanted:
 		arena.reset_structures()
 		return
@@ -825,10 +836,11 @@ func build_round() -> void:
 	click.reset(click_controls_allowed and trial==Hunt.MODE)
 	guide.clear()
 	hud.clean_view=trial==Hunt.MODE and hunt.story
-	field.player_collects_rubble=trial in [Hunt.MODE,CITY]
+	field.player_collects_rubble=trial in [Hunt.MODE,CITY,VILLAGE]
 	field.scale_pieces=trial==Hunt.MODE and hunt.story
 	field.rubble_density=150. if trial==CITY else 0.
 	city.clear()
+	if village!=null: village.clear()
 	if trial==Hunt.MODE:
 		hunt.reset()
 		if not hunt.story: field.refill_supply(0.,Hunt.SUPPLY_CENTER,true)
@@ -852,7 +864,7 @@ func build_round() -> void:
 	drops.clear()
 	last_pose.clear()
 	next_skid.clear()
-	var count:=hunt.roster.size() if trial==Hunt.MODE else (1 if trial==CITY else (4 if trial==5 else (3 if trial==0 else 2)))
+	var count:=hunt.roster.size() if trial==Hunt.MODE else (1 if trial in [CITY,VILLAGE] else (4 if trial==5 else (3 if trial==0 else 2)))
 	opposition.clear()
 	for i in count:
 		var brain:=DuelistAI.new()
@@ -887,6 +899,10 @@ func build_round() -> void:
 		focus_point=fighters[0].position+Vector3(0,1.2,0)
 		camera.size=growth_view(fighters[0].size_factor)+2.5+camera_bias
 		city.begin(self,arena,fighters[0])
+	if trial==VILLAGE:
+		focus_point=fighters[0].position+Vector3(0,1.2,0)
+		camera.size=growth_view(fighters[0].size_factor)+2.5+camera_bias
+		village.begin(self,arena,fighters[0])
 	camera_pose()
 
 func spawn_fighter(i:int) -> void:
@@ -908,6 +924,10 @@ func spawn_fighter(i:int) -> void:
 		# Start on an avenue at the edge of downtown, facing the towers.
 		f.position=Vector3(-14.5,0,8.7)
 		f.configure(CityMode.START_MASS,Vector2(1,-.45).normalized())
+	elif trial==VILLAGE:
+		# Arrive on the road into the market square, among the townsfolk.
+		f.position=Vector3(VillageWorld.SQUARE.x+4.,0,VillageWorld.SQUARE.y+52.)
+		f.configure(VillageMode.START_MASS,Vector2(0,-1))
 	else:
 		var starts:=[Vector3(-3.6,0,0),Vector3(3.6,0,0),Vector3(1.2,0,-3.2),Vector3(2.6,0,3.0)]
 		var masses:=[100.,178. if trial in [3,5] else 100.,122. if trial==0 else 48.,26.]
@@ -917,7 +937,7 @@ func spawn_fighter(i:int) -> void:
 			f.set_meta("opponent_name",["","중량 수호자" if trial in [3,5] else ("상체 중량 표적" if trial==4 else "청록 거인"),"자줏빛 거인" if trial==0 else "선봉 거인","척후 거인"][i])
 			f.set_meta("minor",trial==5 and i>=2)
 		if trial==4 and i==1: f.upper_ratio=.72
-	if i==0 and trial in [Hunt.MODE,CITY]: growth.apply_to(f)
+	if i==0 and trial in [Hunt.MODE,CITY,VILLAGE]: growth.apply_to(f)
 	var visual=DinoModel.new() if animal else Model.new()
 	f.add_child(visual)
 	if animal: visual.setup_species(hunt.roster[i].species)
@@ -973,6 +993,19 @@ func start_city() -> void:
 	trial=CITY
 	build_round()
 	resume_game()
+
+func start_village() -> void:
+	if village==null:
+		village=VillageMode.new()
+		add_child(village)
+	hunt.story=false
+	tail_practice_waiting=false
+	pin_practice_mass=0.
+	pin_practice_rear=false
+	trial=VILLAGE
+	build_round()
+	resume_game()
+	hud.say("중세 마을 · 사람들 사이에 섞여 있어. [ ] 키 크기 시험 · N 인원 500/1000/2000",4.)
 
 func start_game(idx: int, story:=false) -> void:
 	hunt.story=story and idx==Hunt.MODE
@@ -1107,7 +1140,7 @@ func pause_game() -> void:
 	hud.open_menu("숨 고르기","다시 시작하거나 훈련 상대를 바꿀 수 있어.")
 
 func _notification(what: int) -> void:
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing: pause_game()
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing and not (village!=null and village.bench_stage>=0): pause_game()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: growth.save()
 
 func _input(e: InputEvent) -> void:
@@ -1243,6 +1276,17 @@ func _unhandled_input(e: InputEvent) -> void:
 			start_city()
 			get_viewport().set_input_as_handled()
 			return
+		if e.pressed and code==KEY_F10:
+			start_village()
+			get_viewport().set_input_as_handled()
+			return
+		if e.pressed and trial==VILLAGE and playing and code in [KEY_BRACKETLEFT,KEY_BRACKETRIGHT,KEY_N]:
+			if code==KEY_N: hud.say("마을 사람 %d명" % village.next_crowd(),1.6)
+			else:
+				village.scale_giant(1.5 if code==KEY_BRACKETRIGHT else 1./1.5)
+				hud.say("시험용 크기 · 키 %.1f m" % village.height_meters(),1.2)
+			get_viewport().set_input_as_handled()
+			return
 		if e.pressed and code in [KEY_F7,KEY_F8] and (not playing or trial==Hunt.MODE):
 			if code==KEY_F8: start_tail_practice()
 			else: start_rex_practice()
@@ -1297,6 +1341,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.pressed and code==KEY_T:
 			if trial==6: tutorial.restart_current()
 			elif trial==CITY: start_city()
+			elif trial==VILLAGE: start_village()
 			elif hunt.story: start_prologue()
 			else: start_game(trial)
 			get_viewport().set_input_as_handled()
@@ -1326,7 +1371,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.button_index==MOUSE_BUTTON_WHEEL_UP: camera_bias = maxf(-1.8,camera_bias-.65)
 		elif e.button_index==MOUSE_BUTTON_WHEEL_DOWN:
 			# The city demo can pull out to a wide shot over the whole skyline.
-			camera_bias = minf(4.0,camera_bias+.65) if trial!=CITY else minf(60.,camera_bias+.65*maxf(1.,camera_bias*.3))
+			camera_bias = minf(4.0,camera_bias+.65) if trial not in [CITY,VILLAGE] else minf(60.,camera_bias+.65*maxf(1.,camera_bias*.3))
 
 func camera_pose() -> void:
 	camera.far = 165.0*camera_reach
@@ -1364,7 +1409,7 @@ func nearest_enemy():
 	return closest
 
 func _process(dt: float) -> void:
-	if fighters.size()<(1 if trial==CITY else 2): return
+	if fighters.size()<(1 if trial in [CITY,VILLAGE] else 2): return
 	if playing:
 		var nearest:Fighter=nearest_enemy()
 		var delta_pos: Vector3 = nearest.position-fighters[0].position
@@ -1426,7 +1471,7 @@ func _process(dt: float) -> void:
 				middle=middle.lerp(boss_center,reveal)
 				var needed:=maxf((high.x-low.x)/aspect,high.y-low.y)*1.18+1.0
 				target_size=lerpf(target_size,maxf(target_size,maxf(12.+2.*clearance,needed)+camera_bias),reveal)
-		if trial==CITY:
+		if trial in [CITY,VILLAGE]:
 			var lead:=player.drive.limit_length(player.TOP_SPEED)*(.09*body_scale)
 			middle=player.position+Vector3(lead.x,.60+body_scale*.64+altitude*.52,lead.y)
 			target_size=maxf(4.4,growth_view(body_scale)+2.5+altitude*.55+camera_bias)
@@ -1458,6 +1503,7 @@ func _process(dt: float) -> void:
 			models[i].set_threat_band(-1 if fighters[i].eliminated() else fighters[0].attack_band_against(fighters[i]))
 		hud.refresh(dt,fighters[0],opponent,trial,live_enemies(),drive,Vector2(camera.global_basis.x.x,camera.global_basis.x.z).normalized())
 		if trial==CITY: city_hud()
+		elif trial==VILLAGE: village_hud()
 		if pin_practice_mass>0.:
 			hud.form.text+="   ·   1–3 탑승자 %.0f kg   ·   F6 정면 / Shift+F6 뒤" % pin_practice_mass
 		if trial==Hunt.MODE:
@@ -1781,7 +1827,7 @@ func pair_commands(commands:Dictionary,actor:Fighter,other:Fighter) -> Dictionar
 	return filtered
 
 func _physics_process(dt: float) -> void:
-	if not playing or fighters.size()<(1 if trial==CITY else 2): return
+	if not playing or fighters.size()<(1 if trial in [CITY,VILLAGE] else 2): return
 	if freeze_left>0:
 		if not (taps.has(&"spin_release") or taps.has(&"prop_throw")):
 			freeze_left -= dt
@@ -2175,6 +2221,7 @@ func _physics_process(dt: float) -> void:
 		field.tick(dt,fighters,duel,carried_items.values().has(field.rock))
 		arena.step_structures(dt)
 		if trial==CITY: city.step(dt)
+		elif trial==VILLAGE: village.step(dt)
 		for i in fighters.size():
 			var f = fighters[i]
 			if i==0 and f.state=="grab" and f.previous_action_time<=Fighter.GRAB_CLOSE and f.action_time>Fighter.GRAB_CLOSE:
@@ -2287,7 +2334,7 @@ func _terrain_strike(pos: Vector3, dir: Vector2, strength: float) -> void:
 func _structure_broken(point: Vector3, amount: float, _beneficiary: Node, material:="mineral") -> void:
 	if material=="amber": field.spawn_rubble(point,amount,0,"mineral",Growth.SPECIAL_CHANCE_AMBER)
 	else: field.spawn_rubble(point,amount,0,material)
-	if trial!=CITY: hud.say("사물 파괴  ·  흩어진 조각을 밟아 질량을 흡수해." if trial==Hunt.MODE else "건물 붕괴  ·  잔해 위를 지나가면 흡수해.",2.2)
+	if trial not in [CITY,VILLAGE]: hud.say("사물 파괴  ·  흩어진 조각을 밟아 질량을 흡수해." if trial==Hunt.MODE else "건물 붕괴  ·  잔해 위를 지나가면 흡수해.",2.2)
 
 func impact_feedback(dir: Vector2,strength: float) -> void:
 	var force := clampf(strength,.18,1.6)
@@ -2409,7 +2456,7 @@ func _on_mass_hit(victim:Fighter,pos:Vector3,lost:float,direction:Vector2) -> vo
 
 func step_drops(dt: float) -> void:
 	if drops.is_empty(): return
-	var collectors:Array=[fighters[0]] if trial in [Hunt.MODE,CITY] else fighters
+	var collectors:Array=[fighters[0]] if trial in [Hunt.MODE,CITY,VILLAGE] else fighters
 	for i in range(drops.size()-1,-1,-1):
 		var d: Dictionary = drops[i]
 		d.age += dt
@@ -2585,3 +2632,16 @@ func city_hud() -> void:
 	m.hp.value=100.*city.snare_scale()
 	hud.form.text=hud.form.text.replace(str(hud.options[clampi(trial,0,hud.options.size()-1)]),"도시 파괴 · 키 %d m" % roundi(city.height_meters()))
 	hud.form.text+="   ·   G 몸부림 · F 내려찍기 · R 헬기 낚아채기 · N 다음 공격 · K 촬영 모드"
+
+# --- Medieval village ---------------------------------------------------------------
+
+func village_hud() -> void:
+	var m:Dictionary=hud.meters[1]
+	m.nameplate.text="마을"
+	m.mass.text=""
+	m.stat.text=village.status_line()
+	m.matchup.text=village.village_line()
+	m.state.text=village.perf_line()
+	m.hp.value=100.
+	hud.form.text=hud.form.text.replace(str(hud.options[clampi(trial,0,hud.options.size()-1)]),"중세 마을 · 키 %.1f m" % village.height_meters())
+	hud.form.text+="   ·   [ ] 시험용 크기 · N 인원 바꾸기 · T 다시 시작"

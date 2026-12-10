@@ -22,6 +22,13 @@ const CELL:=2.
 const DENSITY:=55.
 # Share of a fallen building's mass left as absorbable rubble.
 const ABSORB:=.3
+# Per-world scale knobs: the medieval village sets its own, the city keeps these.
+var chunk_size:=CHUNK
+var cell_size:=CELL
+var density:=DENSITY
+var absorb:=ABSORB
+# Largest half-footprint, so a cell search still finds wide buildings.
+var reach_pad:=.6
 const INTACT:=0
 const BROKEN:=1
 const LIFTED:=2
@@ -120,16 +127,13 @@ func generate() -> void:
 	rng.seed=seed_value
 	px.clear(); pz.clear(); sx.clear(); sz.clear(); hh.clear(); kinds.clear(); states.clear()
 	hp_left.clear(); chunk_of.clear(); slot_of.clear(); crown_of.clear(); colors.clear()
-	chunks_wide=ceili(city_half*2./CHUNK)
+	chunks_wide=ceili(city_half*2./chunk_size)
 	var buffers:Array[PackedFloat32Array]=[]
 	buffers.resize(chunks_wide*chunks_wide)
-	cells_wide=ceili(city_half*2./CELL)
+	cells_wide=ceili(city_half*2./cell_size)
 	cells.clear()
 	cells.resize(cells_wide*cells_wide)
-	var blocks:=floori(city_half/PITCH)
-	for bi in range(-blocks,blocks):
-		for bj in range(-blocks,blocks):
-			_fill_block(bi,bj,buffers)
+	_layout(buffers)
 	building_count=px.size()
 	broken_count=0
 	damage_won=0.
@@ -153,6 +157,13 @@ func generate() -> void:
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
 		chunk_nodes.append(node)
+
+# Places every building through _add_building. Other worlds (the village) replace it.
+func _layout(buffers:Array[PackedFloat32Array]) -> void:
+	var blocks:=floori(city_half/PITCH)
+	for bi in range(-blocks,blocks):
+		for bj in range(-blocks,blocks):
+			_fill_block(bi,bj,buffers)
 
 func _district(x:float,z:float) -> float:
 	# 1 in the downtown core, falling off; two smaller sub-centres.
@@ -239,22 +250,22 @@ static func _pose(at:Vector2,foot:Vector2,h:float,color:Color) -> PackedFloat32A
 	return PackedFloat32Array([foot.x,0,0,at.x, 0,h,0,h*.5, 0,0,foot.y,at.y, color.r,color.g,color.b,color.a])
 
 func _chunk_index(x:float,z:float) -> int:
-	var cx:=clampi(floori((x+city_half)/CHUNK),0,chunks_wide-1)
-	var cz:=clampi(floori((z+city_half)/CHUNK),0,chunks_wide-1)
+	var cx:=clampi(floori((x+city_half)/chunk_size),0,chunks_wide-1)
+	var cz:=clampi(floori((z+city_half)/chunk_size),0,chunks_wide-1)
 	return cx+cz*chunks_wide
 
 func _cell_index(x:float,z:float) -> int:
-	var cx:=floori((x+city_half)/CELL)
-	var cz:=floori((z+city_half)/CELL)
+	var cx:=floori((x+city_half)/cell_size)
+	var cz:=floori((z+city_half)/cell_size)
 	if cx<0 or cz<0 or cx>=cells_wide or cz>=cells_wide: return -1
 	return cx+cz*cells_wide
 
 # Indices of buildings whose footprint may lie within radius of a point.
 func buildings_near(center:Vector3,radius:float) -> PackedInt32Array:
 	var found:=PackedInt32Array()
-	var reach:=radius+.6
-	var c0:=Vector2i(floori((center.x-reach+city_half)/CELL),floori((center.z-reach+city_half)/CELL))
-	var c1:=Vector2i(floori((center.x+reach+city_half)/CELL),floori((center.z+reach+city_half)/CELL))
+	var reach:=radius+reach_pad
+	var c0:=Vector2i(floori((center.x-reach+city_half)/cell_size),floori((center.z-reach+city_half)/cell_size))
+	var c1:=Vector2i(floori((center.x+reach+city_half)/cell_size),floori((center.z+reach+city_half)/cell_size))
 	for cz in range(maxi(0,c0.y),mini(cells_wide-1,c1.y)+1):
 		for cx in range(maxi(0,c0.x),mini(cells_wide-1,c1.x)+1):
 			for i in cells[cx+cz*cells_wide]:
@@ -269,7 +280,7 @@ func building_color(i:int) -> Color:
 	return c
 
 func building_mass(i:int) -> float:
-	return sx[i]*sz[i]*hh[i]*DENSITY
+	return sx[i]*sz[i]*hh[i]*density
 
 # A standing 100 kg punch (power 10) wears the tallest towers down over a few
 # blows; houses fall to any contact.
@@ -497,7 +508,7 @@ func block_shattered(block:Node,point:Vector3,source:Node,dir:Vector2) -> void:
 	else:
 		# A carried or thrown building breaks where it is, not at its old lot.
 		broken_count+=1
-		_emit_rubble(block.global_position+Vector3.UP*block.height*.3,building_mass(i)*ABSORB if i>=0 else block.reward*ABSORB,source)
+		_emit_rubble(block.global_position+Vector3.UP*block.height*.3,building_mass(i)*absorb if i>=0 else block.reward*absorb,source)
 		if fx!=null: fx.dust(block.global_position,dir,1.,Color("9d978b"))
 	pending_release.append(block)
 
@@ -526,7 +537,7 @@ func _collapse(i:int,point:Vector3,source:Node,dir:Vector2) -> void:
 		fx.dust(Vector3(px[i],hh[i]*.4,pz[i]),tilt,clampf(.4+hh[i]*1.4,.4,2.4),Color("a39d91"))
 	if rigid_debris and not blast_sweep and kinds[i]>=1 and hh[i]>.18: _spawn_debris(i,tilt)
 	if is_instance_valid(source) and source.has_method("gain_mass"):
-		_emit_rubble(Vector3(px[i],0,pz[i]),m*ABSORB,source)
+		_emit_rubble(Vector3(px[i],0,pz[i]),m*absorb,source)
 
 func _emit_rubble(point:Vector3,amount:float,source:Node) -> void:
 	if amount>=1.2:
@@ -652,7 +663,7 @@ func _land(t:Dictionary,rubble:bool) -> void:
 	if fx!=null: fx.dust(at,Vector2(t.vel.x,t.vel.z).normalized(),clampf(.4+Vector3(t.size).y*1.4,.4,1.8),Color("9d978b"))
 	building_fell.emit(at,Vector3(t.size).y,kinds[int(t.i)])
 	if rubble and is_instance_valid(t.source) and t.source.has_method("gain_mass"):
-		_emit_rubble(Vector3(at.x,0,at.z),float(t.mass)*ABSORB,t.source)
+		_emit_rubble(Vector3(at.x,0,at.z),float(t.mass)*absorb,t.source)
 
 # --- Debris (rigid bodies) --------------------------------------------------------
 
@@ -678,7 +689,7 @@ func _spawn_debris(i:int,tilt:Vector2) -> void:
 		var size:=Vector3(sx[i]*rng.randf_range(.45,.75),piece_h*rng.randf_range(.7,1.),sz[i]*rng.randf_range(.45,.75))
 		(body.get_child(0).shape as BoxShape3D).size=size
 		body.get_child(1).scale=size
-		body.mass=maxf(.05,size.x*size.y*size.z*DENSITY)
+		body.mass=maxf(.05,size.x*size.y*size.z*density)
 		body.freeze=false
 		body.sleeping=false
 		body.show()
@@ -783,9 +794,9 @@ func step_structures(dt:float) -> void:
 # Shadows and the outline depth pass only for chunks near the view focus.
 func update_view(center:Vector3,radius:float) -> void:
 	for c in chunk_nodes.size():
-		var cx:=(c%chunks_wide+.5)*CHUNK-city_half
-		var cz:=(c/chunks_wide+.5)*CHUNK-city_half
-		var near:=Vector2(cx-center.x,cz-center.z).length()<radius+CHUNK*.75
+		var cx:=(c%chunks_wide+.5)*chunk_size-city_half
+		var cz:=(c/chunks_wide+.5)*chunk_size-city_half
+		var near:=Vector2(cx-center.x,cz-center.z).length()<radius+chunk_size*.75
 		var node:=chunk_nodes[c]
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if near else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.layers=1 if near else Outline.COLOR_ONLY_LAYER
