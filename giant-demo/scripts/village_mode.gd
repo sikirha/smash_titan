@@ -1763,8 +1763,10 @@ var pull_clock:=0.
 # tools/village_bot.gd against 5 m at 10 min, 12 m 25, 20 m 40, 35 m 60, 50 m 80.
 # Third bot pass (guards stand down at the floor, bot seeks far houses): 5 m 9.7-11.2 min,
 # 12 m 22.5-23, 20 m 28-29, 35 m 43-44 with the old 12 m+ shares; those are scaled by the
-# segment-time ratios below (trees make 12-20 m far too fast).
-const GROWTH_BANDS:=[[0.,1.],[2.5,.8],[5.,.5],[12.,.3],[13.,.13],[20.,.45],[30.,.95],[40.,1.45],[60.,1.8]]
+# segment-time ratios below (trees make 12-20 m far too fast). Fifth pass: 5 m 10-11,
+# 12 m 19-24, 20 m 31-35, 35 m 50-52, but every tree and house was gone by 45 m, so 40 m+
+# takes in more of what is left.
+const GROWTH_BANDS:=[[0.,1.],[2.5,.8],[5.,.5],[12.,.3],[13.,.13],[20.,.45],[30.,.95],[40.,2.2],[60.,3.]]
 
 func growth_share() -> float:
 	var h:=height_meters()
