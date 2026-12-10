@@ -1126,7 +1126,7 @@ func start_village() -> void:
 	trial=VILLAGE
 	build_round()
 	resume_game()
-	hud.say("중세 마을 · 사람들 사이에 섞여 있어. [ ] 키 크기 시험 · N 인원 500/1000/2000",4.)
+	hud.say("중세 마을 · 사람들 사이에 섞여 있어. 노점과 과수원 과일 곁에서 3으로 훔쳐 먹으며 커져 봐.",5.)
 
 func start_game(idx: int, story:=false) -> void:
 	hunt.story=story and idx==Hunt.MODE
@@ -2082,6 +2082,7 @@ func _physics_process(dt: float) -> void:
 			player.set_meta("prop_braced",false)
 		elif taps.has(KEY_3) and prop_edible(held_prop,player): grab=true
 		else: grab=false
+	elif taps.has(KEY_3) and trial==VILLAGE and not is_instance_valid(held_prop): village.try_eat()
 	elif taps.has(KEY_1) and not is_instance_valid(held_prop) and has_pointer_aim:
 		lift_with_both_hands(player,grab_selection(aim_screen).get("item"))
 	var prop_command:bool=pending_item!=null or (is_instance_valid(held_prop) and grab)
@@ -2791,4 +2792,4 @@ func village_hud() -> void:
 	m.state.text=village.perf_line()
 	m.hp.value=100.
 	hud.form.text=hud.form.text.replace(str(hud.options[clampi(trial,0,hud.options.size()-1)]),"중세 마을 · 키 %.1f m" % village.height_meters())
-	hud.form.text+="   ·   [ ] 시험용 크기 · N 인원 바꾸기 · T 다시 시작"
+	hud.form.text+="   ·   3 먹기 · R 던지기 · 1 두 손 들기 · 2 내려놓기 · [ ] 시험용 크기 · N 인원 · T 다시 시작"

@@ -24,8 +24,9 @@ func _init() -> void:
 	reach_pad=22.
 	# Timber, wattle and stone are light for their size next to a modern block.
 	density=25.
-	# Rubble left for the giant is tuned in the growth step; keep it small here.
-	absorb=.0015
+	# Rubble share of a fallen building, tuned with fruit and people for slow growth:
+	# about 10 min to 5 m, 25 min to 12 m, 45 min to 20 m.
+	absorb=.006
 
 func m(metres:float) -> float:
 	return metres/UNIT_M
