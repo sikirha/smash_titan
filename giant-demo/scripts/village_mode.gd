@@ -78,6 +78,17 @@ var pool_body:Array[RigidBody3D]=[]
 var pool_capsule:Array[RigidBody3D]=[]
 var mm_body:MultiMesh
 var mm_head:MultiMesh
+# Animated people (baked Quaternius characters); the capsules stay as a fallback.
+const CrowdLook:=preload("res://scripts/crowd_look.gd")
+var look:CrowdLook
+var cloth_tint:=PackedColorArray()
+var skin_tone:=PackedFloat32Array()
+var hair_tone:=PackedFloat32Array()
+var yaw:=PackedFloat32Array()
+var anim_phase:=PackedFloat32Array()
+var act_t:=PackedFloat32Array()
+var act_kind:=PackedByteArray()
+var draw_dt:=0.
 var tier_clock:=0.
 var counts:=[0,0,0,0,0]
 var swept:=0
@@ -113,6 +124,7 @@ func clear() -> void:
 		if bodies[i]!=null: _release_body(i)
 	pos.clear(); vel.clear(); goal.clear(); tall.clear(); kg.clear(); tier.clear()
 	down.clear(); think.clear(); turn_sign.clear(); bodies.clear()
+	cloth_tint.clear(); skin_tone.clear(); hair_tone.clear(); yaw.clear(); anim_phase.clear(); act_t.clear(); act_kind.clear()
 	role.clear(); mood.clear(); mood_t.clear(); next_mood.clear(); courage.clear(); cool.clear()
 	_clear_threats()
 	if food_layer!=null:
@@ -145,6 +157,11 @@ func real_mass_kg() -> float:
 
 func _ensure_meshes() -> void:
 	if mm_body!=null: return
+	look=CrowdLook.new()
+	add_child(look)
+	if not look.load_assets():
+		look.queue_free()
+		look=null
 	var cloth:=StandardMaterial3D.new()
 	cloth.vertex_color_use_as_albedo=true
 	cloth.roughness=.95
@@ -181,6 +198,7 @@ func _spawn_people(n:int) -> void:
 	mm_head.instance_count=total
 	var clothes:=[Color("7a5a3c"),Color("5f6b3a"),Color("8c3b2e"),Color("3f5670"),Color("b89a62"),Color("6b4a6e"),Color("d8ccb0"),Color("4a4a42")]
 	var skins:=[Color("e2b896"),Color("c99a72"),Color("a87652"),Color("eac3a6")]
+	var variants:=PackedInt32Array()
 	for i in total:
 		var at:=_free_spot()
 		pos.append(Vector3(at.x,0.,at.y))
@@ -202,7 +220,20 @@ func _spawn_people(n:int) -> void:
 		cool.append(rng.randf_range(0.,1.5))
 		mm_body.set_instance_color(i,clothes[rng.randi()%clothes.size()])
 		mm_head.set_instance_color(i,skins[rng.randi()%skins.size()])
+		cloth_tint.append(VILLAGE_CLOTHES[rng.randi()%VILLAGE_CLOTHES.size()])
+		skin_tone.append(rng.randf())
+		hair_tone.append(rng.randf())
+		yaw.append(rng.randf()*TAU)
+		anim_phase.append(rng.randf())
+		act_t.append(0.)
+		act_kind.append(0)
+		if look!=null: variants.append((3 if rng.randf()<.7 else 4) if i>=n else [0,1,0,1,2][rng.randi()%5])
 		if i>=n: _hide(i)
+	if look!=null:
+		look.assign(variants)
+		mm_body.instance_count=0
+		mm_head.instance_count=0
+		for i in range(n,total): look.hide_person(i)
 	counts=[n,0,0,0,total-n]
 
 
@@ -381,6 +412,7 @@ func step(dt:float) -> void:
 	_step_missiles(dt,pose)
 	_step_ballistae(dt,pose)
 	_step_meals(dt)
+	draw_dt=dt
 	_draw_crowd()
 	step_ms=lerpf(step_ms,(Time.get_ticks_usec()-started)/1000.,.1)
 	if bench_stage>=0: _step_bench(dt)
@@ -541,6 +573,9 @@ func _sweep(i:int,pose:Array[Dictionary]) -> void:
 
 func _hide(i:int) -> void:
 	var gone:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3(pos[i].x,-5,pos[i].z))
+	if look!=null:
+		look.hide_person(i)
+		return
 	mm_body.set_instance_transform(i,gone)
 	mm_head.set_instance_transform(i,gone)
 
@@ -556,6 +591,9 @@ func _remove(i:int,collected:bool) -> void:
 	raise_heat(5.,Vector3(pos[i].x,0,pos[i].z),30.)
 
 func _draw_crowd() -> void:
+	if look!=null:
+		_draw_people()
+		return
 	var w:=RADIUS*2.
 	for i in pos.size():
 		var t:=int(tier[i])
@@ -581,6 +619,93 @@ func _draw_crowd() -> void:
 			if speed>.3: origin.y+=absf(sin(clock*speed*1.6+i))*h*.025
 		mm_body.set_instance_transform(i,Transform3D(frame_basis*Basis.from_scale(Vector3(w,h*.435,w*.8)),origin+frame_basis*Vector3(0,h*.435,0)))
 		mm_head.set_instance_transform(i,Transform3D(frame_basis*Basis.from_scale(Vector3.ONE*h*.13),origin+frame_basis*Vector3(0,h*.935,0)))
+
+# Animated people: pick an animation from mood, speed and action, turn toward the
+# walking direction, and hang the defenders' weapons on their baked hand poses.
+func _draw_people() -> void:
+	var dt:=draw_dt
+	look.begin_gear()
+	var cam:Camera3D=game.camera
+	var eye:=cam.global_position
+	var gear_reach:=90./UNIT_M+giant_units()*4.
+	for i in pos.size():
+		var t:=int(tier[i])
+		if t==GONE: continue
+		var h:=tall[i]
+		var origin:=pos[i]
+		var flat:=Vector2(vel[i].x,vel[i].z)
+		var speed:=flat.length()*UNIT_M
+		if speed>.25: yaw[i]=lerp_angle(yaw[i],atan2(flat.x,flat.y),minf(1.,dt*8.))
+		elif role[i]!=VILLAGER and mood[i]==FIGHT:
+			var to:=Vector2(player.global_position.x-origin.x,player.global_position.z-origin.z)
+			yaw[i]=lerp_angle(yaw[i],atan2(to.x,to.y),minf(1.,dt*5.))
+		var xf:=Transform3D(Basis(Vector3.UP,yaw[i]),origin)
+		var anim:="idle"
+		var phase:=0.
+		if t>=CAPSULE and bodies[i]!=null:
+			var bt:Transform3D=bodies[i].global_transform
+			xf=Transform3D(bt.basis*Basis(Vector3.UP,yaw[i]),bt.origin)
+			var tilted:=bt.basis.y.dot(Vector3.UP)<.6
+			anim="death" if tilted else ("hit" if down[i]>0. else "idle")
+			phase=1. if tilted else fposmod(clock*.8+i*.13,1.)
+		elif down[i]>0. and origin.y<=0.:
+			anim="death"
+			phase=1.
+		elif mood[i]==HELD:
+			anim="hit"
+			phase=fposmod(clock*2.5+i*.3,1.)
+		elif mood[i]==COWER:
+			anim="cower"
+			anim_phase[i]+=dt/look.anim_length("cower")
+			phase=anim_phase[i]
+		elif act_kind[i]>0:
+			var kind:="attack" if act_kind[i]==1 else "shoot"
+			act_t[i]+=dt/look.anim_length(kind)
+			anim=kind
+			phase=act_t[i]
+			if act_t[i]>=1.: act_kind[i]=0
+		elif speed>.25:
+			anim="walk" if speed<2.2 else ("jog" if speed<4.2 else "sprint")
+			anim_phase[i]+=dt*speed/(NOMINAL_SPEED[anim]*look.anim_length(anim))
+			phase=anim_phase[i]
+		else:
+			anim_phase[i]+=dt/look.anim_length("idle")
+			phase=anim_phase[i]
+		var placed:Transform3D=look.show_person(i,xf,h,anim,phase,cloth_tint[i],skin_tone[i],hair_tone[i])
+		if role[i]==VILLAGER or origin.distance_to(eye)>gear_reach: continue
+		var frame:=int(look.frames_for(anim,phase).x)
+		var right:Transform3D=placed*look.hand(i,frame,0)
+		var left:Transform3D=placed*look.hand(i,frame,1)
+		var steel:=Color("9aa0a6")
+		var wood:=Color("6b4a2e")
+		var up:Vector3=placed.basis.y.normalized()
+		var fwd:Vector3=placed.basis.z.normalized()
+		if role[i] in [GUARD,SPEAR,KNIGHT]:
+			# Helmet on the head.
+			look.add_gear("helm",Transform3D(placed.basis.orthonormalized()*Basis.from_scale(Vector3(.26,.2,.28)/UNIT_M),placed.origin+up*h*.93),steel)
+		if role[i]==SPEAR or role[i]==GUARD:
+			# Spear upright beside the body, leveled forward while thrusting.
+			var thrust:=anim=="attack"
+			var along:=(fwd*.9+up*.15).normalized() if thrust else (up*.97+fwd*.12).normalized()
+			var length:=(2.4 if role[i]==SPEAR else 1.9)/UNIT_M
+			var grip:=right.origin
+			var centre:=grip+along*length*(.25 if thrust else .1)
+			look.add_gear("shaft",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.035/UNIT_M,length,.035/UNIT_M)),centre),wood)
+			look.add_gear("tip",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.07/UNIT_M,.22/UNIT_M,.07/UNIT_M)),centre+along*(length*.5+.11/UNIT_M)),steel)
+		elif role[i]==ARCHER:
+			look.add_gear("bow",Transform3D(placed.basis.orthonormalized()*Basis.from_scale(Vector3.ONE*1.3/UNIT_M),left.origin),wood)
+		elif role[i]==KNIGHT:
+			var along:=(fwd*.85+up*.3).normalized() if anim=="attack" else (up*.9+fwd*.4).normalized()
+			look.add_gear("shaft",Transform3D(_aim_basis(along)*Basis.from_scale(Vector3(.03,.9,.03)/UNIT_M),right.origin+along*.4/UNIT_M),steel)
+			look.add_gear("shield",Transform3D(_aim_basis(fwd)*Basis.from_scale(Vector3(.6,.04,.6)/UNIT_M),left.origin+fwd*.12/UNIT_M),Color("7a2e26"))
+	look.end_gear()
+
+const NOMINAL_SPEED:={"walk":1.35,"jog":3.,"sprint":5.2}
+
+static func _aim_basis(along:Vector3) -> Basis:
+	var y:=along.normalized()
+	var x:=y.cross(Vector3.FORWARD if absf(y.z)<.9 else Vector3.RIGHT).normalized()
+	return Basis(x,y,x.cross(y))
 
 # --- HUD -------------------------------------------------------------------------
 
@@ -710,6 +835,7 @@ func _step_shots(dt:float) -> void:
 const STAR_HEAT:=[6.,22.,45.,70.,90.]
 const STAR_SAYS:=["","경계 1단계 · 주민들이 비명을 지르며 흩어져","경계 2단계 · 경비병이 칼을 들고 달려와","경계 3단계 · 창병과 궁수가 나왔어","경계 4단계 · 성에서 기사단이 출격했어","경계 5단계 · 성문을 닫고 쇠뇌로 쏜다. 주민은 성으로 대피 중"]
 const ROLE_COLORS:=[Color(), Color("8c2f2a"), Color("6f5a3a"), Color("3f6b3a"), Color("b8bcc2")]
+const VILLAGE_CLOTHES:=[Color("7a5a3c"),Color("5f6b3a"),Color("8c3b2e"),Color("3f5670"),Color("b89a62"),Color("6b4a6e"),Color("d8ccb0"),Color("4a4a42"),Color("9a6b3a"),Color("556b7a")]
 const ROLE_SPEED:=[1., 1.05, 1., 1., 1.45]
 # Mass taken from the giant per blow, in game mass (100 = the 1.8 m start).
 const ROLE_DAMAGE:=[.35, 1.6, 2.4, 0., 3.5]
@@ -855,6 +981,8 @@ func _nearest_joint(at:Vector3,legs_only:bool) -> Dictionary:
 
 func _melee(i:int,hg:float) -> void:
 	cool[i]=rng.randf_range(1.,1.6)*(1.4 if role[i]==VILLAGER else 1.)
+	act_kind[i]=1
+	act_t[i]=0.
 	var at:=pos[i]+Vector3.UP*tall[i]*.6
 	var j:=_nearest_joint(at,hg/tall[i]>2.)
 	if j.is_empty(): return
@@ -892,6 +1020,8 @@ func _missile_meshes() -> void:
 
 func _shoot(i:int,hg:float) -> void:
 	cool[i]=rng.randf_range(2.2,3.4)
+	act_kind[i]=2
+	act_t[i]=0.
 	var from:=pos[i]+Vector3.UP*tall[i]*.85
 	var j:=_nearest_joint(player.global_position+Vector3.UP*hg*.6,false)
 	if j.is_empty(): return
@@ -1000,6 +1130,8 @@ func _spawn_defender(i:int,r:int) -> void:
 	tier[i]=DRAWN
 	mm_body.set_instance_color(i,ROLE_COLORS[r])
 	mm_head.set_instance_color(i,Color("9aa0a6") if r in [GUARD,SPEAR,KNIGHT] else Color("c99a72"))
+	cloth_tint[i]=ROLE_COLORS[r]
+	act_kind[i]=0
 
 func _ballista_mesh() -> Node3D:
 	var root:=Node3D.new()
