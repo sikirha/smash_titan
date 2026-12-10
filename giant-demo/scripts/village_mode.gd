@@ -928,6 +928,7 @@ const ROLE_SPEED:=[1., 1.05, 1., 1., 1.45]
 const ROLE_DAMAGE:=[.35, 1.6, 2.4, 0., 3.5]
 const ARROW_DAMAGE:=.7
 const BOLT_DAMAGE:=180.
+const BOULDER_DAMAGE:=1400.
 const FRUIT_GAIN:=6.
 const PERSON_GAIN_SHARE:=.6
 const EDIBLE_SHARE:=.07
@@ -1021,10 +1022,10 @@ func _send_to_refuge(i:int) -> void:
 	next_mood[i]=REFUGE
 	var here:=Vector2(pos[i].x,pos[i].z)
 	var castle_d:=here.distance_to(world.CASTLE)
-	var half:float=world.city_half-6.
-	var out:=here
-	if absf(here.x)>absf(here.y): out.x=signf(here.x)*half
-	else: out.y=signf(here.y if here.y!=0. else 1.)*half
+	# Out past the last houses into the fields, away from the giant's side of town.
+	var away:Vector2=here-player.planar_position()
+	var dir:Vector2=(here.normalized()*.6+away.normalized()*.4).normalized() if here.length()>1. else away.normalized()
+	var out:Vector2=dir*(float(world.CORE)+90.)
 	goal[i]=world.CASTLE if castle_d<here.distance_to(out)*1.3 else out
 
 var evacuated:=false
@@ -1135,9 +1136,9 @@ func hit_giant(j:Dictionary,dir:Vector3,amount:float,kind:String) -> void:
 	axis=axis.normalized() if axis.length_squared()>.0001 else -player.facing
 	var lost:float=player.lose_mass(amount) if amount>0. else 0.
 	player.record_joint_contact(str(j.get("id","chest")),point,dir.normalized(),.25 if kind=="melee" else .4)
-	if kind=="bolt": player.imbalance(axis,.35*sqrt(START_MASS*20./maxf(player.mass,1.)),str(j.get("part","torso")))
+	if kind=="bolt" or kind=="boulder": player.imbalance(axis,(.35 if kind=="bolt" else .5)*sqrt(START_MASS*20./maxf(player.mass,1.)*(8. if kind=="boulder" else 1.)),str(j.get("part","torso")))
 	if lost<=0.: return
-	game.field.flesh_burst(point,-axis,lost*(2. if kind=="bolt" else 1.),player.size_factor*.5)
+	game.field.flesh_burst(point,-axis,lost*(2. if kind in ["bolt","boulder"] else 1.),player.size_factor*.5)
 	game.hud.add_hit_notice(player,point,lost)
 
 # --- Arrows and bolts ------------------------------------------------------------
@@ -1204,9 +1205,12 @@ func _step_missiles(dt:float,pose:Array[Dictionary]) -> void:
 		var a:Dictionary=arrows[n]
 		var v:Vector3=a.vel
 		var bolt:bool=a.kind=="bolt"
-		var stone:bool=a.kind=="stone"
+		var stone:bool=a.kind=="stone" or a.kind=="boulder"
 		var length:=(2.2 if bolt else (.12 if stone else .8))/UNIT_M
 		var width:=(.12 if bolt else (.1 if stone else .03))/UNIT_M
+		if a.kind=="boulder":
+			length=m(1.6)
+			width=m(1.6)
 		var look:=Basis.looking_at(v.normalized(),Vector3.UP if absf(v.normalized().y)<.98 else Vector3.RIGHT)
 		mm_arrow.set_instance_transform(n,Transform3D(look*Basis.from_scale(Vector3(width,width,length)),a.pos))
 		mm_arrow.set_instance_color(n,Color("4a3622") if bolt else (Color("8a857a") if stone else Color("6b5235")))
@@ -1242,8 +1246,18 @@ func _step_defenders(dt:float) -> void:
 		if have[r]<want[r]:
 			_spawn_defender(free,r)
 			break
-	var bolts:=0 if height_meters()<9. or stars<4 else (1 if stars==4 else 3)
-	if ballistae.size()<bolts: _spawn_ballista()
+	var h:=height_meters()
+	var bolts:=0 if h<9. or stars<4 else (1 if stars==4 else 3)
+	# A giant over 20 m draws more ballistae; over 30 m the castle wheels out trebuchets.
+	if h>=20. and stars>=4: bolts=mini(8,bolts+2+int((h-20.)/6.))
+	var throwers:=0 if h<30. or stars<4 else mini(4,2+int((h-30.)/10.))
+	var have_b:=0
+	var have_t:=0
+	for b in ballistae:
+		if b.get("trebuchet",false): have_t+=1
+		else: have_b+=1
+	if have_b<bolts: _spawn_ballista()
+	elif have_t<throwers: _spawn_ballista(true)
 
 func _spawn_point() -> Vector2:
 	var gate:Vector2=world.CASTLE+Vector2(rng.randf_range(-6,6),world.CASTLE_HALF+8.)
@@ -1288,15 +1302,46 @@ func _ballista_mesh() -> Node3D:
 	add_child(root)
 	return root
 
-func _spawn_ballista() -> void:
+func _trebuchet_mesh() -> Node3D:
+	var root:=Node3D.new()
+	var wood:=StandardMaterial3D.new()
+	wood.albedo_color=Color("5e4128")
+	var stone:=StandardMaterial3D.new()
+	stone.albedo_color=Color("7d786d")
+	for spec in [[Vector3(5.,.6,7.),Vector3(0,.3,0),wood],[Vector3(.5,7.,.5),Vector3(-1.8,3.5,0),wood],[Vector3(.5,7.,.5),Vector3(1.8,3.5,0),wood],[Vector3(4.,.4,.4),Vector3(0,6.8,0),wood]]:
+		var part:=MeshInstance3D.new()
+		var box:=BoxMesh.new()
+		box.size=spec[0]/UNIT_M
+		box.material=spec[2]
+		part.mesh=box
+		part.position=spec[1]/UNIT_M
+		root.add_child(part)
+	# Throwing arm on its axle, counterweight at the short end.
+	var arm:=Node3D.new()
+	arm.name="Arm"
+	arm.position=Vector3(0,6.8,0)/UNIT_M
+	root.add_child(arm)
+	for spec in [[Vector3(.5,.5,12.),Vector3(0,0,-3.),wood],[Vector3(2.2,2.,2.2),Vector3(0,-1.2,3.),stone]]:
+		var part:=MeshInstance3D.new()
+		var box:=BoxMesh.new()
+		box.size=spec[0]/UNIT_M
+		box.material=spec[2]
+		part.mesh=box
+		part.position=spec[1]/UNIT_M
+		arm.add_child(part)
+	arm.rotation.x=-.7
+	add_child(root)
+	return root
+
+func _spawn_ballista(trebuchet:=false) -> void:
 	var g:Vector2=player.planar_position()
-	var at:Vector2=g+Vector2.RIGHT.rotated(rng.randf()*TAU)*maxf(60.,4.*giant_units())
+	var at:Vector2=g+Vector2.RIGHT.rotated(rng.randf()*TAU)*maxf(60.,(6.5 if trebuchet else 4.)*giant_units())
 	for attempt in 12:
 		if not world.blocked(at.x,at.y): break
 		at=at.move_toward(g,6.)
-	var node:=_ballista_mesh()
+	var node:=_trebuchet_mesh() if trebuchet else _ballista_mesh()
 	node.position=Vector3(at.x,0,at.y)
-	ballistae.append({"node":node,"pos":at,"cool":rng.randf_range(2.,4.)})
+	ballistae.append({"node":node,"pos":at,"cool":rng.randf_range(2.,4.)+(3. if trebuchet else 0.),"trebuchet":trebuchet,"swing":-1.})
 
 func _step_ballistae(dt:float,pose:Array[Dictionary]) -> void:
 	var g:Vector2=player.planar_position()
@@ -1318,10 +1363,24 @@ func _step_ballistae(dt:float,pose:Array[Dictionary]) -> void:
 			raise_heat(4.,Vector3(at.x,0,at.y),30.)
 			continue
 		b.cool=float(b.cool)-dt
-		if b.cool<=0. and to.length()<10.*giant_units()+80.:
-			b.cool=rng.randf_range(5.,7.)
+		var trebuchet:bool=b.get("trebuchet",false)
+		if trebuchet:
+			# Arm swings over in a second after release, then winds slowly back down.
+			var arm:Node3D=node.get_node("Arm")
+			if float(b.swing)>=0.:
+				b.swing=float(b.swing)+dt
+				arm.rotation.x=lerpf(-.7,2.3,smoothstep(0.,.45,float(b.swing)))
+				if float(b.swing)>.45: b.swing=-1.
+			else: arm.rotation.x=lerpf(arm.rotation.x,-.7,1.-exp(-dt*.6))
+		if b.cool<=0. and to.length()<(14. if trebuchet else 10.)*giant_units()+80.:
 			var j:=_nearest_joint(player.global_position+Vector3.UP*giant_units()*.55,false)
-			if not j.is_empty(): _launch(node.position+Vector3.UP*1.2/UNIT_M,j.center,75./UNIT_M,BOLT_DAMAGE,"bolt")
+			if trebuchet:
+				b.cool=rng.randf_range(9.,12.)
+				b.swing=0.
+				if not j.is_empty(): _launch(node.position+Vector3.UP*m(12.),j.center,m(55.),BOULDER_DAMAGE,"boulder")
+			else:
+				b.cool=rng.randf_range(5.,7.)
+				if not j.is_empty(): _launch(node.position+Vector3.UP*1.2/UNIT_M,j.center,75./UNIT_M,BOLT_DAMAGE,"bolt")
 
 # --- Fruit -------------------------------------------------------------------------
 # Market stalls and orchard trees outside the walls hold a few handfuls each.
@@ -1434,7 +1493,7 @@ func _plant_fruit() -> void:
 		fruit.append(_tree_food(spot,"마당 과일나무",trees.size()))
 		trees.append(spot)
 	for t in 30:
-		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.VILLAGE_HALF)-20.)
+		var at:Vector2=Vector2.RIGHT.rotated(rng.randf()*TAU)*rng.randf_range(float(world.CORE)+20.,float(world.TOWN_HALF)-20.)
 		if world.blocked(at.x,at.y) or world.in_castle(at.x,at.y,20.): continue
 		fruit.append(_tree_food(at,"과일나무",trees.size()))
 		trees.append(at)
@@ -1639,6 +1698,9 @@ const RUBBLE_SHARE:=.006
 const TREE_GAIN:=30.
 const STALL_GAIN:=45.
 const MAX_PULLS:=8
+# Trees are pulled in from this height; a share of their real mass is kept.
+const TREE_PULL_M:=12.
+const WOOD_SHARE:=.04
 var pulls:Array[Dictionary]=[]
 var pull_clock:=0.
 
@@ -1691,6 +1753,12 @@ func _step_absorb(dt:float) -> void:
 			parts.append([mm_crown,t*2+1,mm_crown.get_instance_transform(t*2+1)])
 		pulls.append({"parts":parts,"t":0.,"gain":gain*growth_share()})
 		_draw_fruit()
+	# Woods and lone trees, once the giant stands well over them.
+	if height_meters()>=TREE_PULL_M:
+		for k in world.trees_near(me,reach+m(3.)):
+			if pulls.size()>=MAX_PULLS: break
+			world.take_tree(k)
+			pulls.append({"parts":world.tree_transforms(k),"t":0.,"gain":world.tree_mass(k)*WOOD_SHARE*growth_share()})
 	# People small enough to swallow whole.
 	var share:float=player.mass*EDIBLE_SHARE
 	var me3:Vector3=player.global_position

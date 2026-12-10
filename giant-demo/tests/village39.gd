@@ -196,5 +196,38 @@ func run() -> void:
 	await steps(80)
 	check(v.eaten>eaten0 and p.mass>mass0,"a person beside a 14 m giant is pulled in (%d)" % (v.eaten-eaten0))
 
+	# 6. Siege engines grow with the giant: more ballistae over 20 m, trebuchets over 30 m.
+	await fresh()
+	p=g.fighters[0]
+	set_height(32.)
+	v.heat=95.
+	v._update_stars(0.)
+	for k in 30: v._step_defenders(1.)
+	var bal:=0
+	var treb:=0
+	for b in v.ballistae:
+		if b.get("trebuchet",false): treb+=1
+		else: bal+=1
+	check(bal>=5 and treb>=2,"a 32 m giant faces %d ballistae and %d trebuchets" % [bal,treb])
+	for b in v.ballistae: b.cool=0.
+	var hp0:float=p.mass
+	await steps(420)
+	check(p.mass<hp0,"and the siege fire takes mass off it (%.0f -> %.0f)" % [hp0,p.mass])
+	# The countryside: woods and hamlets around the town, trees pulled in by a big giant.
+	var w=v.world
+	check(w.tree_pos.size()>1500 and w.building_count>700,"the town sits in countryside (%d trees, %d buildings)" % [w.tree_pos.size(),w.building_count])
+	await fresh()
+	p=g.fighters[0]
+	set_height(15.)
+	var k0:int=0
+	for k in w.tree_pos.size():
+		if w.tree_alive[k]==1:
+			k0=k
+			break
+	p.global_position=Vector3(w.tree_pos[k0].x,0,w.tree_pos[k0].y)
+	var m0:float=p.mass
+	await steps(60)
+	check(w.tree_alive[k0]==0 and p.mass>m0,"a 15 m giant pulls in the trees it walks into (%.0f -> %.0f)" % [m0,p.mass])
+
 	print("VILLAGE39 %d checks, %d failures" % [checks,failures])
 	quit(1 if failures>0 else 0)

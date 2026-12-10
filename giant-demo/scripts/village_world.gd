@@ -4,7 +4,11 @@ extends "res://scripts/city_world.gd"
 # 모든 크기는 실제 크기다: 1 단위 ≈ 0.554 m, 사람 키(1.8 m)가 거인 시작 키와 같다.
 
 const UNIT_M:=1.8/3.248
-const VILLAGE_HALF:=300.
+# The town (CORE) sits in open country: farmsteads, hamlets and woods out to the edge,
+# so a giant that outgrows the town (up to 50 m) still has a land to walk and eat.
+const VILLAGE_HALF:=1100.
+# The town and its first ring of farms, where the crowd lives.
+const TOWN_HALF:=300.
 const CORE:=215.
 const LANE_PITCH:=34.
 const LANE_HALF:=3.6
@@ -27,6 +31,8 @@ func _init() -> void:
 	seed_value=1347
 	chunk_size=60.
 	cell_size=16.
+	# Wide chunks: the countryside is sparse, and each chunk is one draw call.
+	chunk_size=110.
 	reach_pad=22.
 	# Timber, wattle and stone are light for their size next to a modern block.
 	density=25.
@@ -195,7 +201,26 @@ func _town_block(bi:int,bj:int,buffers:Array[PackedFloat32Array]) -> void:
 			var at:=Vector2(x,z)+slack.max(Vector2.ZERO)*.5*Vector2(rng.randf_range(-1,1),rng.randf_range(-1,1))
 			_piece(at,foot,h,k,_wall_color(),_roof_color(),buffers)
 
+# Woods: soft blobs of forest away from the town, from a few overlapping waves.
+static func forest_at(x:float,z:float) -> float:
+	var r:=Vector2(x,z).length()
+	if r<CORE+70.: return 0.
+	var w:=sin(x*.0061+1.1)*sin(z*.0053+.4)+.6*sin(x*.013-z*.009+2.)+.35*sin(x*.031+z*.027)
+	return smoothstep(.55,.95,w)*smoothstep(CORE+70.,CORE+150.,r)
+
+# Hamlet centres out in the fields.
+const HAMLETS:=[Vector2(520.,140.),Vector2(-480.,380.),Vector2(160.,-620.),Vector2(-700.,-260.),Vector2(780.,-520.),Vector2(-180.,820.),Vector2(640.,700.),Vector2(-860.,640.)]
+
 func _farms(buffers:Array[PackedFloat32Array]) -> void:
+	for c in HAMLETS:
+		var centre:Vector2=c
+		# A small green with a chapel and a ring of cottages.
+		_piece(centre+Vector2(0,-14.),Vector2(m(14.),m(8.)),m(8.),1,Color("cfc6b0"),Color("5d6670"),buffers)
+		var houses:=rng.randi_range(7,11)
+		for h in houses:
+			var a:=TAU*h/houses+rng.randf_range(-.2,.2)
+			var at:=centre+Vector2.RIGHT.rotated(a)*rng.randf_range(24.,40.)
+			_piece(at,Vector2(rng.randf_range(m(5.),m(7.)),rng.randf_range(m(5.),m(7.))),rng.randf_range(m(4.),m(6.)),0,_wall_color(),_roof_color(),buffers)
 	var step:=56.
 	var n:=int(city_half/step)
 	for i in range(-n,n+1):
@@ -203,10 +228,139 @@ func _farms(buffers:Array[PackedFloat32Array]) -> void:
 			var at:=Vector2(i*step,j*step)+Vector2(rng.randf_range(-14,14),rng.randf_range(-14,14))
 			var r:=at.length()
 			if r<CORE+18. or absf(at.x)>city_half-20. or absf(at.y)>city_half-20.: continue
-			if in_castle(at.x,at.y,30.) or rng.randf()>.32: continue
+			if in_castle(at.x,at.y,30.) or rng.randf()>(.32 if r<TOWN_HALF+60. else .2): continue
+			if forest_at(at.x,at.y)>.1 or _near_hamlet(at,60.): continue
 			_piece(at,Vector2(m(8.),m(6.)),m(4.5),0,_wall_color(),_roof_color(),buffers)
 			var barn:=at+Vector2(rng.randf_range(16,22)*(1 if rng.randf()<.5 else -1),rng.randf_range(-6,6))
 			_piece(barn,Vector2(m(12.),m(8.)),m(6.),1,Color("7a5a3c"),Color("a38b55"),buffers)
+
+func _near_hamlet(at:Vector2,r:float) -> bool:
+	for c in HAMLETS:
+		if at.distance_to(c)<r: return true
+	return false
+
+# --- Trees -----------------------------------------------------------------------
+# Woods and hedgerow trees, drawn in wide chunks so off-screen woods cost nothing.
+# Each tree is a row in packed arrays; a big giant pulls them in by touch (village mode).
+
+const TREE_CHUNK:=220.
+const TREE_CELL:=40.
+var tree_pos:=PackedVector2Array()
+var tree_size:=PackedFloat32Array()
+var tree_alive:=PackedByteArray()
+var tree_chunk:=PackedInt32Array()
+var tree_slot:=PackedInt32Array()
+var tree_cells:Dictionary={}
+var tree_trunks:Array[MultiMesh]=[]
+var tree_crowns:Array[MultiMesh]=[]
+
+func _plant_trees() -> void:
+	tree_pos.clear(); tree_size.clear(); tree_alive.clear(); tree_chunk.clear(); tree_slot.clear(); tree_cells.clear()
+	var spots:Array[Vector2]=[]
+	var step:=m(7.)
+	var n:=int(city_half/step)
+	for i in range(-n,n+1):
+		for j in range(-n,n+1):
+			var at:=Vector2(i*step,j*step)+Vector2(rng.randf_range(-.45,.45),rng.randf_range(-.45,.45))*step
+			if absf(at.x)>city_half-8. or absf(at.y)>city_half-8.: continue
+			var f:=forest_at(at.x,at.y)
+			if f<=0. or rng.randf()>f: continue
+			if blocked(at.x,at.y) or _near_hamlet(at,50.) or in_castle(at.x,at.y,40.): continue
+			spots.append(at)
+	var chunks_n:=ceili(city_half*2./TREE_CHUNK)
+	var per:Array[PackedFloat32Array]=[]
+	var per_crown:Array[PackedFloat32Array]=[]
+	per.resize(chunks_n*chunks_n)
+	per_crown.resize(chunks_n*chunks_n)
+	for at in spots:
+		var k:=tree_pos.size()
+		var s:=rng.randf_range(.8,1.35)
+		tree_pos.append(at)
+		tree_size.append(s)
+		tree_alive.append(1)
+		var c:=clampi(floori((at.x+city_half)/TREE_CHUNK),0,chunks_n-1)+clampi(floori((at.y+city_half)/TREE_CHUNK),0,chunks_n-1)*chunks_n
+		tree_chunk.append(c)
+		tree_slot.append(per[c].size()/16)
+		var trunk:=Transform3D(Basis.from_scale(Vector3(m(.45),m(5.),m(.45))*s),Vector3(at.x,m(2.5)*s,at.y))
+		var green:=Color("3f6b34").lerp(Color("5a7f3a"),rng.randf())
+		var crown:=Transform3D(Basis(Vector3.UP,rng.randf()*TAU)*Basis.from_scale(Vector3(m(5.5),m(6.5),m(5.5))*s),Vector3(at.x,m(7.2)*s,at.y))
+		per[c].append_array(_xf_floats(trunk,Color("4e3a26")))
+		per_crown[c].append_array(_xf_floats(crown,green))
+		var cell:=Vector2i(floori(at.x/TREE_CELL),floori(at.y/TREE_CELL))
+		if not tree_cells.has(cell): tree_cells[cell]=PackedInt32Array()
+		var list:PackedInt32Array=tree_cells[cell]
+		list.append(k)
+		tree_cells[cell]=list
+	var mat:=StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo=true
+	mat.roughness=.95
+	var trunk_mesh:=CylinderMesh.new()
+	trunk_mesh.top_radius=.35
+	trunk_mesh.bottom_radius=.5
+	trunk_mesh.height=1.
+	trunk_mesh.radial_segments=5
+	trunk_mesh.rings=1
+	trunk_mesh.material=mat
+	var crown_mesh:=SphereMesh.new()
+	crown_mesh.radius=.5
+	crown_mesh.height=1.
+	crown_mesh.radial_segments=8
+	crown_mesh.rings=4
+	crown_mesh.material=mat
+	tree_trunks.clear()
+	tree_crowns.clear()
+	for c in per.size():
+		for pair in [[per[c],trunk_mesh,tree_trunks],[per_crown[c],crown_mesh,tree_crowns]]:
+			var data:PackedFloat32Array=pair[0]
+			var mm:=MultiMesh.new()
+			mm.transform_format=MultiMesh.TRANSFORM_3D
+			mm.use_colors=true
+			mm.mesh=pair[1]
+			mm.instance_count=data.size()/16
+			if mm.instance_count>0:
+				mm.buffer=data
+				var node:=MultiMeshInstance3D.new()
+				node.multimesh=mm
+				node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				add_child(node)
+			pair[2].append(mm)
+
+static func _xf_floats(xf:Transform3D,col:Color) -> PackedFloat32Array:
+	var b:=xf.basis
+	return PackedFloat32Array([b.x.x,b.y.x,b.z.x,xf.origin.x,b.x.y,b.y.y,b.z.y,xf.origin.y,b.x.z,b.y.z,b.z.z,xf.origin.z,col.r,col.g,col.b,col.a])
+
+func trees_near(at:Vector2,r:float) -> PackedInt32Array:
+	var out:=PackedInt32Array()
+	for cx in range(floori((at.x-r)/TREE_CELL),floori((at.x+r)/TREE_CELL)+1):
+		for cz in range(floori((at.y-r)/TREE_CELL),floori((at.y+r)/TREE_CELL)+1):
+			var list=tree_cells.get(Vector2i(cx,cz))
+			if list==null: continue
+			for k in list:
+				if tree_alive[k]==1 and tree_pos[k].distance_squared_to(at)<r*r: out.append(k)
+	return out
+
+func tree_transforms(k:int) -> Array:
+	var c:=tree_chunk[k]
+	var s:=tree_slot[k]
+	return [[tree_trunks[c],s,tree_trunks[c].get_instance_transform(s)],[tree_crowns[c],s,tree_crowns[c].get_instance_transform(s)]]
+
+# Real mass of a tree (about 1.5 t for a full-grown one), in game mass (100 = 70 kg).
+func tree_mass(k:int) -> float:
+	return 1500.*pow(tree_size[k],3.)*100./70.
+
+var trees_taken:=0
+
+func take_tree(k:int) -> void:
+	tree_alive[k]=0
+	trees_taken+=1
+
+func reset_trees() -> void:
+	trees_taken=0
+	# Transforms were moved by the pull; rebuild them from scratch.
+	rng.seed=seed_value+77
+	for node in get_children():
+		if node is MultiMeshInstance3D and (node.multimesh in tree_trunks or node.multimesh in tree_crowns): node.queue_free()
+	_plant_trees()
 
 # --- Walk grid -----------------------------------------------------------------
 # One byte per 2-unit square: 1 under a standing building. The crowd asks it every
@@ -223,6 +377,8 @@ func generate() -> void:
 	grid.resize(grid_wide*grid_wide)
 	for i in px.size(): _mark(i,1)
 	detail_dirty=true
+	rng.seed=seed_value+77
+	_plant_trees()
 
 func _mark(i:int,value:int) -> void:
 	var x0:=floori((px[i]-sx[i]*.5+city_half)/GRID)
@@ -255,6 +411,7 @@ func reset_structures() -> void:
 	super()
 	for i in px.size(): _mark(i,1)
 	detail_dirty=true
+	if trees_taken>0: reset_trees()
 
 # --- Queries -------------------------------------------------------------------
 
@@ -365,6 +522,10 @@ void fragment() {
 		vec3 crop = pick < 0.33 ? vec3(0.72, 0.64, 0.38) : (pick < 0.66 ? vec3(0.50, 0.60, 0.30) : vec3(0.55, 0.45, 0.32));
 		float furrow = 0.92 + 0.08 * step(0.5, fract((pick < 0.5 ? p.x : p.y) * 0.5));
 		col = mix(grass, crop * furrow, 0.85);
+		// Woods: dark leaf litter under the trees (same waves as forest_at).
+		float w = sin(p.x * 0.0061 + 1.1) * sin(p.y * 0.0053 + 0.4) + 0.6 * sin(p.x * 0.013 - p.y * 0.009 + 2.0) + 0.35 * sin(p.x * 0.031 + p.y * 0.027);
+		float wood = smoothstep(0.5, 0.9, w) * smoothstep(core + 70.0, core + 150.0, r);
+		col = mix(col, mix(vec3(0.27, 0.36, 0.20), vec3(0.33, 0.40, 0.22), grain), wood);
 	}
 	float lane = min(lane_d(u), lane_d(v));
 	float in_town = 1.0 - smoothstep(core - 6.0, core + 6.0, r);

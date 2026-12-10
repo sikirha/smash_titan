@@ -1504,7 +1504,9 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.button_index==MOUSE_BUTTON_WHEEL_UP: camera_bias = maxf(-1.8,camera_bias-.65)
 		elif e.button_index==MOUSE_BUTTON_WHEEL_DOWN:
 			# The city demo can pull out to a wide shot over the whole skyline.
-			camera_bias = minf(4.0,camera_bias+.65) if trial not in [CITY,VILLAGE] else minf(60.,camera_bias+.65*maxf(1.,camera_bias*.3))
+			# The village pulls out further for a big giant (a 50 m giant can see the countryside).
+			var far_cap:=60. if trial!=VILLAGE or fighters.is_empty() else 60.*maxf(1.,fighters[0].size_factor/6.)
+			camera_bias = minf(4.0,camera_bias+.65) if trial not in [CITY,VILLAGE] else minf(far_cap,camera_bias+.65*maxf(1.,camera_bias*.3))
 
 func camera_pose() -> void:
 	camera.far = 165.0*camera_reach
