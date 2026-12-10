@@ -219,6 +219,10 @@ func grab_selection(screen:Vector2) -> Dictionary:
 		if hit.get("part","")=="head" and (fighters[0].state=="jump" or keys.get(KEY_E,false) or taps.has(KEY_E)):
 			return hit
 		return {"target":hit.target}
+	# Village: a person small enough to lift, under the cursor, rides in the hand.
+	if trial==VILLAGE and village!=null and not hit.has("item"):
+		var person=village.pick_person(camera,screen)
+		if person!=null: return {"item":person}
 	return hit
 
 func begin_prop_strike(actor:Fighter,item,aim:Vector2) -> void:

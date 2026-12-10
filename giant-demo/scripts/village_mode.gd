@@ -10,6 +10,8 @@ extends Node3D
 # 물리 순서를 바꾸지 않도록 _ready에서는 아무것도 만들지 않는다).
 
 const Duel:=preload("res://scripts/duel.gd")
+const VillageProps:=preload("res://scripts/village_props.gd")
+var props
 const MODE:=9
 const START_MASS:=100.
 const UNIT_M:=1.8/3.248
@@ -118,6 +120,10 @@ func begin(owner_game,village_world,player_fighter) -> void:
 	_ensure_meshes()
 	_spawn_people(crowd_size)
 	_plant_fruit()
+	if props==null:
+		props=VillageProps.new()
+		add_child(props)
+	props.setup(self,world)
 	if not world.building_fell.is_connected(_on_building_fell): world.building_fell.connect(_on_building_fell)
 	world.update_live(player.global_position,live_radius())
 
@@ -141,6 +147,7 @@ func clear() -> void:
 	if mm_body!=null:
 		mm_body.instance_count=0
 		mm_head.instance_count=0
+	if props!=null: props.clear()
 	active=false
 
 func live_radius() -> float:
@@ -419,6 +426,7 @@ func step(dt:float) -> void:
 		previous_joints[j.id]=j.center
 	var g:Vector2=player.planar_position()
 	var hg:=giant_units()
+	if props!=null: props.step(dt,player,pose,speeds)
 	_move_crowd(dt,g,hg)
 	for i in physical: _touch_body(i,pose,speeds,hg)
 	for i in sweeping: _sweep(i,pose)
@@ -670,6 +678,8 @@ func _draw_people() -> void:
 		if t==GONE: continue
 		var h:=tall[i]
 		var origin:=pos[i]
+		var held_xf=props.held_pose(i) if mood[i]==HELD and props!=null else null
+		if held_xf!=null: origin=held_xf.origin
 		var body:RigidBody3D=bodies[i] if t>=CAPSULE else null
 		var flat:=Vector2(vel[i].x,vel[i].z)
 		var speed:=flat.length()*UNIT_M
@@ -701,6 +711,7 @@ func _draw_people() -> void:
 			yaw[i]=lerp_angle(yaw[i],atan2(to.x,to.y),minf(1.,dt*6.))
 		if not tumbling:
 			xf=Transform3D(Basis(Vector3.UP,yaw[i]),origin)
+			if held_xf!=null: xf=Transform3D((held_xf as Transform3D).basis.orthonormalized(),origin)
 			if down[i]<=0. and act_kind[i]==ACT_FALL: act_kind[i]=0
 			if anim=="death": pass
 			elif origin.y>.05*h and body==null and mood[i]!=HELD:
@@ -1707,7 +1718,9 @@ var pull_clock:=0.
 # Multiplier on everything the giant takes in, by height. The village alone does not
 # hold enough for 50 m at the base rate, and later stages should not drag: tuned with
 # tools/village_bot.gd against 5 m at 10 min, 12 m 25, 20 m 40, 35 m 60, 50 m 80.
-const GROWTH_BANDS:=[[0.,1.],[5.,1.],[12.,1.],[20.,1.],[35.,1.],[60.,1.]]
+# Bot run at share 1 reached 5 m at 4.2 min, 12 m 6.7, 20 m 9.5, 35 m 23.5, 42 m 34; the bot
+# beelines, so it aims at about 0.8x the targets (5 m 8, 12 m 20, 20 m 32, 35 m 48, 50 m 64).
+const GROWTH_BANDS:=[[0.,.5],[5.,.25],[12.,.22],[20.,.6],[30.,1.2],[40.,1.8],[60.,2.]]
 
 func growth_share() -> float:
 	var h:=height_meters()
@@ -1900,4 +1913,83 @@ func quake(center:Vector3,radius:float) -> void:
 const QUAKE_HOUSE_SHARE:=.55
 
 func _on_building_fell(point:Vector3,_height:float,kind:int) -> void:
-	if active: raise_heat(3.+2.*kind,point,45.)
+	if not active: return
+	raise_heat(3.+2.*kind,point,45.)
+	# A slab of wall to pick up, once the giant is big enough to lift one.
+	if props!=null and height_meters()>=6. and kind<2:
+		var i:=_building_at(point)
+		if i>=0: props.add_chunk(point,Vector2(world.sx[i],world.sz[i]),world.hh[i],world.building_mass(i),world.colors[i])
+
+func _building_at(point:Vector3) -> int:
+	for i in world.buildings_near(point,1.):
+		if is_equal_approx(world.px[i],point.x) and is_equal_approx(world.pz[i],point.z): return i
+	return -1
+
+# --- People in the hand (R on a small enough person) ------------------------------------
+
+# The person under the cursor that the giant could lift in one hand, as a carry body.
+func pick_person(cam:Camera3D,screen:Vector2):
+	if props==null: return null
+	var share:float=player.mass*game.one_hand_share()
+	var best:=-1
+	var best_d:=28.
+	for i in pos.size():
+		if tier[i]==GONE or mood[i]==HELD or kg[i]*100./70.>share: continue
+		var mid:=pos[i]+Vector3.UP*tall[i]*.5
+		if mid.distance_to(player.global_position)>giant_units()*1.6+m(2.): continue
+		if cam.is_position_behind(mid): continue
+		var d:=cam.unproject_position(mid).distance_to(screen)
+		if d<best_d:
+			best_d=d
+			best=i
+	if best<0: return null
+	if bodies[best]!=null: _release_body(best)
+	tier[best]=DRAWN
+	mood[best]=HELD
+	act_kind[best]=0
+	_scream(pos[best])
+	raise_heat(6.,pos[best],35.)
+	return props.grab_person(best)
+
+func release_person(i:int,at:Vector3,_speed:float) -> void:
+	if tier[i]==GONE: return
+	pos[i]=Vector3(at.x,maxf(0.,at.y),at.z)
+	vel[i]=Vector3.ZERO
+	mood[i]=FLEE
+	mood_t[i]=rng.randf_range(8.,14.)
+	down[i]=rng.randf_range(1.6,2.6)
+	act_kind[i]=ACT_FALL
+	act_t[i]=.3
+	tier[i]=DRAWN
+	if role[i]!=VILLAGER: mood[i]=FIGHT
+
+func person_swallowed(i:int) -> void:
+	if tier[i]==GONE: return
+	tier[i]=GONE
+	mood[i]=CALM
+	_hide(i)
+	if role[i]==VILLAGER: eaten+=1
+	else: defenders_down+=1
+	raise_heat(5.,pos[i],40.)
+
+# Hit by something thrown, kicked or dropped: knocked flying, or crushed if it is heavy.
+func struck_by(i:int,v:Vector3,mass:float) -> void:
+	var own:=kg[i]*100./70.
+	if mass>own*4. and v.length()>m(6.):
+		_remove(i,false)
+		return
+	var push:=v*clampf(mass/(mass+own),.2,.9)
+	down[i]=maxf(down[i],rng.randf_range(1.4,2.4))
+	act_kind[i]=ACT_FALL
+	act_t[i]=0.
+	if role[i]==VILLAGER and mood[i]!=REFUGE:
+		mood[i]=FLEE
+		mood_t[i]=rng.randf_range(8.,14.)
+	var b:RigidBody3D=bodies[i]
+	if b!=null:
+		b.linear_velocity+=push+Vector3.UP*push.length()*.3
+		if b.get_meta("full",false): _lock(b,false)
+	else:
+		vel[i]=push+Vector3.UP*push.length()*.3
+		pos[i].y=maxf(pos[i].y,.01)
+	raise_heat(2.,pos[i],25.)

@@ -27,6 +27,67 @@ func fresh(crowd:=500) -> void:
 	v=g.village
 	g.keys[&"brake"]=true
 
+func key(code: Key, down: bool) -> void:
+	var event := InputEventKey.new()
+	event.physical_keycode = code
+	event.keycode = code
+	event.pressed = down
+	root.push_input(event, true)
+
+func tap(code: Key) -> void:
+	key(code, true)
+	key(code, false)
+
+func point(location: Vector3) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = g.camera.unproject_position(location)
+	event.global_position = event.position
+	event.relative = event.position - g.aim_screen
+	root.push_input(event, true)
+
+func right(down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_RIGHT
+	event.pressed = down
+	event.position = g.aim_screen
+	event.global_position = event.position
+	root.push_input(event, true)
+
+func frame_camera() -> void:
+	var p=g.fighters[0]
+	g.focus_point=p.position+Vector3.UP*v.giant_units()*.4
+	g.camera.size=g.growth_view(p.size_factor)+2.5
+	g.camera_pose()
+
+# Stand beside a prop on a side with a clear reach to it (not behind its house).
+func stand_clear_of(p,props,k:int) -> void:
+	var at:Vector3=props.xf[k].origin
+	for a in 8:
+		var dir:=Vector3.RIGHT.rotated(Vector3.UP,TAU*a/8.)
+		var spot:=at+dir*1.7
+		if v.world.blocked(spot.x,spot.z): continue
+		p.global_position=spot
+		p.facing=Vector2(-dir.x,-dir.z)
+		await steps(25)
+		if props.node[k]!=null and g.reachable_prop(p,props.node[k]): return
+
+# A crate the giant can stand beside, reach and see under the cursor.
+func ready_crate(p,props) -> int:
+	var order:Array=[]
+	for k in props.piece.size():
+		if props.piece[k]=="Prop_Crate" and props.alive[k]==1: order.append(Vector2(props.xf[k].origin.distance_to(p.global_position),k))
+	order.sort_custom(func(a,b): return a.x<b.x)
+	for e in order.slice(0,12):
+		var k:=int(e.y)
+		await stand_clear_of(p,props,k)
+		if props.node[k]==null or not g.reachable_prop(p,props.node[k]): continue
+		frame_camera()
+		point(props.xf[k].origin+Vector3.UP*props.box[k].y*.6)
+		await steps(1)
+		var it=g.grab_selection(g.aim_screen).get("item")
+		if it!=null and it.get_meta("village_prop",-1)>=0: return int(it.get_meta("village_prop"))
+	return -1
+
 func tick() -> void:
 	g._physics_process(DT)
 	g.village._process(DT)
@@ -228,6 +289,105 @@ func run() -> void:
 	var m0:float=p.mass
 	await steps(60)
 	check(w.tree_alive[k0]==0 and p.mass>m0,"a 15 m giant pulls in the trees it walks into (%.0f -> %.0f)" % [m0,p.mass])
+
+	# 4. R picks up yard clutter, R throws it at the cursor; people go in the hand once small enough.
+	await fresh()
+	p=g.fighters[0]
+	await steps(30)
+	var props=v.props
+	check(props.piece.size()>10,"yard crates near the start are loose props (%d props)" % props.piece.size())
+	var crate:int=await ready_crate(p,props)
+	check(crate>=0,"a crate can be pointed at from beside it")
+	if crate>=0:
+		tap(KEY_R)
+		var got:=false
+		for k in 90:
+			await tick()
+			if g.held_prop!=null and g.held_prop.get_meta("village_prop",-1)>=0:
+				crate=g.held_prop.get_meta("village_prop")
+				got=true
+				break
+		check(got,"R picks up the crate it points at")
+		if got:
+			await steps(20)
+			var aim:Vector3=p.global_position+Vector3(-12.,0,4.)
+			frame_camera()
+			point(aim)
+			await steps(1)
+			tap(KEY_R)
+			var flew:=false
+			for k in 160:
+				await tick()
+				if g.held_prop==null and not g.flying_props.is_empty(): flew=true
+			var landed:Vector3=props.xf[crate].origin
+			check(flew and landed.distance_to(p.global_position)>4.,"R throws it toward the cursor (landed %.1f m away)" % (landed.distance_to(p.global_position)*v.UNIT_M))
+	# Right-click spin then release.
+	await fresh()
+	p=g.fighters[0]
+	await steps(30)
+	props=v.props
+	crate=await ready_crate(p,props)
+	if crate>=0:
+		var at:Vector3=props.xf[crate].origin
+		tap(KEY_R)
+		for k in 90:
+			await tick()
+			if g.held_prop!=null:
+				crate=g.held_prop.get_meta("village_prop",crate)
+				at=props.xf[crate].origin
+				break
+		await steps(10)
+		right(true)
+		await steps(80)
+		right(false)
+		var spun:=false
+		for k in 120:
+			await tick()
+			if g.held_prop==null and not g.flying_props.is_empty(): spun=true
+		check(spun and props.xf[crate].origin.distance_to(at)>3.,"holding right-click spins it and letting go throws it (%.1f m)" % (props.xf[crate].origin.distance_to(at)*v.UNIT_M))
+	# A person in the hand at 6 m, then key 3 eats them.
+	await fresh()
+	p=g.fighters[0]
+	set_height(6.)
+	p.global_position=Vector3(v.world.SQUARE.x+8.,0,v.world.SQUARE.y+8.)
+	await steps(5)
+	var who:=-1
+	for i in v.villagers:
+		if v.tier[i]!=v.GONE:
+			who=i
+			break
+	v.pos[who]=p.global_position+Vector3(-v.giant_units()*.35,0,v.giant_units()*.35)
+	v.vel[who]=Vector3.ZERO
+	v.mood[who]=v.COWER
+	v.mood_t[who]=99.
+	await steps(2)
+	frame_camera()
+	point(v.pos[who]+Vector3.UP*v.tall[who]*.5)
+	await steps(1)
+	tap(KEY_R)
+	var held:=false
+	for k in 90:
+		await tick()
+		if g.held_prop!=null and v.mood[who]==v.HELD:
+			held=true
+			break
+	check(held,"R lifts a person at 6 m")
+	if held:
+		var eaten1:int=v.eaten
+		var m1:float=p.mass
+		tap(KEY_3)
+		for k in 120: await tick()
+		check(v.eaten>eaten1 and p.mass>m1,"and 3 eats the person in the hand")
+	await fresh()
+	p=g.fighters[0]
+	set_height(3.)
+	await steps(5)
+	frame_camera()
+	for i in v.villagers:
+		if v.tier[i]!=v.GONE:
+			point(v.pos[i]+Vector3.UP)
+			break
+	check(v.pick_person(g.camera,g.aim_screen)==null,"a 3 m giant cannot lift a grown person in one hand")
 
 	print("VILLAGE39 %d checks, %d failures" % [checks,failures])
 	quit(1 if failures>0 else 0)

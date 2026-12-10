@@ -935,6 +935,31 @@ func _kit_multimesh(piece:String) -> MultiMesh:
 	kit_mm[piece]=mm
 	return mm
 
+# Yard clutter (crates, fences, carts). When the village mode takes it over as loose,
+# grabbable props, the house only lists it here instead of drawing it.
+var yard_external:=false
+var yard_of:Dictionary={}
+
+func set_yard_external(on:bool) -> void:
+	if yard_external==on: return
+	yard_external=on
+	yard_of.clear()
+	detail_cache.clear()
+	detail_dirty=true
+
+func yard_props(i:int) -> Array:
+	if not yard_of.has(i):
+		yard_of[i]=[]
+		_kit_parts(i)
+	return yard_of[i]
+
+func _yard_add(out:Dictionary,i:int,piece:String,basis:Basis,origin_m:Vector3,at:Vector3) -> void:
+	if not yard_external:
+		_kit_add(out,piece,basis,origin_m,at)
+		return
+	if not yard_of.has(i): yard_of[i]=[]
+	yard_of[i].append([piece,basis,at+origin_m/UNIT_M])
+
 func _kit_add(out:Dictionary,piece:String,basis:Basis,origin_m:Vector3,at:Vector3,color:=Color.WHITE) -> void:
 	# Kit pieces are in metres; the world is in units.
 	_instance(out,piece,basis*Basis.from_scale(Vector3.ONE/UNIT_M),at+origin_m/UNIT_M,color)
@@ -1035,15 +1060,15 @@ func _kit_parts(i:int) -> Dictionary:
 		var spot:=at+(front*(front_depth+.9)+along*pick.randf_range(-.45,.45)*front_len)/UNIT_M
 		if blocked(spot.x,spot.z): continue
 		var size:=pick.randf_range(.55,.8)
-		_kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf()*.5)*Basis.from_scale(Vector3.ONE*size),Vector3.ZERO,spot)
-		if pick.randf()<.35: _kit_add(out,"Prop_Crate",Basis(Vector3.UP,pick.randf())*Basis.from_scale(Vector3.ONE*size*.8),Vector3.UP*size*1.05,spot)
+		_yard_add(out,i,"Prop_Crate",Basis(Vector3.UP,pick.randf()*.5)*Basis.from_scale(Vector3.ONE*size),Vector3.ZERO,spot)
+		if pick.randf()<.35: _yard_add(out,i,"Prop_Crate",Basis(Vector3.UP,pick.randf())*Basis.from_scale(Vector3.ONE*size*.8),Vector3.UP*size*1.05,spot)
 	if pick.randf()<.45:
 		var line:=at+front*(front_depth+3.2)/UNIT_M
 		var posts:=int(front_len/2.)+1
 		for p in posts:
 			var spot:=line+along*((p-(posts-1)*.5)*2.06)/UNIT_M
 			if blocked(spot.x,spot.z) or on_lane(spot.x,spot.z): continue
-			_kit_add(out,"Prop_WoodenFence_Single",Basis(Vector3.UP,atan2(along.x,along.z)-PI*.5),Vector3.ZERO,spot)
+			_yard_add(out,i,"Prop_WoodenFence_Single",Basis(Vector3.UP,atan2(along.x,along.z)-PI*.5),Vector3.ZERO,spot)
 	for side in 4:
 		var normal:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][side]
 		var tangent:=Vector3(normal.z,0,-normal.x)
@@ -1063,7 +1088,7 @@ func _kit_parts(i:int) -> Dictionary:
 	if pick.randf()<.18:
 		var n2:Vector3=[Vector3.RIGHT,Vector3.LEFT,Vector3.BACK,Vector3.FORWARD][door_side]
 		var spot:=at+n2*((foot.x if door_side<2 else foot.y)*.5+2.2)/UNIT_M
-		if not blocked(spot.x,spot.z): _kit_add(out,"Prop_Wagon",Basis(Vector3.UP,atan2(n2.z,-n2.x)),Vector3.ZERO,spot)
+		if not blocked(spot.x,spot.z): _yard_add(out,i,"Prop_Wagon",Basis(Vector3.UP,atan2(n2.z,-n2.x)),Vector3.ZERO,spot)
 	detail_cache[key]=out
 	return out
 
