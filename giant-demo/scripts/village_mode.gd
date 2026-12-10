@@ -10,7 +10,9 @@ extends Node3D
 # 물리 순서를 바꾸지 않도록 _ready에서는 아무것도 만들지 않는다).
 
 const Duel:=preload("res://scripts/duel.gd")
-const VillageProps:=preload("res://scripts/village_props.gd")
+# Loaded on first use: preloading it here shifts resource ids for every other mode
+# and changes their physics results (dino_play25).
+const VILLAGE_PROPS_PATH:="res://scripts/village_props.gd"
 var props
 const MODE:=9
 const START_MASS:=100.
@@ -121,7 +123,7 @@ func begin(owner_game,village_world,player_fighter) -> void:
 	_spawn_people(crowd_size)
 	_plant_fruit()
 	if props==null:
-		props=VillageProps.new()
+		props=load(VILLAGE_PROPS_PATH).new()
 		add_child(props)
 	props.setup(self,world)
 	if not world.building_fell.is_connected(_on_building_fell): world.building_fell.connect(_on_building_fell)
