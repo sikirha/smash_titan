@@ -101,6 +101,10 @@ var buffered_prop:Dictionary={}
 var buffer_left:=0.
 var pending_item:Node3D
 var item_approach_left:=0.
+# Village: the person R pointed at beyond reach, walked to and then taken.
+var village_chase:=-1
+var village_chase_left:=0.
+var village_chase_two:=false
 var rock_hp:=24.
 var carried_items:Dictionary={}
 var carry_velocities:Dictionary={}
@@ -229,9 +233,12 @@ func grab_selection(screen:Vector2) -> Dictionary:
 			return hit
 		return {"target":hit.target}
 	# Village: a person small enough to lift, under the cursor, rides in the hand.
+	# One further off is walked to first (village_chase), as the duel walks to a grip.
 	if trial==VILLAGE and village!=null and not hit.has("item"):
-		var person=village.pick_person(camera,screen)
-		if person!=null: return {"item":person}
+		var who:int=village.person_at(camera,screen)
+		if who>=0:
+			if village.person_near(who): return {"item":village.take_person(who)}
+			return {"person_far":who}
 	return hit
 
 func begin_prop_strike(actor:Fighter,item,aim:Vector2) -> void:
@@ -602,6 +609,33 @@ func _carry_overhead(actor,item,dt:float) -> void:
 	center=center.lerp(goal,1.-exp(-dt*(9. if lift<1.15 else 14.)))
 	move_prop(item,center-_item_center_offset(item))
 	carry_velocities[actor]=(center-previous)/maxf(dt,.0001)
+
+# Village R: a person out of reach is walked to (and followed while fleeing), then taken
+# in one hand or both by weight. R pointed at nothing says so instead of the duel's reach.
+func _village_grab_command(player,grab:bool,requested:Dictionary,dt:float,cancel:bool) -> bool:
+	if cancel and not grab: village_chase=-1
+	if grab and not is_instance_valid(held_prop) and field.carrier!=player:
+		village_chase=-1
+		if requested.has("person_far"):
+			village_chase=int(requested.person_far)
+			village_chase_two=false
+			village_chase_left=10.
+			grab=false
+		elif not requested.has("item"):
+			hud.say("잡을 사람이나 물건을 커서로 가리켜.",1.2)
+			grab=false
+	if village_chase>=0:
+		village_chase_left-=dt
+		if village_chase_left<=0. or is_instance_valid(held_prop) or village==null or not village.person_liftable(village_chase) or player.link_owner!=null or player.stun_left>0. or player.grace>0.:
+			village_chase=-1
+		elif village.person_near(village_chase):
+			var item=village.take_person(village_chase)
+			village_chase=-1
+			if available_prop(player,item) and not village_chase_two:
+				pending_item=item
+				item_approach_left=1.9
+			else: lift_with_both_hands(player,item)
+	return grab
 
 # Key 1: lift something too heavy for one hand (up to TWO_HAND_SHARE of own mass).
 func lift_with_both_hands(actor,item) -> void:
@@ -1258,6 +1292,7 @@ func clear_input() -> void:
 	back_jump_lead=0.
 	pursuit=null
 	pending_item=null
+	village_chase=-1
 	gesture_target=null
 	buffered_action=""
 	buffered_target=null
@@ -1700,6 +1735,7 @@ func _process(dt: float) -> void:
 			if player.get_meta("two_hand",false): info="두 손으로 드는 중 · R 머리 위에서 던지기 · 1 또는 2 내려놓기"
 		if is_instance_valid(fighters[0].swallow_target): info="입으로 가져가는 중"
 		elif is_instance_valid(pending_item): info="물건을 집으러 접근 중"
+		elif village_chase>=0: info="사람을 잡으러 접근 중  ·  좌클릭·우클릭으로 취소"
 		elif is_instance_valid(pursuit) and pursuit_action=="grab":
 			info="잡으러 접근 중" if grip_hint.is_empty() else grip_hint
 		elif hovered==null and arena.hover_target==null and has_pointer_aim and available_prop(player,field.rock):
@@ -2079,6 +2115,7 @@ func _physics_process(dt: float) -> void:
 	var rock_input:bool=grab and field.carrier==player
 	advance_thrown_props(dt)
 	if grab or left_click or right_click or taps.has(KEY_E) or taps.has(KEY_W): pending_item=null
+	if trial==VILLAGE: grab=_village_grab_command(player,grab,requested,dt,left_click or right_click or covering)
 	if grab and requested.has("item") and carried_prop(player)==null and player.link_owner==null and not rock_input:
 		var chosen:Node3D=requested.item
 		grab=false
@@ -2116,7 +2153,12 @@ func _physics_process(dt: float) -> void:
 		else: grab=false
 	elif taps.has(KEY_3) and trial==VILLAGE and not is_instance_valid(held_prop): village.try_eat()
 	elif taps.has(KEY_1) and not is_instance_valid(held_prop) and has_pointer_aim:
-		lift_with_both_hands(player,grab_selection(aim_screen).get("item"))
+		var chosen:Dictionary=grab_selection(aim_screen)
+		if chosen.has("person_far"):
+			village_chase=int(chosen.person_far)
+			village_chase_two=true
+			village_chase_left=10.
+		else: lift_with_both_hands(player,chosen.get("item"))
 	var prop_command:bool=pending_item!=null or (is_instance_valid(held_prop) and grab)
 	var swing_prop:bool=is_instance_valid(held_prop) and keys.get(&"prop_swing",false) and not covering
 	var handling_prop:=prop_input(player,dt,prop_command,taps.has(&"prop_throw") or set_down,left_click,pending_item,Vector2.ZERO,swing_prop,covering)
@@ -2203,6 +2245,13 @@ func _physics_process(dt: float) -> void:
 		input.move=true
 		input.brake=false
 		input.speed_limit=clampf(towards.length()*2.8,1.1,4.8)
+	elif trial==VILLAGE and village_chase>=0 and village!=null:
+		var spot:Vector3=village.person_spot(village_chase)
+		var towards:=Vector2(spot.x,spot.z)-player.planar_position()
+		input.aim=towards.normalized()
+		input.move=true
+		input.brake=false
+		input.speed_limit=clampf(towards.length()*2.8,1.1,Fighter.TOP_SPEED)
 	var combo_press:=left_click and player.state in ["punch","kick"]
 	air_grab_left=maxf(0.,air_grab_left-dt)
 	var command:=""
@@ -2830,4 +2879,4 @@ func village_hud() -> void:
 	m.state.text=village.perf_line()
 	m.hp.value=100.
 	hud.form.text=hud.form.text.replace(str(hud.options[clampi(trial,0,hud.options.size()-1)]),"중세 마을 · 키 %.1f m" % village.height_meters())
-	hud.form.text+="   ·   3 먹기 · R 던지기 · 1 두 손 들기 · 2 내려놓기 · [ ] 시험용 크기 · N 인원 · T 다시 시작"
+	hud.form.text+="   ·   R 잡기·던지기 · 1 두 손 잡기 · 우클릭 유지 돌리기 · 3 먹기 · 2 내려놓기 · [ ] 시험용 크기 · N 인원 · T 다시 시작"

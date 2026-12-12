@@ -474,7 +474,9 @@ func _desire(i:int,here:Vector2,g:Vector2,hg:float) -> Vector2:
 			return Vector2.ZERO
 		FLEE:
 			var out:=away/maxf(d,.01)
-			return out.rotated(sin(clock*1.3+i)*.35)*RUN
+			# The one the giant is chasing to grab panics and stumbles: it cannot outrun it.
+			var run:=minf(RUN,.55*PACE_M_S*pow(height_meters()/1.8,PACE_EXP)/UNIT_M) if game.village_chase==i else RUN
+			return out.rotated(sin(clock*1.3+i)*.35)*run
 		REFUGE:
 			var gate:Vector2=world.CASTLE+Vector2(0,world.CASTLE_HALF+6.)
 			var inside:Vector2=world.CASTLE
@@ -1990,27 +1992,60 @@ func _building_at(point:Vector3) -> int:
 # The person under the cursor that the giant could lift (one hand for the light ones,
 # both hands up to VILLAGE_PERSON_SHARE of its weight), as a carry body.
 func pick_person(cam:Camera3D,screen:Vector2):
-	if props==null: return null
+	var i:=person_at(cam,screen)
+	if i<0 or not person_near(i): return null
+	return take_person(i)
+
+# How far off the giant R still picks a person (the giant walks over to them).
+const PICK_REACH_M:=15.
+const PICK_PIXELS:=40.
+
+# The liftable person under the cursor (-1 if none): the nearest on screen to the
+# cursor, measured to the line from feet to head, within PICK_REACH_M plus the giant's reach.
+func person_at(cam:Camera3D,screen:Vector2,quiet:=false) -> int:
+	if props==null: return -1
 	var share:float=player.mass*game.VILLAGE_PERSON_SHARE
 	var best:=-1
-	var best_d:=28.
-	var heavy_d:=28.
+	var best_d:=PICK_PIXELS
+	var heavy_d:=PICK_PIXELS
+	var reach:=giant_units()*1.6+m(PICK_REACH_M)
 	for i in pos.size():
 		if tier[i]==GONE or mood[i]==HELD: continue
-		var mid:=pos[i]+Vector3.UP*tall[i]*.5
-		if mid.distance_to(player.global_position)>giant_units()*1.6+m(2.): continue
+		var mid:=_person_point(i)
+		if mid.distance_to(player.global_position)>reach: continue
 		if cam.is_position_behind(mid): continue
-		var d:=cam.unproject_position(mid).distance_to(screen)
+		var feet:=cam.unproject_position(mid-Vector3.UP*tall[i]*.5)
+		var head:=cam.unproject_position(mid+Vector3.UP*tall[i]*.5)
+		var d:=Geometry2D.get_closest_point_to_segment(screen,feet,head).distance_to(screen)
 		if kg[i]*100./70.>share:
 			heavy_d=minf(heavy_d,d)
 			continue
 		if d<best_d:
 			best_d=d
 			best=i
-	if best<0:
-		if heavy_d<28.: game.hud.say("너무 무거워서 잡을 수 없어. 조금 더 커져야 해.",1.2)
-		return null
-	if bodies[best]!=null: _release_body(best)
+	if best<0 and heavy_d<PICK_PIXELS and not quiet: game.hud.say("너무 무거워서 잡을 수 없어. 조금 더 커져야 해.",1.2)
+	return best
+
+func _person_point(i:int) -> Vector3:
+	if bodies[i]!=null: return bodies[i].global_position+Vector3.UP*tall[i]*.5
+	return pos[i]+Vector3.UP*tall[i]*.5
+
+# Close enough for the hands: one more step and the giant has them.
+func person_near(i:int) -> bool:
+	var p:=_person_point(i)
+	return Vector2(p.x-player.global_position.x,p.z-player.global_position.z).length()<=player.size_factor*2.
+
+func person_liftable(i:int) -> bool:
+	return i>=0 and i<pos.size() and tier[i]!=GONE and mood[i]!=HELD and kg[i]*100./70.<=player.mass*game.VILLAGE_PERSON_SHARE
+
+func person_spot(i:int) -> Vector3:
+	return _person_point(i)
+
+func take_person(best:int):
+	if props==null: return null
+	if bodies[best]!=null:
+		pos[best]=bodies[best].global_position
+		_release_body(best)
 	tier[best]=DRAWN
 	mood[best]=HELD
 	act_kind[best]=0

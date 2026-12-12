@@ -393,6 +393,54 @@ func run() -> void:
 				if g.held_prop==null and v.mood[mate]!=v.HELD: thrown=true
 			check(turned>TAU and thrown and v.pos[mate].distance_to(p.global_position)>v.giant_units(),"right-click spins the person in both hands (%.1f turns) and letting go throws them (%.1f m)" % [turned/TAU,v.pos[mate].distance_to(p.global_position)*v.UNIT_M])
 
+	# As played: R on a fleeing villager 8 m off walks over, follows and takes them;
+	# 1 does the same in both hands; R on empty ground does no duel reach.
+	for use_key_1 in [false,true]:
+		await fresh()
+		p=g.fighters[0]
+		p.global_position=Vector3(v.world.SQUARE.x+8.,0,v.world.SQUARE.y+8.)
+		for i in v.world.buildings_near(p.global_position,60.): v.world.break_building(i,Vector3.ZERO,null,Vector2.RIGHT)
+		await steps(5)
+		var runner:=-1
+		for i in v.villagers:
+			if v.tier[i]!=v.GONE and v.kg[i]*100./70.<=p.mass*1.2:
+				runner=i
+				break
+		v.pos[runner]=p.global_position+Vector3(p.facing.x,0,p.facing.y)*v.m(8.)
+		v.vel[runner]=Vector3.ZERO
+		v.mood[runner]=v.FLEE
+		v.mood_t[runner]=99.
+		await steps(2)
+		frame_camera()
+		point(v.pos[runner]+Vector3.UP*v.tall[runner]*.3)
+		await steps(1)
+		g.keys.erase(&"brake")
+		tap(KEY_1 if use_key_1 else KEY_R)
+		var caught:=false
+		var reached:=false
+		for k in 600:
+			frame_camera()
+			await tick()
+			if p.state=="grab": reached=true
+			if g.held_prop!=null and v.mood[runner]==v.HELD:
+				caught=true
+				break
+		g.keys[&"brake"]=true
+		check(caught and not reached and (p.get_meta("two_hand",false) or not use_key_1),"%s on a fleeing villager 8 m off walks over and takes them%s" % ["1" if use_key_1 else "R"," in both hands" if use_key_1 else ""])
+	await fresh()
+	p=g.fighters[0]
+	for i in v.pos.size(): v.tier[i]=v.GONE
+	await steps(3)
+	frame_camera()
+	point(p.global_position+Vector3(p.facing.x,0,p.facing.y)*v.m(3.))
+	await steps(1)
+	tap(KEY_R)
+	var reached_empty:=false
+	for k in 30:
+		await tick()
+		if p.state=="grab": reached_empty=true
+	check(not reached_empty and g.village_chase<0,"R pointed at empty ground does no two-hand reach in the village")
+
 	# Bumps follow weight: walking into a person at the starting size only shoves them;
 	# a 5 m giant walking into one floors them.
 	for metres in [1.8,5.]:
