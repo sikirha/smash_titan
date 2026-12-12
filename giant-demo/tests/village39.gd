@@ -149,9 +149,9 @@ func run() -> void:
 	var at20:=await walk_speed_mps(20.)
 	var at50:=await walk_speed_mps(50.)
 	print("VILLAGE pace 5m=%.1f 20m=%.1f 50m=%.1f m/s" % [at5,at20,at50])
-	check(absf(at5-7.)<1.2,"5 m giant walks about 7 m/s (%.1f)" % at5)
-	check(absf(at20-14.)<2.,"20 m giant walks about 14 m/s (%.1f)" % at20)
-	check(absf(at50-22.)<3.,"50 m giant walks about 22 m/s (%.1f)" % at50)
+	check(absf(at5-8.5)<1.4,"5 m giant walks about 8.5 m/s (%.1f)" % at5)
+	check(absf(at20-26.)<3.5,"20 m giant walks about 26 m/s (%.1f)" % at20)
+	check(absf(at50-54.)<7.,"50 m giant walks about 54 m/s (%.1f)" % at50)
 
 	# 2. A person in a physics body walks with a walk cycle and faces where it goes.
 	await fresh()
@@ -345,6 +345,91 @@ func run() -> void:
 			await tick()
 			if g.held_prop==null and not g.flying_props.is_empty(): spun=true
 		check(spun and props.xf[crate].origin.distance_to(at)>3.,"holding right-click spins it and letting go throws it (%.1f m)" % (props.xf[crate].origin.distance_to(at)*v.UNIT_M))
+	# Duel-style grab at the starting size: a person as heavy as the giant goes in both
+	# hands with R, holding right-click spins them, letting go throws them.
+	for use_key_1 in [false,true]:
+		await fresh()
+		p=g.fighters[0]
+		p.global_position=Vector3(v.world.SQUARE.x+8.,0,v.world.SQUARE.y+8.)
+		for i in v.world.buildings_near(p.global_position,40.): v.world.break_building(i,Vector3.ZERO,null,Vector2.RIGHT)
+		await steps(5)
+		var mate:=-1
+		for i in v.villagers:
+			if v.tier[i]!=v.GONE and v.kg[i]*100./70.<=p.mass*1.2:
+				mate=i
+				break
+		v.pos[mate]=p.global_position+Vector3(p.facing.x,0,p.facing.y)*v.giant_units()*.3
+		v.vel[mate]=Vector3.ZERO
+		v.mood[mate]=v.COWER
+		v.mood_t[mate]=99.
+		await steps(2)
+		frame_camera()
+		point(v.pos[mate]+Vector3.UP*v.tall[mate]*.5)
+		await steps(1)
+		tap(KEY_1 if use_key_1 else KEY_R)
+		var both:=false
+		for k in 60:
+			await tick()
+			if g.held_prop!=null and v.mood[mate]==v.HELD and p.get_meta("two_hand",false):
+				both=true
+				break
+		check(both,"%s takes a person of the giant's own weight in both hands at the start (%.0f kg vs %.0f kg)" % ["1" if use_key_1 else "R",v.kg[mate],p.mass*.7])
+		if both and not use_key_1:
+			await steps(40)
+			var from:Vector3=g.held_prop.global_position
+			right(true)
+			var turned:=0.
+			var last:Vector2=Vector2(from.x-p.global_position.x,from.z-p.global_position.z)
+			for k in 240:
+				await tick()
+				if g.held_prop==null: break
+				var now:=Vector2(g.held_prop.global_position.x-p.global_position.x,g.held_prop.global_position.z-p.global_position.z)
+				turned+=absf(last.angle_to(now))
+				last=now
+			right(false)
+			var thrown:=false
+			for k in 90:
+				await tick()
+				if g.held_prop==null and v.mood[mate]!=v.HELD: thrown=true
+			check(turned>TAU and thrown and v.pos[mate].distance_to(p.global_position)>v.giant_units(),"right-click spins the person in both hands (%.1f turns) and letting go throws them (%.1f m)" % [turned/TAU,v.pos[mate].distance_to(p.global_position)*v.UNIT_M])
+
+	# Bumps follow weight: walking into a person at the starting size only shoves them;
+	# a 5 m giant walking into one floors them.
+	for metres in [1.8,5.]:
+		await fresh()
+		p=g.fighters[0]
+		set_height(metres)
+		p.global_position=Vector3(-200.,0,0)
+		p.facing=Vector2.RIGHT
+		for i in v.world.buildings_near(Vector3(-200,0,0),120.): v.world.break_building(i,Vector3.ZERO,null,Vector2.RIGHT)
+		var who:=-1
+		for i in v.villagers:
+			if v.tier[i]!=v.GONE:
+				if who<0: who=i
+				else: v.tier[i]=v.GONE
+		v.pos[who]=p.global_position+Vector3(v.giant_units()*1.5+v.m(3.),0,0)
+		v.vel[who]=Vector3.ZERO
+		v.mood[who]=v.COWER
+		v.mood_t[who]=99.
+		await steps(20)
+		g.has_pointer_aim=true
+		g.keys.erase(&"brake")
+		var top:=0.
+		var knocked:=false
+		for k in 150:
+			g.aim_world=Vector3(p.global_position.x+100.,0,0)
+			await tick()
+			if v.bodies[who]!=null:
+				var bv:Vector3=v.bodies[who].linear_velocity
+				top=maxf(top,Vector2(bv.x,bv.z).length()*v.UNIT_M)
+			if v.down[who]>0.: knocked=true
+		g.keys[&"brake"]=true
+		print("bump %.1f m giant: person top speed %.1f m/s, floored %s, tier %d" % [metres,top,str(knocked),v.tier[who]])
+		if metres<2.:
+			check(not knocked and top<3.,"a 1.8 m giant walking into a person only shoves them (%.1f m/s)" % top)
+		else:
+			check(knocked,"a 5 m giant walking into a person knocks them over (%.1f m/s)" % top)
+
 	# A person in the hand at 6 m, then key 3 eats them.
 	await fresh()
 	p=g.fighters[0]
@@ -380,14 +465,14 @@ func run() -> void:
 		check(v.eaten>eaten1 and p.mass>m1,"and 3 eats the person in the hand")
 	await fresh()
 	p=g.fighters[0]
-	set_height(3.)
+	set_height(1.4)
 	await steps(5)
 	frame_camera()
 	for i in v.villagers:
 		if v.tier[i]!=v.GONE:
 			point(v.pos[i]+Vector3.UP)
 			break
-	check(v.pick_person(g.camera,g.aim_screen)==null,"a 3 m giant cannot lift a grown person in one hand")
+	check(v.pick_person(g.camera,g.aim_screen)==null,"a 1.4 m giant cannot lift a grown person even with both hands")
 
 	print("VILLAGE39 %d checks, %d failures" % [checks,failures])
 	quit(1 if failures>0 else 0)

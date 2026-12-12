@@ -140,7 +140,8 @@ func _take(k:int):
 	n.hull.position=Vector3.UP*box[k].y*.5
 	n.size_box=box[k]
 	n.mass=kg_game[k]
-	n.max_hp=maxf(1.,kg_game[k]*.7)
+	# A thrown person lands and tumbles; only eating takes them (no impact wear).
+	n.max_hp=1e12 if piece[k]=="person" else maxf(1.,kg_game[k]*.7)
 	n.set_meta("structure_mass",kg_game[k])
 	n.set_meta("material","protein" if piece[k]=="person" else ("mineral" if piece[k]=="chunk" else "wood"))
 	n.set_meta("village_prop",k)
@@ -160,6 +161,7 @@ func _release(n) -> void:
 	n.collision_layer=0
 	n.hull.disabled=true
 	n.remove_meta("village_prop")
+	if n.has_meta("village_person"): n.remove_meta("village_person")
 	n.position=Vector3(0,-80,0)
 	pool.append(n)
 
@@ -168,7 +170,9 @@ func grab_person(i:int):
 	var h:float=mode.tall[i]
 	var k:=_add("person",Transform3D(Basis(Vector3.UP,mode.yaw[i]),mode.pos[i]),Vector3(.5/UNIT_M,h,.35/UNIT_M),Transform3D(),mode.kg[i]*100./70.,Color.WHITE,i)
 	held_people[i]=k
-	return _take(k)
+	var n=_take(k)
+	n.set_meta("village_person",i)
+	return n
 
 # --- Step ---------------------------------------------------------------------------
 

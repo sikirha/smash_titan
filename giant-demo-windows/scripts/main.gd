@@ -124,6 +124,15 @@ const ARENA_ONE_HAND_SHARE:=.35
 func one_hand_share() -> float:
 	return ONE_HAND_SHARE if trial==VILLAGE else ARENA_ONE_HAND_SHARE
 const TWO_HAND_SHARE:=.6
+# Village people wrestle like the duel's equals: both hands take a person up to a
+# little over the giant's own weight (one hand still only takes the light ones).
+const VILLAGE_PERSON_SHARE:=1.25
+
+func village_person(item) -> bool:
+	return trial==VILLAGE and item!=null and is_instance_valid(item) and item.has_meta("village_person")
+
+func two_hand_share(item) -> float:
+	return VILLAGE_PERSON_SHARE if village_person(item) else TWO_HAND_SHARE
 
 func carried_prop(actor):
 	return carried_items.get(actor)
@@ -309,6 +318,8 @@ func _swing_prop(actor:Fighter,item,dt:float,aim:Vector2,braced:bool) -> void:
 	var rate:=float(prop_turn_rates.get(actor,0.))
 	var bearing:=actor.facing
 	var max_rate:=lerpf(8.8,5.7,weight)
+	# Past one-hand loads (a person held in both hands) the spin keeps slowing with weight.
+	max_rate*=lerpf(1.,.45,smoothstep(.35,1.25,prop_mass(item)/maxf(.01,actor.mass)))
 	if braced:
 		var gap:=heading.angle_to(aim.normalized()) if aim.length()>.12*scale_factor else 0.
 		var turn:float
@@ -499,7 +510,7 @@ func prop_input(actor,dt:float,grab:bool,release:bool,punch:bool,requested_item=
 			if item!=field.rock: item.broken=true
 			item.hide()
 	elif throw_windups.has(actor): _throw_step(actor,item,dt)
-	elif actor.get_meta("two_hand",false): _carry_overhead(actor,item,dt)
+	elif actor.get_meta("two_hand",false) and not (braced and trial==VILLAGE and actor==fighters[0]): _carry_overhead(actor,item,dt)
 	else:
 		var offset:=Vector2(aim_world.x-actor.position.x,aim_world.z-actor.position.z) if actor==fighters[0] else aim_offset
 		if punch and not braced: begin_prop_strike(actor,item,offset)
@@ -597,10 +608,10 @@ func lift_with_both_hands(actor,item) -> void:
 	if item==null:
 		hud.say("두 손으로 들 물건을 커서로 가리켜.",1.2)
 		return
-	if not available_prop(actor,item,TWO_HAND_SHARE):
+	if not available_prop(actor,item,two_hand_share(item)):
 		hud.say("너무 무거워서 두 손으로도 못 들어.",1.2)
 		return
-	if not reachable_prop(actor,item,TWO_HAND_SHARE):
+	if not reachable_prop(actor,item,two_hand_share(item)):
 		hud.say("물건에 더 가까이 가서 1을 눌러.",1.2)
 		return
 	if actor.grace>0 or actor.stun_left>0 or actor.link_owner!=null or actor.state not in ["run","idle","brace","brake"]: return
@@ -2081,6 +2092,9 @@ func _physics_process(dt: float) -> void:
 				pending_item=chosen
 				item_approach_left=1.9
 			else: hud.say("물건이 멀어. 조금 더 다가가서 R을 눌러.",1.2)
+		elif village_person(chosen) and available_prop(player,chosen,two_hand_share(chosen)):
+			# Too heavy for one hand: take the person in both hands, as in the duel.
+			lift_with_both_hands(player,chosen)
 		else: hud.say("지금 들 수 없는 물건이야.",1.2)
 	if is_instance_valid(pending_item):
 		item_approach_left-=dt

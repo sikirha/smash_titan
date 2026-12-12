@@ -30,6 +30,11 @@ const LAYER_PEOPLE:=32
 const WALK:=1.3/UNIT_M
 const RUN:=4.2/UNIT_M
 const RADIUS:=.22/UNIT_M
+# Share of the giant's weight behind each kind of limb when it bumps a person (a driven
+# limb carries more than its own mass), the bounce, and the speed change that floors one.
+const LIMB_SHARE:={"legs":.35,"torso":.7,"head":.1,"arms":.15}
+const BUMP_BOUNCE:=.2
+const FALL_DV:=2.2
 const CROWD_STEPS:=[500,1000,2000]
 const MAX_DEFENDERS:=90
 # Roles and moods for the crowd's reactions.
@@ -161,14 +166,16 @@ func giant_units() -> float:
 func height_meters() -> float:
 	return giant_units()*UNIT_M
 
-# Walking pace grows with leg length: v = PACE_M_S * sqrt(height in m).
-# 1.8 m ≈ 4.2 m/s, 5 m ≈ 7 m/s, 20 m ≈ 14 m/s, 50 m ≈ 22 m/s.
-const PACE_M_S:=3.13
+# Walking pace grows faster than leg length so a big giant still crosses the town
+# quickly: v = PACE_M_S * (height / 1.8 m)^PACE_EXP.
+# 1.8 m ≈ 3.8 m/s, 5 m ≈ 8.5 m/s, 12 m ≈ 17 m/s, 20 m ≈ 26 m/s, 50 m ≈ 54 m/s.
+const PACE_M_S:=3.8
+const PACE_EXP:=.8
 # Time to reach that pace: 0.6 s at 1.8 m, 2 s at 20 m, 3.2 s at 50 m.
 const ACCEL_S:=.6
 
 func pace_scale() -> float:
-	return maxf(1.,PACE_M_S*sqrt(height_meters())/UNIT_M/player.TOP_SPEED)
+	return maxf(1.,PACE_M_S*pow(height_meters()/1.8,PACE_EXP)/UNIT_M/player.TOP_SPEED)
 
 func real_mass_kg() -> float:
 	return 70.*pow(height_meters()/1.75,3.)
@@ -585,14 +592,20 @@ func _touch_body(i:int,pose:Array[Dictionary],speeds:Dictionary,hg:float) -> voi
 		var n:=off/dist if dist>.001 else Vector3.RIGHT
 		var flat:=Vector3(n.x,0.,n.z)
 		flat=flat.normalized() if flat.length_squared()>.0001 else Vector3(player.facing.x,0,player.facing.y)
-		var closing:=maxf(0.,v.dot(flat))
 		b.global_position+=flat*(rj+RADIUS-dist)
 		var lv:=b.linear_velocity
-		var push:=flat*maxf(closing*1.25,1.5)
-		if Vector3(lv.x,0,lv.z).dot(flat)<push.length(): lv=Vector3(push.x,lv.y,push.z)
-		# Hit hard relative to its own size: off its feet.
-		if closing*ratio>6.:
-			lv.y=maxf(lv.y,closing*.35)
+		# Momentum exchange between the limb (its share of the giant's weight) and the
+		# person: an equal-size giant only shoves, a much heavier one sends them flying.
+		var closing:=maxf(0.,(v-lv).dot(flat))
+		var limb:float=player.mass*.7*float(LIMB_SHARE.get(str(j.part),.2))
+		var own:float=kg[i]
+		var dv:=closing*(1.+BUMP_BOUNCE)*limb/(limb+own)
+		if dv>0.:
+			lv+=flat*dv
+			player.recoil-=Vector2(flat.x,flat.z)*dv*own/maxf(1.,player.mass*.7)
+		# Hit hard for its own weight: off its feet.
+		if dv*UNIT_M>FALL_DV:
+			lv.y=maxf(lv.y,dv*.3)
 			down[i]=rng.randf_range(1.4,2.6)
 			act_kind[i]=ACT_FALL
 			act_t[i]=0.
@@ -1930,7 +1943,8 @@ func quake(center:Vector3,radius:float) -> void:
 			_remove(i,false)
 			continue
 		var away:=off/d if d>.01 else Vector2.RIGHT.rotated(rng.randf()*TAU)
-		var kick:=m((1.2+3.8*falloff)*sqrt(clampf(ratio,.5,9.)))
+		# Thrown by the weight ratio: a heavy knight moves less than a child.
+		var kick:=m((1.2+3.8*falloff)*pow(clampf(player.mass*.7/kg[i],.125,729.),1./6.))
 		var push:=Vector3(away.x*kick,kick*(.45+.4*falloff),away.y*kick)
 		down[i]=maxf(down[i],rng.randf_range(1.2,2.2)*(.6+falloff))
 		act_kind[i]=ACT_FALL
@@ -1973,22 +1987,29 @@ func _building_at(point:Vector3) -> int:
 
 # --- People in the hand (R on a small enough person) ------------------------------------
 
-# The person under the cursor that the giant could lift in one hand, as a carry body.
+# The person under the cursor that the giant could lift (one hand for the light ones,
+# both hands up to VILLAGE_PERSON_SHARE of its weight), as a carry body.
 func pick_person(cam:Camera3D,screen:Vector2):
 	if props==null: return null
-	var share:float=player.mass*game.one_hand_share()
+	var share:float=player.mass*game.VILLAGE_PERSON_SHARE
 	var best:=-1
 	var best_d:=28.
+	var heavy_d:=28.
 	for i in pos.size():
-		if tier[i]==GONE or mood[i]==HELD or kg[i]*100./70.>share: continue
+		if tier[i]==GONE or mood[i]==HELD: continue
 		var mid:=pos[i]+Vector3.UP*tall[i]*.5
 		if mid.distance_to(player.global_position)>giant_units()*1.6+m(2.): continue
 		if cam.is_position_behind(mid): continue
 		var d:=cam.unproject_position(mid).distance_to(screen)
+		if kg[i]*100./70.>share:
+			heavy_d=minf(heavy_d,d)
+			continue
 		if d<best_d:
 			best_d=d
 			best=i
-	if best<0: return null
+	if best<0:
+		if heavy_d<28.: game.hud.say("너무 무거워서 잡을 수 없어. 조금 더 커져야 해.",1.2)
+		return null
 	if bodies[best]!=null: _release_body(best)
 	tier[best]=DRAWN
 	mood[best]=HELD
