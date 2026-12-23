@@ -6,14 +6,22 @@ extends RefCounted
 #   reach     : gap it covers beyond the bodies  power : kick to the balance
 #   knock     : speed given to the target       damage : health
 #   limb      : which half of the body weight drives it
+#   touch     : the limb that has to meet the other body for the blow to count
+#   ideal     : gap the step before the blow tries to leave, side: how far it swings
+#               the target off the straight line (positive = to the striker's right)
 const TABLE := {
-	"jab":      {"hit":.16,"until":.25,"end":.36,"reach":.34,"power":1.45,"knock":.55,"damage":3.5,"stun":.24,"limb":"upper","at":.76},
-	"cross":    {"hit":.16,"until":.26,"end":.40,"reach":.36,"power":1.75,"knock":.70,"damage":4.5,"stun":.26,"limb":"upper","at":.76},
-	"hook":     {"hit":.23,"until":.34,"end":.60,"reach":.36,"power":3.10,"knock":1.30,"damage":8.,"stun":.36,"limb":"upper","at":.86},
+	"jab":      {"hit":.15,"until":.24,"end":.36,"reach":.34,"power":1.45,"knock":.45,"damage":3.5,"stun":.26,"limb":"upper","at":.88,"touch":"hand_l","ideal":.07},
+	"cross":    {"hit":.17,"until":.27,"end":.42,"reach":.36,"power":1.85,"knock":.60,"damage":4.5,"stun":.30,"limb":"upper","at":.72,"touch":"hand_r","ideal":.04},
+	"hook":     {"hit":.24,"until":.35,"end":.62,"reach":.36,"power":3.9,"knock":1.20,"damage":8.,"stun":.42,"limb":"upper","at":.90,"touch":"hand_l","ideal":.04,"side":.6},
+	"kick":     {"hit":.21,"until":.32,"end":.56,"reach":.50,"power":2.3,"knock":1.75,"damage":6.,"stun":.36,"limb":"lower","at":.58,"touch":"foot_r","ideal":.16},
+	"trip":     {"hit":.27,"until":.42,"end":.74,"reach":.46,"power":5.8,"knock":.25,"damage":5.,"stun":.35,"limb":"lower","at":.10,"touch":"foot_r","ideal":.12,"side":1.0,"parts":["leg_l","leg_r"]},
+	"boot":     {"hit":.24,"until":.34,"end":.58,"reach":.46,"power":2.0,"knock":1.9,"damage":8.,"stun":.3,"limb":"lower","at":.10,"touch":"foot_r","ideal":.16},
+	"punt":     {"hit":.24,"until":.36,"end":.60,"reach":.50,"power":3.4,"knock":2.2,"damage":10.,"stun":.4,"limb":"lower","at":.10,"touch":"foot_r","ideal":.14},
+	"knee":     {"hit":.17,"until":.24,"end":.50,"reach":.5,"power":1.5,"knock":.0,"damage":8.5,"stun":.0,"limb":"lower","at":.55},
 	"push":     {"hit":.12,"until":1.25,"end":1.50,"reach":.36,"power":1.70,"knock":.95,"damage":1.5,"stun":.0,"limb":"upper","at":.72,"breaks":true},
 	"headbutt": {"hit":.14,"until":.22,"end":.46,"reach":.5,"power":1.2,"knock":.0,"damage":6.,"stun":.0,"limb":"upper","at":.9,"breaks":true},
-	"dive":     {"hit":.08,"until":.62,"end":.80,"reach":.16,"power":5.6,"knock":1.9,"damage":9.,"stun":.4,"limb":"all","at":.70,"blockable":true},
-	"slide":    {"hit":.05,"until":.50,"end":.66,"reach":.20,"power":5.0,"knock":.35,"damage":6.,"stun":.35,"limb":"lower","at":.12,"blockable":true},
+	"dive":     {"hit":.08,"until":.62,"end":.80,"reach":.16,"power":5.6,"knock":1.9,"damage":9.,"stun":.4,"limb":"all","at":.70,"blockable":true,"touch":"head"},
+	"slide":    {"hit":.05,"until":.50,"end":.66,"reach":.20,"power":5.0,"knock":.35,"damage":6.,"stun":.35,"limb":"lower","at":.12,"blockable":true,"touch":"legs","parts":["leg_l","leg_r"]},
 	"stomp":    {"hit":.24,"until":.32,"end":.52,"reach":.40,"power":2.6,"knock":.9,"damage":9.,"stun":.4,"limb":"lower","at":.1,"breaks":true},
 	"slam":     {"hit":.44,"until":.50,"end":.86,"reach":2.1,"power":4.2,"knock":1.3,"damage":6.,"stun":.35,"limb":"all","at":.1,"cooldown":9.},
 	"body":     {"power":5.2,"knock":1.7,"damage":12.,"stun":.4,"limb":"all","at":.6,"breaks":true},
@@ -29,6 +37,8 @@ const TABLE := {
 	"trample":  {"power":2.2,"knock":1.2,"damage":3.,"stun":.2,"limb":"lower","at":.3},
 }
 
+const PUSH_HOLD := .20          # real seconds the left button stays down before a punch turns into a push
+const CHAIN := .30              # time after a punch or kick in which the next one still continues the series
 const GRAB := {"hit":.09,"until":.32,"end":.58,"reach":.34}
 const CLIMB_REACH := 1.15       # own heights from the big body's skin
 const CLIMB_RATIO := 1.7        # this many times taller: a grab becomes a climb
@@ -36,7 +46,7 @@ const CARRY_RATIO := .35        # below this weight share the body rides in the 
 const SPIN_DELAY := .20         # right button held this long after the catch
 const SPIN_MAX := 2.3
 
-# Skills for Q and R. Every fighter also has the ground slam on F.
+# Skills for Q and R. Every fighter also has the ground slam.
 const SKILLS := {
 	"inhale": {"name":"들이마시기","cooldown":8.,"note":"앞의 적과 먹을 것을 끌어당겨요"},
 	"laser":  {"name":"눈 레이저","cooldown":10.,"note":"겨눈 곳을 태우며 밀어내요"},

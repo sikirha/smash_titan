@@ -77,6 +77,17 @@ var fall_dir := Vector2(0,1)
 var fall_from := 0.             # lean angle when the fall began
 var fall_kind := ""
 var down_left := 0.
+var chain := 0                  # which punch of the series the next one continues
+var chain_left := 0.
+var clicks := 0                 # quick clicks still owed a punch
+var kick_left := 0.             # a second kick now sweeps the legs
+var punch_held := false         # left button never let go since this punch began
+var punch_age := 0.
+var aim_spot := Vector3.ZERO    # where the fist or foot is going
+var trail = null                # last place of the striking limb (BrawlMatch)
+var blow := {}                  # last blow taken: part, dir, force, point (for the drawing)
+var blow_id := 0
+var prone := 0.                 # 1 = stretched out in a dive, back to 0 after landing
 var fresh := 0.                 # short protection after standing up
 var flash := 0.
 
@@ -208,7 +219,10 @@ func enter(next:String,name:="") -> void:
 	t=0.
 	spent=false
 	struck={}
-	if next!="punch": combo=0
+	if next!="punch":
+		combo=0
+		clicks=0
+	trail=null
 
 func press(button:String) -> bool:
 	if buffer.get(button,0.)<=0.: return false
@@ -218,7 +232,11 @@ func press(button:String) -> bool:
 # --- one tick --------------------------------------------------------------------
 
 func tick(dt:float) -> void:
-	for b in intent.hits: buffer[b]=BUFFER
+	# Clicks during a swing are remembered until the next one can start.
+	if intent.hits.has("punch") or not intent.held("punch"): punch_held=false
+	if punch_held: punch_age+=dt
+	if intent.hits.has("punch") and state=="punch": clicks=mini(clicks+1,3-combo)
+	for b in intent.hits: buffer[b]=.36/minf(tempo,1.) if state in ["punch","kick"] else BUFFER
 	intent.hits.clear()
 	if freeze>0.:
 		freeze-=dt
@@ -231,6 +249,9 @@ func tick(dt:float) -> void:
 	fresh=maxf(0.,fresh-dt)
 	flash=maxf(0.,flash-dt*6.)
 	leg_wear=maxf(0.,leg_wear-.035*dt)
+	chain_left=maxf(0.,chain_left-dt*tempo)
+	kick_left=maxf(0.,kick_left-dt*tempo)
+	prone=move_toward(prone,1. if state=="dive" else 0.,dt*tempo*(7. if state=="dive" else 3.4))
 	sway=sway.move_toward(Vector2.ZERO,.25*dt)
 	if state!="climb": stamina=minf(100.,stamina+16.*dt)
 	var goal:=height_for(mass)
@@ -248,6 +269,7 @@ func tick(dt:float) -> void:
 		"teeter": _teeter(dt,own)
 		"punch": _punch(dt,own)
 		"push": _push(dt,own)
+		"kick": _kick(dt,own)
 		"grab": _grab(dt,own)
 		"hold": _hold(dt,own)
 		"held": _held(dt,own)
@@ -398,6 +420,7 @@ func lie_down(dir:Vector2,time:float) -> void:
 	fall_dir=dir
 	tilt=Vector2.ZERO
 	tilt_vel=Vector2.ZERO
+	prone=0.
 	down_left=time
 	enter("down")
 
@@ -479,6 +502,9 @@ func _act() -> bool:
 			vel=facing*2.75*h*tempo
 			arena.note("whoosh",self)
 			return true
+	if press("kick"):
+		start_kick()
+		return true
 	if press("punch"):
 		var prey=arena.downed_near(self)
 		if prey!=null: start_stomp(prey)
@@ -518,28 +544,51 @@ func _lock_on(reach:float) -> void:
 # --- strikes --------------------------------------------------------------------------
 
 func start_punch() -> void:
-	var next:=combo+1 if state=="punch" else 1
+	var next:=(combo if state=="punch" else (chain if chain_left>0. else 0))+1
 	_lock_on(1.5)
+	punch_held=intent.held("punch")
+	punch_age=0.
 	enter("punch",["jab","cross","hook"][(next-1)%3])
 	combo=next
+	chain_left=0.
+	aim_spot=arena.aim_spot(self,data())
 	arena.note("swing",self)
 
 func _punch(_dt:float,own:float) -> void:
 	var d:=data()
-	var foe=arena.aimed_at(self,facing,.9)
-	var step_in:=0.
-	if t<d.until and foe!=null and arena.nearest_skin(self,foe).gap>.10*h: step_in=1.25
-	vel=vel.move_toward(facing*step_in*h*tempo,9.*h*tempo*own)
-	# Still holding the button when the fist would leave: both palms go out instead.
-	if combo==1 and t>=d.hit-.01 and not spent and intent.held("punch"):
+	_approach(d,own)
+	# Still holding the first click once the fist is out: both palms follow it.
+	if combo==1 and t>=d.hit and punch_held and punch_age>=Moves.PUSH_HOLD:
 		enter("push","push")
 		return
 	if t>=d.hit and t<=d.until: arena.sweep(self,d)
-	if t>=d.until+.03 and buffer.get("punch",0.)>0. and combo<3:
+	# A fist that found its mark flows on faster than one that hit air.
+	var flow:float=d.until+(.02 if not struck.is_empty() else .09)
+	if t>=flow and (buffer.get("punch",0.)>0. or clicks>0) and combo<3:
 		press("punch")
+		clicks=maxi(0,clicks-1)
 		start_punch()
+	elif t>=flow and press("kick"): start_kick()
 	elif t>=d.until and _cancel(): return
-	elif t>=d.end: enter("move")
+	elif t>=d.end:
+		var done:=combo
+		enter("move")
+		if done<3:
+			chain=done
+			chain_left=Moves.CHAIN
+
+# The step that carries a blow to its mark: just as far as needed, or not at all.
+func _approach(d:Dictionary,own:float) -> void:
+	var foe=arena.aimed_at(self,facing,1.)
+	var pace_:=0.
+	if foe!=null and (t<d.hit or t<d.until and struck.is_empty()):
+		var skin:Dictionary=arena.nearest_skin(self,foe)
+		var far:float=skin.gap/h-float(d.get("ideal",.12))
+		if far>0.: pace_=minf(far/maxf(d.hit-t,.05),3.2)
+		turn_to((skin.planar-at()).normalized(),9.,own)
+		look=facing
+	vel=vel.move_toward(facing*pace_*h*tempo,(26. if pace_>0. else 12.)*h*tempo*own)
+	if struck.is_empty() and t<=d.until: aim_spot=arena.aim_spot(self,d)
 
 # A blocked or landed punch may flow into another move, a missed one may not.
 func _cancel() -> bool:
@@ -549,12 +598,42 @@ func _cancel() -> bool:
 		return _act()
 	return false
 
+# F: a front kick that shoves away, then a low spin at the legs. Fallen bodies get
+# a boot, tiny ones are punted across the field.
+func start_kick() -> void:
+	var next:="trip" if state=="kick" and move_name=="kick" or kick_left>0. else "kick"
+	if arena.small_target(self)!=null:
+		next="punt"
+		facing=(arena.small_target(self).at()-at()).normalized()
+	elif arena.downed_near(self)!=null:
+		next="boot"
+		facing=(arena.nearest_skin(self,arena.downed_near(self)).planar-at()).normalized()
+	else: _lock_on(1.7)
+	look=facing
+	kick_left=0.
+	enter("kick",next)
+	aim_spot=arena.aim_spot(self,data())
+	arena.note("swing",self,1.6)
+
+func _kick(_dt:float,own:float) -> void:
+	var d:=data()
+	_approach(d,own)
+	if t>=d.hit and t<=d.until: arena.sweep(self,d)
+	var flow:float=d.until+(.03 if not struck.is_empty() else .12)
+	if t>=flow and move_name=="kick" and press("kick"): start_kick()
+	elif t>=flow and move_name=="kick" and press("punch"): start_punch()
+	elif t>=d.until and _cancel(): return
+	elif t>=d.end:
+		if move_name=="kick": kick_left=Moves.CHAIN
+		enter("move")
+
 func _push(_dt:float,own:float) -> void:
 	var d:=data()
 	steer(.75 if t>d.hit else .3,own)
 	if intent.move.length()<.2: vel=vel.move_toward(facing*.55*h*tempo,5.*h*tempo*own)
 	turn_to(aim_dir(),2.6,own)
 	look=facing
+	aim_spot=arena.aim_spot(self,d)
 	if t>=d.hit and t<=d.until: arena.shove(self,d,own)
 	if t>d.hit+.12 and (not intent.held("punch") or t>=d.until):
 		enter("hurt")
@@ -582,7 +661,7 @@ func _dive(_dt:float,_own:float) -> void:
 			arena.note("thud",self)
 		else:
 			enter("hurt")
-			stun=.16
+			stun=.26
 			vel*=.3
 
 func _slide(_dt:float,own:float) -> void:
@@ -747,8 +826,27 @@ func _hold(dt:float,own:float) -> void:
 			spent=true
 			if body: arena.headbutt(self,carry)
 		if t>=.46: move_name=""
+	elif move_name=="knee":
+		var d:=data()
+		if t>=d.hit and not spent:
+			spent=true
+			if body: arena.knee(self,carry)
+			if state!="hold": return
+		if t>=d.end: move_name=""
 	elif press("punch") and body:
 		move_name="headbutt"
+		t=0.
+		spent=false
+	elif press("kick") and body:
+		if light_load():
+			# Too small for a knee: dropped onto the foot and kicked away.
+			var ball=carry
+			_drop()
+			ball.position=position+dir3(facing)*.30*h
+			ball.fresh=0.
+			start_kick()
+			return
+		move_name="knee"
 		t=0.
 		spent=false
 	if press("eat"):
@@ -869,7 +967,7 @@ func place_in_hands() -> void:
 		if by.spin>0.: position=by.position+fwd*(.55*by.h)+Vector3.UP*.62*by.h
 	elif by.spin>0.:
 		var rise_:=smoothstep(0.,.5,by.spin)
-		position=by.position+fwd*(.30*by.h+.10*h)+Vector3.UP*lerpf(.30,.56,rise_)*by.h
+		position=by.position+fwd*(.24*by.h+lerpf(.14,.05,rise_)*h)+Vector3.UP*lerpf(.02,.60,rise_)*by.h
 	else: position=by.position+fwd*(.22*by.h+.16*h)
 	facing=-by.facing
 	look=facing
@@ -1093,6 +1191,11 @@ func flop() -> void:
 	tilt=-facing*.55
 	start_fall(-facing,"flop")
 	for c in climbers: c.say("깔린다! 뛰어내려!","bad")
+
+# Remembered for the drawing: where the blow landed and which way it went.
+func take_blow(part:String,dir:Vector2,force:float,point:Vector3) -> void:
+	blow={"part":part,"dir":dir,"force":force,"point":point}
+	blow_id+=1
 
 # --- being hurt ----------------------------------------------------------------------------
 

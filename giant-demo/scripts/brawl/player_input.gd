@@ -2,7 +2,8 @@ extends RefCounted
 # Keyboard and mouse to BrawlIntent. Letters follow the physical key, so the same
 # fingers work with a Korean layout on.
 
-const KEYS := {KEY_E:"eat",KEY_F:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
+# Eras that have not moved to the kicking layout yet put "slam" back on F.
+var keys := {KEY_E:"eat",KEY_F:"kick",KEY_C:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
 
 func event(e:InputEvent,intent) -> bool:
 	if e is InputEventMouseButton:
@@ -13,9 +14,9 @@ func event(e:InputEvent,intent) -> bool:
 		return true
 	if e is InputEventKey and not e.echo:
 		var code:int=e.physical_keycode if e.physical_keycode else e.keycode
-		if KEYS.has(code):
-			if e.pressed: intent.press(KEYS[code])
-			else: intent.release(KEYS[code])
+		if keys.has(code):
+			if e.pressed: intent.press(keys[code])
+			else: intent.release(keys[code])
 			return true
 	return false
 

@@ -116,6 +116,10 @@ func _ready() -> void:
 	growth.load_saved()
 	hud=StageHud.new()
 	hud.stage=self
+	# Kicks come to this era once the practice ground feels right.
+	pad.keys[KEY_F]="slam"
+	pad.keys.erase(KEY_C)
+	hud.slam_key="F"
 	hud.growth=growth
 	add_child(hud)
 	hud.camera=camera

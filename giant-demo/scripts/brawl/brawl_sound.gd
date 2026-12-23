@@ -20,6 +20,9 @@ func _ready() -> void:
 	var make:={
 		"hit":func(t,n,l): return n*exp(-t*70.)*.5+sin(TAU*(95.*t+3.*(1.-exp(-t*30.))))*exp(-t*22.)*.8+l*exp(-t*28.)*.7,
 		"heavy":func(t,n,l): return n*exp(-t*55.)*.55+sin(TAU*(52.*t+4.*(1.-exp(-t*22.))))*exp(-t*9.)*.95+l*exp(-t*12.)*.8,
+		"smack":func(t,n,l): return n*exp(-t*95.)*.95+n*step_noise(t)*exp(-t*30.)*.28+sin(TAU*(120.*t+5.*(1.-exp(-t*40.))))*exp(-t*20.)*.9+l*exp(-t*24.)*.6,
+		"crunch":func(t,n,l): return n*exp(-t*80.)*1.+n*exp(-absf(t-.035)*120.)*.45+sin(TAU*(58.*t+6.*(1.-exp(-t*26.))))*exp(-t*8.)*1.1+l*exp(-t*13.)*.9,
+		"boot":func(t,n,l): return n*exp(-t*50.)*.5+sin(TAU*(70.*t+7.*(1.-exp(-t*24.))))*exp(-t*11.)*1.15+l*exp(-t*17.)*1.,
 		"land":func(t,n,l): return n*exp(-t*40.)*.25+sin(TAU*(34.*t+3.*(1.-exp(-t*14.))))*exp(-t*4.6)*1.+l*exp(-t*5.)*.9,
 		"crumble":func(t,n,l): return (l*1.3+n*.25*step_noise(t))*exp(-t*2.4)+sin(TAU*41.*t)*exp(-t*6.)*.6,
 		"crack":func(t,n,l): return n*exp(-t*34.)*.6+l*exp(-t*16.)*.8,
@@ -39,7 +42,7 @@ func _ready() -> void:
 		"boom":func(t,n,l): return n*exp(-t*9.)*.35+sin(TAU*(30.*t+4.*(1.-exp(-t*9.))))*exp(-t*2.6)+l*exp(-t*2.8)*1.2,
 		"grunt":func(t,n,l): return tanh((sin(TAU*(112.*t-60.*t*t))+.5*sin(TAU*(226.*t-110.*t*t))+l*.7)*1.5)*exp(-t*11.)*(1.-exp(-t*90.))*.6,
 	}
-	var length:={"land":1.1,"crumble":1.6,"roar":.95,"heavy":.6,"whoosh":.36,"swing":.2,"saved":.7,"growl":.6,"chime":1.1,"boom":1.9}
+	var length:={"land":1.1,"crumble":1.6,"roar":.95,"heavy":.6,"crunch":.65,"boot":.5,"whoosh":.36,"swing":.2,"saved":.7,"growl":.6,"chime":1.1,"boom":1.9}
 	for k in make: bank[k]=load_or_make(k,make[k],length.get(k,.4))
 
 static func step_noise(t:float) -> float:

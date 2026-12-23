@@ -350,6 +350,111 @@ func extras() -> void:
 	dojo.start({"mode":"reverse","level":.5,"upper":.5,"skills":["roar","harden"]})
 	ok(dojo.hero.h>dojo.rivals[0].h*4.8,"and the player can be the giant")
 
+# Clicks like a person: pressed for .08 s at the given times. Returns the moves that hurt.
+func clicks(button:String,times:Array,gap:=.55,time:=2.2) -> Array:
+	begin("equal",gap)
+	var landed:=[]
+	var hp:=[foe.hp]
+	run(time,func(t):
+		me.intent.aim=foe.position
+		var on:=times.any(func(x): return t>=x and t<x+.08)
+		var fresh_:=times.any(func(x): return t>=x and t<x+DT*.99)
+		if fresh_: me.intent.press(button)
+		elif not on: me.intent.release(button)
+		if foe.hp<hp[0]-.01:
+			landed.append(me.move_name)
+			hp[0]=foe.hp)
+	return landed
+
+func striking() -> void:
+	for gap in [.10,.15,.25,.35]:
+		var hits:=clicks("punch",[0.,gap,gap*2.])
+		ok(hits.slice(0,3)==["jab","cross","hook"],"three clicks %.2f s apart are three punches (%s)" % [gap,hits])
+	ok(foe.state in ["teeter","fall","down"],"the third one staggers (%s)" % foe.state)
+	begin("equal",.45)
+	var parts:={}
+	var off:=[0.]
+	var met:=func(_kind,_who,at,_force):
+		var b:Dictionary=dojo.game.last_blow
+		if b.is_empty() or b.by!=me: return
+		parts[me.move_name]=b.part
+		var limb:Array=me.rig.limb(b.move.touch)
+		off[0]=maxf(off[0],Geometry3D.get_closest_point_to_segment(at,limb[0],limb[1]).distance_to(at)/me.h)
+	dojo.game.happened.connect(met)
+	for button in ["punch","kick"]: clicks(button,[0.,.25,.5])
+	dojo.game.happened.disconnect(met)
+	ok(off[0]<.12 and parts.size()>=5,"every blow lands where the limb is (%.2f heights off at most, %s)" % [off[0],parts])
+	ok(parts.jab=="head" and parts.trip.begins_with("leg") and parts.kick in ["belly","chest"],"fists reach the head, kicks the belly, spins the legs")
+	begin("equal",1.4)
+	me.start_punch()
+	run(.6)
+	ok(foe.hp==100.,"a fist that stays short does nothing (hp %.0f)" % foe.hp)
+	clicks("kick",[0.])
+	ok(foe.at().distance_to(me.at())>.6*me.h,"a front kick shoves away (%.2f heights)" % (foe.at().distance_to(me.at())/me.h))
+	clicks("kick",[0.,.3],.5,1.6)
+	ok(foe.state in ["fall","down"],"kick, then spin: legs gone (%s)" % foe.state)
+	begin()
+	me.intent.tap("grab")
+	run(.5,Callable(),saw(me,"hold"))
+	me.intent.tap("kick")
+	run(.45)
+	ok(foe.hp<95. and foe.state=="held","a knee while holding (hp %.0f, %s)" % [foe.hp,foe.state])
+	dojo.start({"mode":"reverse","level":.5,"upper":.5,"skills":["inhale","laser"]})
+	dojo.bots.clear()
+	me=dojo.hero
+	foe=dojo.rivals[0]
+	foe.position=me.position+dojo.game.fighters[0].dir3(me.facing)*.35*me.h
+	run(.05)
+	me.intent.aim=foe.position
+	var from:Vector2=foe.at()
+	me.intent.tap("kick")
+	run(3.)
+	ok(foe.at().distance_to(from)>2.*foe.h and foe.hp<100.,"a tiny one is kicked across the field (%.1f of its heights)" % (foe.at().distance_to(from)/foe.h))
+
+func bodies() -> void:
+	var moved:={}
+	for part in ["head","belly","leg_l"]:
+		begin("equal",3.)
+		var head0:Vector3=foe.rig.point("head")-foe.position
+		foe.take_blow(part,Vector2(0,-1),1.,foe.position)
+		run(.08)
+		moved[part]=(foe.rig.point("head")-foe.position-head0)/foe.h
+	ok(moved.head.z<-.05 and moved.belly.z>.02 and moved.leg_l.y<-.02,"head snaps back, belly folds forward, legs buckle (%s)" % moved)
+	for pace_ in [.35,1.]:
+		begin("equal",20.)
+		foe.position=Vector3(0,0,40)
+		var slip:=[0.,0.]
+		var last:=[{},{}]
+		run(2.5,func(t):
+			me.intent.move=Vector2(0,-pace_)
+			if t<.8: return
+			for i in 2:
+				var m:Dictionary=me.rig.foot[i]
+				var p:Vector3=me.rig.point(["foot_l","foot_r"][i])
+				if m.on and last[i].has("p"): slip[0]+=Vector2(p.x-last[i].p.x,p.z-last[i].p.z).length()
+				last[i]={"p":p} if m.on else {}
+			slip[1]+=me.vel.length()*DT)
+		ok(slip[0]<.12*slip[1],"planted feet hold at pace %.2f (%.0f%% of the way slipped)" % [pace_,100.*slip[0]/slip[1]])
+	begin("equal",1.2)
+	var deep:=[9.]
+	me.intent.tap("jump")
+	run(1.2,func(_t): if foe.on_feet(): deep[0]=minf(deep[0],(foe.at()-me.at()).dot(me.facing)/me.h))
+	ok(foe.hp<100. and deep[0]>.2,"a dive stops at the body it hits (%.2f heights in front)" % deep[0])
+	begin("equal",3.)
+	var lowest:=9.
+	for dir in [Vector2(0,1),Vector2(0,-1),Vector2(1,0)]:
+		me.lie_down(dir,.05)
+		run(.4)
+		for i in 40:
+			run(DT)
+			if me.state!="rise" or me.t<.08: continue
+			# Whatever the hips do, a foot or knee carries them.
+			var support:=INF
+			for joint in ["foot_l","foot_r","knee_l","knee_r"]: support=minf(support,me.rig.point(joint).y-me.position.y)
+			lowest=minf(lowest,.12*me.h-support)
+		run(.6)
+	ok(lowest>0. and me.state=="move","getting up never floats")
+
 func _initialize() -> void:
 	dojo=load("res://dojo.tscn").instantiate()
 	root.add_child(dojo)
@@ -357,6 +462,8 @@ func _initialize() -> void:
 	dojo.set_physics_process(false)
 	inputs()
 	counters()
+	striking()
+	bodies()
 	balance()
 	climbing()
 	extras()

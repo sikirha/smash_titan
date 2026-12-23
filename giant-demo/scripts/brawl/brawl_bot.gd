@@ -25,6 +25,7 @@ var pull_dir := Vector2.ZERO
 var last_counter := ""
 var wiggle := 0.
 var rest := 0.
+var kicks := false              # knows how to use its feet
 
 func setup(who,against,what:String,level:float,seed_:=7) -> void:
 	me=who
@@ -106,7 +107,7 @@ func _carrying(_dt:float) -> void:
 		elif me.t>.25 and me.spin<=0. and not hold.has("grab"): _hold("grab",.45)
 		return
 	if me.spin<=0. and me.t>.35 and not hold.has("grab"):
-		if rng.randf()<.35 and me.grip>.45: _tap("punch")
+		if rng.randf()<.35 and me.grip>.45: _tap("kick" if kicks and rng.randf()<.5 else "punch")
 		elif me.move_name=="": _hold("grab",lerpf(.8,1.7,rng.randf()))
 	# Throw toward the nearest house rather than into the open.
 	i.aim=me.position+Vector3(me.facing.y,0,-me.facing.x)*me.h*3.
@@ -146,7 +147,8 @@ func _equal(dt:float) -> void:
 		if d>.45: i.move=dir
 		if me.arena.downed_near(me)==foe:
 			if rest<=0.:
-				_hold("punch",rng.randf_range(.5,1.4))
+				if kicks and rng.randf()<.3: _tap("kick")
+				else: _hold("punch",rng.randf_range(.5,1.4))
 				rest=1.8
 		return
 	if foe.state in ["rise","ko"]:
@@ -156,6 +158,15 @@ func _equal(dt:float) -> void:
 	match plan:
 		"circle":
 			i.move=(dir.orthogonal()*circle+dir*clampf(d-1.25,-1.,1.)).limit_length(.62)
+		"kick":
+			i.move=dir if d>.72 else Vector2.ZERO
+			if d<.80 and rest<=0. and me.state=="move":
+				_tap("kick")
+				rest=.7
+			elif me.state=="kick" and me.move_name=="kick" and me.t>.28:
+				# Follow up at the legs, or leave it at that.
+				if rng.randf()<.35+.4*skill: _tap("kick")
+				plan_left=0.
 		"close","punch","shove","throw":
 			i.move=dir if d>.50 else Vector2.ZERO
 			if d<.66 and rest<=0. and me.state=="move":
@@ -203,6 +214,7 @@ func _pick_equal(d:float) -> void:
 	elif d>1.2 and d<3.5 and (me.cooldown.skill_a<=0. or me.cooldown.skill_b<=0.) and r<.25: plan="skill"
 	elif d>1.6: plan=["close","slide","dive","punch"][rng.randi()%4]
 	else: plan=["punch","punch","shove","throw","throw","back"][rng.randi()%6]
+	if kicks and plan in ["punch","shove"] and rng.randf()<.38: plan="kick"
 	if plan=="slide" or plan=="dive": plan_left=2.2
 	if plan=="close": plan="punch"
 

@@ -11,6 +11,9 @@ var eye := Vector3.ZERO
 var look := Vector3.ZERO
 var shake := 0.
 var shake_t := 0.
+var shove := Vector3.ZERO       # a blow pushes the view the way it went
+var shove_vel := Vector3.ZERO
+var pinch := 0.                 # and closes in on it for a moment
 var started := false
 var zoom := 1.
 var tilt := -1.                 # fixed view angle for worlds where the player grows
@@ -18,6 +21,11 @@ var roam := 1.                  # step back this much further while nobody is ne
 
 func kick(amount:float) -> void:
 	shake=minf(1.4,maxf(shake,amount))
+
+# A landed blow: `dir` on the ground, amount 0..1.5.
+func thump(dir:Vector2,amount:float) -> void:
+	shove_vel+=Vector3(dir.x,-.25,dir.y)*amount*1.5
+	pinch=maxf(pinch,amount)
 
 func forward() -> Vector2:
 	return Vector2(-sin(yaw),-cos(yaw))
@@ -96,8 +104,13 @@ func follow(dt:float) -> void:
 	shake_t+=dt*38.
 	var amp:=shake*shake*.09*h
 	var jolt:=Vector3(sin(shake_t*1.1),sin(shake_t*1.37+1.),0)*amp
-	position=eye+global_transform.basis*jolt if amp>0. else eye
+	shove_vel+=(-260.*shove-22.*shove_vel)*dt
+	shove+=shove_vel*dt
+	pinch=maxf(0.,pinch-dt*5.)
+	position=eye+shove*h
+	if amp>0.: position+=global_transform.basis*jolt
 	if position.distance_to(look)>.01: look_at(look+Vector3.UP*jolt.y*.4)
+	if pinch>0.: fov-=pinch*pinch*1.1
 	near=maxf(.002,.05*h)
 	far=1500.
 

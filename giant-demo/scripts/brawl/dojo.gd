@@ -12,6 +12,7 @@ const Hud := preload("res://scripts/brawl/brawl_hud.gd")
 const Bot := preload("res://scripts/brawl/brawl_bot.gd")
 const Pad := preload("res://scripts/brawl/player_input.gd")
 const Sound := preload("res://scripts/brawl/brawl_sound.gd")
+const Spark := preload("res://scripts/brawl/hit_spark.gd")
 const Ring := preload("res://scripts/brawl/lean_ring.gd")
 
 const REF := 8.                 # metres: the size that moves at normal speed here
@@ -33,6 +34,7 @@ var rivals := []
 var bots := []
 var rings := []
 var marks := []
+var sparks                      # made with the first blow
 var playing := false
 var over := 0.
 var slow := 0.
@@ -152,6 +154,7 @@ func start(c:Dictionary) -> void:
 		var bot:=Bot.new()
 		bot.setup(hero,rivals[0],"colossus" if mode=="reverse" else ("climber" if mode=="colossus" else "equal"),c.get("hero_level",.6),int(c.get("seed",3)))
 		bots.append(bot)
+	for b in bots: b.kicks=true
 	for at in [Vector2(-9,4),Vector2(11,-3),Vector2(-14,-10),Vector2(16,11),Vector2(5,20)]: world.spawn_rock(Vector3(at.x,0,at.y),world.rng.randf_range(.9,1.3))
 	for at in [Vector2(-18,3),Vector2(19,-12),Vector2(-6,22),Vector2(22,20)]: world.spawn_food(Vector3(at.x,0,at.y))
 	hud.hero=hero
@@ -270,10 +273,10 @@ func hint() -> String:
 		"hold":
 			if hero.spin>0.: return "우클릭을 떼면 겨눈 쪽으로 던져요"
 			if hero.carry!=null and "food" in hero.carry: return "E 먹기   우클릭 던지기" if hero.carry.food>0. else "우클릭 누르고 있다가 떼면 던지기"
-			return "우클릭 누르고 있기: 빙빙 돌려 던지기   좌클릭 박치기   E 물어뜯기"
+			return "우클릭 누르고 있기: 빙빙 돌려 던지기   좌클릭 박치기   F 무릎차기"
 	if hero.counter>0.: return "지금 치면 반격!"
 	if not hero.climbers.is_empty(): return "Shift 털어내기   우클릭 떼어 내기   스페이스 뒤로 깔아뭉개기"
-	if game.downed_near(hero)!=null: return "좌클릭 밟기, 누르고 있으면 제압   E 뜯어 먹고 커지기"
+	if game.downed_near(hero)!=null: return "좌클릭 밟기, 누르고 있으면 제압   F 걷어차기   E 뜯어 먹고 커지기"
 	for r in rivals:
 		if r.alive() and r.h>hero.h*1.7 and r.lying(): return "좌클릭 연타!  머리가 급소" if game.head_down(hero,r) else "쓰러졌다!  머리로 달려가 때리기"
 		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<1.15*hero.h: return "우클릭 매달리기"
@@ -291,17 +294,33 @@ func _against(lean:Vector2) -> String:
 			best=k[0]
 	return best
 
+# Spark, camera push and sound of a blow, all from its force, place and direction.
+func _blow_landed(b:Dictionary,at:Vector3,force:float,near:float) -> String:
+	if sparks==null:
+		sparks=Spark.new()
+		add_child(sparks)
+	var across:float=b.dir.dot(camera.to_world(Vector2(1,0)))
+	var tone:=Color("#ffd98a") if not b.soft else Color("#a9d4ff")
+	if force>.95: tone=Color("#ff9d52")
+	sparks.burst(at,lerpf(.16,.62,clampf(force/1.5,0.,1.))*minf(b.to.h,b.by.h*1.6),PI if across<0. else 0.,tone,lerpf(.13,.26,clampf(force,0.,1.)))
+	if b.by==hero or b.to==hero: camera.thump(b.dir,clampf(force*(.8 if not b.soft else .4),.12,1.2)*near)
+	if b.soft: return "block"
+	if b.move.get("limb","")=="lower": return "boot"
+	if force>.95: return "crunch"
+	return "smack" if force>.42 or b.part=="head" else "hit"
+
 func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	var size:float=who.h/ref
 	var name:String={"stomp":"heavy","slam":"land","fall":"teeter","thud":"heavy","throw":"whoosh","fly":"grunt","lock":"block","harden":"block","ko":"grunt","knock":"step"}.get(kind,kind)
-	sound.play(name,at,size,force)
 	var near:float=1./(1.+at.distance_to(hero.position)/(hero.h*4.))
+	if not game.last_blow.is_empty(): name=_blow_landed(game.last_blow,at,force,near)
+	sound.play(name,at,size,force)
 	match kind:
 		"hit":
-			camera.kick(.22*near)
+			camera.kick(clampf(.12+.38*force,.15,.45)*near)
 			world.dust(at,.10*hero.h,Color("#fff0cf"))
 		"heavy","block":
-			camera.kick(.55*near*clampf(force,.5,1.4))
+			camera.kick(.60*near*clampf(force,.6,1.5))
 			world.dust(at,.17*hero.h,Color("#ffe6b0"))
 		"land":
 			camera.kick(clampf(.55*force,.5,1.4)*near)

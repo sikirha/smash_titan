@@ -2,7 +2,7 @@ extends RefCounted
 # What a fighter wants to do this tick. The keyboard, a bot or a remote player
 # all fill in the same fields, so the fighting rules never read input devices.
 
-const BUTTONS := ["punch","grab","jump","brace","eat","slam","skill_a","skill_b"]
+const BUTTONS := ["punch","kick","grab","jump","brace","eat","slam","skill_a","skill_b"]
 
 var move := Vector2.ZERO        # planar direction in the world (x, z), length 0..1
 var stick := Vector2.ZERO       # raw left/right and up/down, used while climbing

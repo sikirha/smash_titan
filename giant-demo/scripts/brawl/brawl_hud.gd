@@ -29,6 +29,7 @@ var pick := {"mode":"equal","level":.5,"upper":.5,"skills":["inhale","laser"]}
 var groups := {}
 var bold:Font
 var shown_hp := {}
+var slam_key := "C"
 
 func _ready() -> void:
 	var f:=FontVariation.new()
@@ -107,7 +108,7 @@ func _height(f) -> String:
 	return "%.1f m" % f.h
 
 func _skills(view:Vector2) -> void:
-	var list:=[["F","내려찍기",hero.cooldown.slam,Moves.TABLE.slam.cooldown]]
+	var list:=[[slam_key,"내려찍기",hero.cooldown.slam,Moves.TABLE.slam.cooldown]]
 	for i in hero.skills.size():
 		var s:Dictionary=Moves.SKILLS[hero.skills[i]]
 		list.append([["Q","R"][i],s.name,hero.cooldown[["skill_a","skill_b"][i]],s.cooldown])
@@ -146,7 +147,7 @@ func _build_menu() -> void:
 	_choices(rows,"내 몸","upper",[[.36,"하체형 · 안 넘어짐"],[.5,"균형형"],[.64,"상체형 · 힘이 셈"]])
 	_choices(rows,"Q 스킬","skill0",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
 	_choices(rows,"R 스킬","skill1",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
-	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹, 길게 밀기  ·  우클릭 잡기, 누르고 있으면 돌려 던지기\n스페이스 덮치기  ·  Shift 버티기, 달리는 중엔 다리 태클  ·  E 먹기  ·  F 내려찍기\n큰 거인 곁에서 우클릭하면 매달려요. W로 오르고, 발목을 때리거나 머리를 당겨 넘어뜨려요.",15,Color("#cfd6c4"))
+	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹 3연타, 길게 밀기  ·  F 발차기, 이어서 F 다리 걸기  ·  우클릭 잡기, 누르고 있으면 돌려 던지기\n스페이스 덮치기  ·  Shift 버티기, 달리는 중엔 다리 태클  ·  E 먹기  ·  C 내려찍기  ·  잡은 채로 좌클릭 박치기, F 무릎차기\n큰 거인 곁에서 우클릭하면 매달려요. W로 오르고, 발목을 때리거나 머리를 당겨 넘어뜨려요.",15,Color("#cfd6c4"))
 	rows.add_child(keys)
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)
