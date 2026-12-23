@@ -10,6 +10,7 @@ signal growth_unlock_requested(id: String)
 signal prologue_requested
 signal city_requested
 signal village_requested
+signal dojo_requested
 
 const CREAM = Color("#f9eed5")
 const INK = Color("#182c29ed")
@@ -872,6 +873,10 @@ func build_modal() -> void:
 	village_btn.tooltip_text="중세 판타지 마을 · 사람 크기로 섞여 있다가 훔쳐 먹고 흡수하며 천천히 커지기"
 	actions.add_child(village_btn)
 	village_btn.pressed.connect(func(): village_requested.emit())
+	var dojo_btn:=button_for("새 대전 연습장   F11")
+	dojo_btn.tooltip_text="새 조작과 카메라 · 비슷한 거인, 5배 큰 거인과 대전"
+	actions.add_child(dojo_btn)
+	dojo_btn.pressed.connect(func(): dojo_requested.emit())
 	quick_duel=button_for("공룡 시대 바로 시작")
 	quick_duel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	actions.add_child(quick_duel)

@@ -17,3 +17,6 @@ The original packs are not stored in this repository. `tools/bake_crowd.gd` and
 `tools/bake_village.gd` convert them (from a local folder given on the command line)
 into the smaller files under `assets/crowd/` and `assets/village/`:
 simplified meshes, vertex animation textures and downscaled textures.
+
+## assets/brawl (대전 연습장)
+Quaternius CC0 캐릭터와 애니메이션을 `tools/bake_giant.gd`로 구워 만든 파일입니다. 원본 팩은 저장소에 넣지 않습니다.

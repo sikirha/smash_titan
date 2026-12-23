@@ -1,0 +1,44 @@
+extends RefCounted
+# Keyboard and mouse to BrawlIntent. Letters follow the physical key, so the same
+# fingers work with a Korean layout on.
+
+const KEYS := {KEY_E:"eat",KEY_F:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
+
+func event(e:InputEvent,intent) -> bool:
+	if e is InputEventMouseButton:
+		var b:="punch" if e.button_index==MOUSE_BUTTON_LEFT else ("grab" if e.button_index==MOUSE_BUTTON_RIGHT else "")
+		if b=="": return false
+		if e.pressed: intent.press(b)
+		else: intent.release(b)
+		return true
+	if e is InputEventKey and not e.echo:
+		var code:int=e.physical_keycode if e.physical_keycode else e.keycode
+		if KEYS.has(code):
+			if e.pressed: intent.press(KEYS[code])
+			else: intent.release(KEYS[code])
+			return true
+	return false
+
+func poll(intent,camera,hero,screen:Vector2) -> void:
+	var s:=Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_D): s.x+=1.
+	if Input.is_physical_key_pressed(KEY_A): s.x-=1.
+	if Input.is_physical_key_pressed(KEY_W): s.y+=1.
+	if Input.is_physical_key_pressed(KEY_S): s.y-=1.
+	steer(intent,camera,s)
+	aim(intent,camera,hero,screen)
+
+func steer(intent,camera,s:Vector2) -> void:
+	intent.stick=s
+	intent.move=camera.to_world(s.limit_length(1.))
+
+func aim(intent,camera,hero,screen:Vector2) -> void:
+	var from:Vector3=camera.project_ray_origin(screen)
+	var dir:Vector3=camera.project_ray_normal(screen)
+	var level:float=hero.position.y+hero.h*.35
+	var far:float=hero.h*14.
+	if dir.y<-.01 and (level-from.y)/dir.y<far: intent.aim=from+dir*((level-from.y)/dir.y)
+	else:
+		# Pointing at the sky: same bearing, at arm's length and beyond.
+		var flat:=Vector3(dir.x,0,dir.z).normalized()
+		intent.aim=hero.position+flat*hero.h*5.+Vector3.UP*hero.h

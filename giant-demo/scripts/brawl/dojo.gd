@@ -1,0 +1,320 @@
+extends Node3D
+# Practice ground for the new controls and fights. Runs beside the older modes
+# without touching them; everything it uses can be dropped into another era.
+#   godot --path giant-demo res://dojo.tscn
+
+const Match := preload("res://scripts/brawl/brawl_match.gd")
+const Brawler := preload("res://scripts/brawl/brawler.gd")
+const Rig := preload("res://scripts/brawl/giant_rig.gd")
+const World := preload("res://scripts/brawl/dojo_world.gd")
+const Cam := preload("res://scripts/brawl/brawl_camera.gd")
+const Hud := preload("res://scripts/brawl/brawl_hud.gd")
+const Bot := preload("res://scripts/brawl/brawl_bot.gd")
+const Pad := preload("res://scripts/brawl/player_input.gd")
+const Sound := preload("res://scripts/brawl/brawl_sound.gd")
+const Ring := preload("res://scripts/brawl/lean_ring.gd")
+
+const REF := 8.                 # metres: the size that moves at normal speed here
+const LOOKS := {
+	"hero":{"tint":Color("#8fd8c8"),"glow":Color("#53ffd8"),"hair":"Hair_SimpleParted","color":Color("#e9e2cf")},
+	"rival":{"tint":Color("#e0957a"),"glow":Color("#ffb14a"),"hair":"Hair_Beard","color":Color("#3a1d18")},
+	"colossus":{"tint":Color("#b3a2ee"),"glow":Color("#c08cff"),"hair":"Hair_Buzzed","color":Color("#2b2634")},
+}
+
+var game
+var world
+var camera
+var hud
+var sound
+var pad := Pad.new()
+var hero
+var rivals := []
+var bots := []
+var rings := []
+var marks := []
+var playing := false
+var over := 0.
+var slow := 0.
+var rate := 1.
+var choice := {}
+var auto_play := false          # a bot drives the hero (tests, screenshots)
+var result := ""
+var stats := {"time":0.}
+
+func _ready() -> void:
+	world=World.new()
+	add_child(world)
+	game=Match.new()
+	add_child(game)
+	game.world=world
+	world.arena=game
+	world.build()
+	camera=Cam.new()
+	add_child(camera)
+	camera.current=true
+	sound=Sound.new()
+	add_child(sound)
+	hud=Hud.new()
+	add_child(hud)
+	hud.camera=camera
+	hud.start_requested.connect(start)
+	hud.resume_requested.connect(resume)
+	hud.leave_requested.connect(func(): get_tree().change_scene_to_file("res://arena.tscn"))
+	game.happened.connect(_happened)
+	game.worded.connect(hud.say)
+	for i in 4:
+		var m:=MeshInstance3D.new()
+		var disc:=CylinderMesh.new()
+		disc.top_radius=1.
+		disc.bottom_radius=1.
+		disc.height=.05
+		var mat:=StandardMaterial3D.new()
+		mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color=Color(1.,.25,.12,.4)
+		m.mesh=disc
+		m.material_override=mat
+		m.hide()
+		add_child(m)
+		marks.append(m)
+	start({"mode":"equal","level":.5,"upper":.5,"skills":["inhale","laser"]})
+	playing=false
+	hud.open("거인 대전 연습장",false)
+
+func spawn(look:String,mass:float,at:Vector2,upper:float,skills:Array,title:String,team:int):
+	var f:=Brawler.new()
+	add_child(f)
+	f.setup(mass,REF)
+	f.upper_share=upper
+	f.skills=skills
+	f.title=title
+	f.team=team
+	f.position=Vector3(at.x,0,at.y)
+	f.facing=-at.normalized() if at.length()>.1 else Vector2(0,1)
+	f.look=f.facing
+	f.intent.aim=f.position+Vector3(f.facing.x,0,f.facing.y)*10.
+	var rig:=Rig.new()
+	add_child(rig)
+	var l:Dictionary=LOOKS[look]
+	rig.setup(l.tint,l.glow,l.hair,l.color)
+	f.rig=rig
+	game.add_fighter(f)
+	rig.sync(f,0.)
+	var ring:=Ring.new()
+	add_child(ring)
+	ring.tint(l.tint)
+	rings.append([ring,f])
+	return f
+
+func clear() -> void:
+	for f in game.fighters:
+		f.rig.queue_free()
+		f.queue_free()
+	for r in rings: r[0].queue_free()
+	for p in game.props: p.queue_free()
+	game.fighters.clear()
+	game.props.clear()
+	game.stomp_marks.clear()
+	game.tally.clear()
+	rings.clear()
+	rivals.clear()
+	bots.clear()
+	hud.words.clear()
+	hud.shown_hp.clear()
+
+func start(c:Dictionary) -> void:
+	clear()
+	choice=c
+	world.restore()
+	result=""
+	over=0.
+	slow=0.
+	stats={"time":0.}
+	var big:=100.*pow(5.,3.)
+	var mode:String=c.mode
+	hero=spawn("hero",big if mode=="reverse" else 100.,Vector2(0,13) if mode!="reverse" else Vector2(0,32),c.upper,c.skills,"나",0)
+	if mode in ["equal","both"]: rivals.append(spawn("rival",105.,Vector2(-4,-11),.52,["inhale","roar"],"붉은 거인",1))
+	if mode in ["colossus","both"]:
+		var b=spawn("colossus",big,Vector2(0,-34) if mode=="colossus" else Vector2(26,-40),.52,["roar","laser"],"보랏빛 거신",1 if mode=="colossus" else 2)
+		b.max_hp=130.
+		b.hp=130.
+		rivals.append(b)
+	if mode=="reverse":
+		var s=spawn("rival",100.,Vector2(4,-10),.5,["harden","roar"],"붉은 거인",1)
+		rivals.append(s)
+	for r in rivals:
+		var bot:=Bot.new()
+		var kind:="colossus" if r.h>REF*2. else ("climber" if mode=="reverse" else "equal")
+		bot.setup(r,hero,kind,c.level,randi() if not auto_play else 11)
+		bots.append(bot)
+	if auto_play:
+		var bot:=Bot.new()
+		bot.setup(hero,rivals[0],"colossus" if mode=="reverse" else ("climber" if mode=="colossus" else "equal"),c.get("hero_level",.6),int(c.get("seed",3)))
+		bots.append(bot)
+	for at in [Vector2(-9,4),Vector2(11,-3),Vector2(-14,-10),Vector2(16,11),Vector2(5,20)]: world.spawn_rock(Vector3(at.x,0,at.y),world.rng.randf_range(.9,1.3))
+	for at in [Vector2(-18,3),Vector2(19,-12),Vector2(-6,22),Vector2(22,20)]: world.spawn_food(Vector3(at.x,0,at.y))
+	hud.hero=hero
+	hud.rivals=rivals
+	hud.banner=""
+	camera.hero=hero
+	camera.rival=rivals[0]
+	camera.yaw=0.
+	camera.started=false
+	camera.follow(0.)
+	hud.close()
+	playing=true
+
+func resume() -> void:
+	if result!="" or hero==null: return
+	hud.close()
+	playing=true
+
+func pause() -> void:
+	playing=false
+	hero.intent.clear()
+	hud.open("잠시 멈춤",result=="")
+
+func _unhandled_input(e:InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo:
+		match e.keycode:
+			KEY_ESCAPE:
+				if playing: pause()
+				else: resume()
+				return
+			KEY_ENTER,KEY_KP_ENTER:
+				if not playing: hud.begin()
+				elif result!="": start(choice)
+				return
+	if playing and not auto_play and hero!=null: pad.event(e,hero.intent)
+
+func _notification(what:int) -> void:
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing and not auto_play and hero!=null: hero.intent.clear()
+
+func _physics_process(dt:float) -> void:
+	if not playing: return
+	slow=maxf(0.,slow-dt)
+	rate=lerpf(rate,.35 if slow>0. else 1.,1.-exp(-14.*dt))
+	var step:=dt*rate
+	camera.rival=_focus()
+	if not auto_play: pad.poll(hero.intent,camera,hero,get_viewport().get_mouse_position())
+	for b in bots: b.step(step)
+	game.step(step)
+	world.step(step)
+	stats.time+=step
+	camera.follow(dt)
+	camera.clear_view(game.fighters,dt)
+	for r in rings: r[0].show_for(r[1])
+	_show_marks()
+	hud.hint_text=hint()
+	hud.refresh(dt)
+	_judge(dt)
+
+# The enemy that matters now: the one gripped or climbed, else the nearest.
+func _focus():
+	if hero.climb_on!=null: return hero.climb_on
+	var best=null
+	var d_best:=INF
+	for r in rivals:
+		var d:float=r.at().distance_to(hero.at())-r.h*.2+(0. if r.alive() else 500.)
+		if d<d_best:
+			d_best=d
+			best=r
+	return best
+
+func _show_marks() -> void:
+	for i in marks.size():
+		var m:MeshInstance3D=marks[i]
+		m.visible=i<game.stomp_marks.size()
+		if not m.visible: continue
+		var s:Dictionary=game.stomp_marks[i]
+		var k:float=1.-s.left/s.total
+		m.position=Vector3(s.at.x,.08,s.at.z)
+		m.scale=Vector3(s.r,1,s.r)*lerpf(.35,1.,k)
+		m.material_override.albedo_color.a=lerpf(.25,.6,k)
+
+func _judge(dt:float) -> void:
+	if result=="":
+		if not hero.alive(): result="lost"
+		elif rivals.all(func(r): return not r.alive()): result="won"
+		if result!="": slow=1.1
+		return
+	over+=dt
+	if over>1.9 and hud.banner=="":
+		hud.banner="승리!" if result=="won" else "쓰러졌다"
+		hud.banner_sub="Enter 다시 싸우기   ·   Esc 상대와 스킬 바꾸기"
+		var champ=hero if result=="won" else null
+		if result=="lost":
+			for r in rivals:
+				if r.alive() and r.on_feet(): champ=r
+		if champ!=null and champ.on_feet(): champ.enter("win")
+
+# The few keys that matter in this very moment.
+func hint() -> String:
+	if result!="": return ""
+	match hero.state:
+		"climb":
+			if hero.climb_on.state=="shake": return "Shift  꽉 붙잡기!"
+			if hero.climb_on.state=="fall": return "스페이스  뛰어내리기!"
+			if hero.climb_on.state=="pluck": return "손을 피해 움직이기!"
+			match hero.climb_zone():
+				"ankle","leg": return "좌클릭 발목 때리기   W 오르기   E 뜯어 먹기   스페이스 뛰어내리기"
+				"back": return "W 오르기   E 뜯어 먹고 커지기   A D 옆으로   Shift 붙잡기"
+				"head": return "A D W  머리를 당겨 넘어뜨리기   좌클릭 때리기   S 내려가기"
+		"teeter": return "%s + Shift  버티기!" % _against(hero.tilt)
+		"held": return "WASD를 이리저리 흔들어 빠져나오기!"
+		"down": return "WASD를 흔들어 %s" % ("밀쳐내기!" if hero.pinned_by!=null else "빨리 일어나기")
+		"lock": return "앞으로 밀면서 좌클릭 연타!"
+		"stomp":
+			if hero.pinning!=null: return "좌클릭을 누르고 있으면 계속 밟아 눌러요"
+		"hold":
+			if hero.spin>0.: return "우클릭을 떼면 겨눈 쪽으로 던져요"
+			if hero.carry!=null and "food" in hero.carry: return "E 먹기   우클릭 던지기" if hero.carry.food>0. else "우클릭 누르고 있다가 떼면 던지기"
+			return "우클릭 누르고 있기: 빙빙 돌려 던지기   좌클릭 박치기   E 물어뜯기"
+	if hero.counter>0.: return "지금 치면 반격!"
+	if not hero.climbers.is_empty(): return "Shift 털어내기   우클릭 떼어 내기   스페이스 뒤로 깔아뭉개기"
+	if game.downed_near(hero)!=null: return "좌클릭 밟기, 누르고 있으면 제압   E 뜯어 먹고 커지기"
+	for r in rivals:
+		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<1.15*hero.h: return "우클릭 매달리기"
+	for p in game.props:
+		if p.held_by==null and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "E 먹기   우클릭 집기" if p.food>0. else "우클릭 집기"
+	return ""
+
+func _against(lean:Vector2) -> String:
+	var best:="S"
+	var score:=-INF
+	for k in [["W",Vector2(0,1)],["S",Vector2(0,-1)],["A",Vector2(-1,0)],["D",Vector2(1,0)]]:
+		var s:float=camera.to_world(k[1]).dot(-lean)
+		if s>score:
+			score=s
+			best=k[0]
+	return best
+
+func _happened(kind:String,who,at:Vector3,force:float) -> void:
+	var size:float=who.h/REF
+	var name:String={"stomp":"heavy","slam":"land","fall":"teeter","thud":"heavy","throw":"whoosh","fly":"grunt","lock":"block","harden":"block","ko":"grunt","knock":"step"}.get(kind,kind)
+	sound.play(name,at,size,force)
+	var near:float=1./(1.+at.distance_to(hero.position)/(hero.h*4.))
+	match kind:
+		"hit":
+			camera.kick(.22*near)
+			world.dust(at,.10*hero.h,Color("#fff0cf"))
+		"heavy","block":
+			camera.kick(.55*near*clampf(force,.5,1.4))
+			world.dust(at,.17*hero.h,Color("#ffe6b0"))
+		"land":
+			camera.kick(clampf(.55*force,.5,1.4)*near)
+			world.dust(at,.35*who.h)
+			world.dust(at+Vector3(who.h*.25,0,0),.25*who.h)
+			if who in rivals and who.h>hero.h*2.: slow=.5
+		"slam","stomp":
+			camera.kick(clampf(.7*force,.5,1.3)*near)
+			world.dust(at,.30*who.h)
+		"crumble": camera.kick(.7*near)
+		"step":
+			if who.h>hero.h*2.:
+				camera.kick(.42*near)
+				world.dust(at,.10*who.h)
+			elif force>1.4: world.dust(at,.12*who.h)
+		"fall":
+			if who in rivals and who.h<=hero.h*2.: slow=.22
+		"fly","throw": camera.kick(.3*near)

@@ -1,0 +1,636 @@
+extends Node3D
+# Everything that happens between fighters: hits, shoves, catches, falls on top of
+# others, climbing contacts, thrown things and skills. The world is reached only
+# through `world` (see README.md), so any era can host a fight.
+
+const Moves := preload("res://scripts/brawl/brawl_moves.gd")
+const Brawler := preload("res://scripts/brawl/brawler.gd")
+
+signal happened(kind:String, who, at:Vector3, force:float)
+signal worded(who, text:String, tone:String)
+
+var fighters := []
+var props := []
+var world                       # ground(), limit(), solids, smash()
+var stomp_marks := []           # telegraphed ground stomps: {at, r, left, total}
+var clock := 0.
+var log_hits := false
+var tally := {}
+
+func add_fighter(f) -> void:
+	f.arena=self
+	fighters.append(f)
+
+func add_prop(p) -> void:
+	p.arena=self
+	props.append(p)
+
+func step(dt:float) -> void:
+	clock+=dt
+	for f in fighters: f.tick(dt)
+	for p in props: p.tick(dt)
+	props=props.filter(func(p): return not p.gone)
+	_separate()
+	_walls(dt)
+	for m in stomp_marks: m.left-=dt
+	stomp_marks=stomp_marks.filter(func(m): return m.left>0.)
+	# Big bodies first: a climber sits on the pose its giant has this very tick.
+	var order:=fighters.duplicate()
+	order.sort_custom(func(a,b): return a.h>b.h)
+	for f in order:
+		if f.climb_on!=null: f.stick_to_body()
+		if f.holder!=null: f.place_in_hands()
+		if f.rig!=null: f.rig.sync(f,dt)
+	for p in props: p.follow()
+
+func ground(at:Vector3) -> float:
+	return world.ground(at) if world!=null else 0.
+
+func word(who,text:String,tone:="plain") -> void:
+	worded.emit(who,text,tone)
+
+func note(kind:String,who,force:=1.,at=null) -> void:
+	tally[kind]=tally.get(kind,0)+1
+	happened.emit(kind,who,at if at!=null else who.position+Vector3.UP*who.h*.5,force)
+
+func foes(of) -> Array:
+	return fighters.filter(func(f): return f!=of and f.team!=of.team and f.alive())
+
+func others(of) -> Array:
+	return fighters.filter(func(f): return f!=of)
+
+# --- who is in reach ------------------------------------------------------------------------
+
+# Closest part of `target` to `who`: the trunk of an equal, a leg of a giant.
+func nearest_skin(who,target) -> Dictionary:
+	var best:={}
+	var from:Vector2=who.at()
+	if target.h>who.h*Moves.CLIMB_RATIO and not target.lying() and target.rig!=null:
+		for side in ["foot_l","foot_r"]:
+			var p:Vector3=target.rig.point(side)
+			var flat:=Vector2(p.x,p.z)
+			var gap:float=from.distance_to(flat)-.05*target.h-who.radius()
+			if best.is_empty() or gap<best.gap: best={"gap":gap,"planar":flat,"part":side}
+	elif target.lying():
+		# Lying bodies are a line on the ground.
+		var a:Vector2=target.at()
+		var b:Vector2=a+target.fall_dir*target.h*.95
+		var p:=Geometry2D.get_closest_point_to_segment(from,a,b)
+		best={"gap":from.distance_to(p)-.10*target.h-who.radius(),"planar":p,"part":"head" if p.distance_to(b)<.2*target.h else "body"}
+	else: best={"gap":from.distance_to(target.at())-target.radius()-who.radius(),"planar":target.at(),"part":"body"}
+	return best
+
+func aimed_at(who,dir:Vector2,reach:float):
+	var best=null
+	var score:=INF
+	for f in foes(who):
+		if f.state=="held" and f.holder!=who: pass
+		if f.climb_on==who: continue
+		var skin:=nearest_skin(who,f)
+		if skin.gap>reach*who.h: continue
+		var off:float=absf(dir.angle_to(skin.planar-who.at()))
+		# Something right next to the body counts from any side.
+		if off>(1.05 if skin.gap>.25*who.h else 1.9): continue
+		var s:float=maxf(0.,skin.gap)/who.h+off*.9
+		if s<score:
+			score=s
+			best=f
+	return best
+
+func downed_near(who):
+	for f in foes(who):
+		if not f.lying() or f.h>who.h*Moves.CLIMB_RATIO: continue
+		if nearest_skin(who,f).gap<.60*who.h: return f
+	return null
+
+func small_target(who):
+	var best=null
+	for f in foes(who):
+		if f.h*2.2>who.h or f.climb_on!=null or f.state=="held": continue
+		var d:float=f.at().distance_to(who.at())
+		if d<.75*who.h and (best==null or d<best.at().distance_to(who.at())): best=f
+	return best
+
+# --- one hit ----------------------------------------------------------------------------------
+
+func strength(a,b,limb:String) -> float:
+	return clampf(sqrt(a.mass*a.limb_share(limb)/b.mass),.05,2.6)
+
+# Applies a move to a body. Returns "hit", "blocked" or "none".
+func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.) -> String:
+	if b.state in ["held","win"] and b.holder!=a and b.holder!=null: return "none"
+	if b.state=="rise" and d.get("limb","")!="lower": scale_*=.5
+	var ratio:=strength(a,b,d.limb)
+	var level:float=height if height>=0. else d.at
+	# A small attacker only reaches the shins of a giant.
+	if height<0. and b.on_feet(): level=clampf((a.position.y+d.at*a.h-b.position.y)/b.h,.02,1.)
+	var low:=level<.40
+	var power:float=d.power*ratio*scale_
+	var damage:float=d.damage*clampf(pow(ratio,1.2),.12,3.)*scale_
+	var knock:float=d.knock*ratio*scale_
+	var word_:=""
+	if a.counter>0.:
+		power*=1.45
+		damage*=1.4
+		a.counter=0.
+		word_="반격!"
+	# Braced feet stop charges and soften fists, but a shove or a catch goes through.
+	if b.bracing() and b.facing.dot(-dir)>-.2:
+		if d.get("breaks",false):
+			power*=1.35
+			word_="버티기 무너뜨림!"
+			b.enter("hurt")
+			b.stun=.3
+		elif d.get("blockable",false) and ratio<2.:
+			b.unbalance(dir*power*.12)
+			b.counter=1.2
+			b.say("막았다!","good")
+			note("block",b)
+			a.vel=-dir*.7*a.h*a.tempo
+			a.lie_down(-dir,.95)
+			return "blocked"
+		else:
+			power*=.30
+			damage*=.30
+			knock*=.25
+			word_="막힘"
+	# Reaching for a shove or a grab leaves the body open.
+	elif b.state in ["push","grab","pluck","cast"] and b.t<.45 and d.limb!="all" or (b.state=="lock"):
+		power*=1.4
+		damage*=1.3
+		word_="끊었다!"
+	# Leaning into a run and struck from behind: the lean carries on.
+	if b.state in ["move","slide"] and b.pace()>1.2 and b.vel.normalized().dot(dir)>.5: power*=1.4
+	var u:float=clampf(b.upper_share,.2,.8)
+	var kick:Vector2
+	if low:
+		# Legs cut from under: a heavy top on light legs goes over far more easily.
+		power*=pow(u/(1.-u),.9)
+		kick=(-dir if d==Moves.TABLE.slide and b.h<a.h*Moves.CLIMB_RATIO else dir)*power
+		if b.h>a.h*Moves.CLIMB_RATIO: b.leg_wear=minf(1.,b.leg_wear+.05*d.power/1.5)
+	else:
+		power*=pow(u/.5,.5)*lerpf(.75,1.12,clampf(level,0.,1.))
+		kick=dir*power
+	b.unbalance(kick)
+	b.vel+=dir*knock*b.h*b.tempo
+	# Light bodies bounce off heavy ones.
+	if ratio<.7 and d.limb!="all": a.vel-=dir*(.9*(1.-ratio))*a.h*a.tempo
+	var stop:=clampf(.03+.022*power,.03,.13)
+	a.freeze=maxf(a.freeze,stop)
+	b.freeze=maxf(b.freeze,stop)
+	if b.state in ["move","brace","hurt","push","grab","punch","stomp","slam","cast","hold","eat"] and d.stun>0. and power>.5 and b.harden<=0. and not (b.state=="brace"):
+		if b.state=="hold": b.grip=0.
+		if power>1. or b.state!="hold":
+			if not (b.h>a.h*Moves.CLIMB_RATIO):
+				b._drop()
+				b.enter("hurt")
+				b.stun=d.stun*clampf(power/1.6,.6,1.4)
+	if word_!="": b.say(word_,"hit")
+	tally["damage"]=tally.get("damage",0.)+damage
+	note("heavy" if power>2.4 else "hit",b,clampf(power/3.,.2,1.6),b.position+Vector3.UP*level*b.h-Vector3(dir.x,0,dir.y)*b.radius())
+	b.hurt_by(a,damage,dir)
+	return "hit"
+
+# Swing of the current move over everyone in reach.
+func sweep(who,d:Dictionary) -> void:
+	for f in others(who):
+		var id:int=f.get_instance_id()
+		if who.struck.has(id) or f.team==who.team or f.climb_on==who or f.state=="held" and f.holder==who: continue
+		if f.state in ["ko"]: continue
+		var skin:=nearest_skin(who,f)
+		if skin.gap>d.reach*who.h: continue
+		if absf(who.facing.angle_to(skin.planar-who.at()))>1.0 and skin.gap>-.02*who.h: continue
+		# Leaping bodies pass over the slide, flying dives over the lying.
+		if who.move_name=="slide" and f.lift>.18*f.h: continue
+		if who.move_name=="dive" and f.lying() : continue
+		if f.climb_on!=null and absf(f.position.y-who.position.y)>.9*who.h: continue
+		who.struck[id]=true
+		var dir:Vector2=(skin.planar-who.at()).normalized()
+		if dir.length()<.1: dir=who.facing
+		strike(who,f,d,dir)
+		if who.state in ["down","ko"]: return
+	for p in props:
+		if p.held_by==null and not who.struck.has(p.get_instance_id()):
+			var to:Vector2=Vector2(p.position.x,p.position.z)-who.at()
+			if to.length()<(d.reach+.2)*who.h+p.r and absf(who.facing.angle_to(to))<1.:
+				who.struck[p.get_instance_id()]=true
+				p.kick(who.facing*d.knock*2.*who.h*who.tempo*clampf(sqrt(who.mass/p.mass)*.4,.1,2.),.6*who.h*who.tempo)
+	if world!=null and not who.struck.has("wall"):
+		var at:Vector3=who.position+Vector3(who.facing.x,0,who.facing.y)*(who.radius()+d.reach*.7*who.h)
+		if world.smash(at,.1*who.h,.30*d.power*pow(who.h/who.ref_height,2.),who.facing,who): who.struck["wall"]=true
+
+# Two palms: one jolt, then steady pressure for as long as the button is held.
+func shove(who,d:Dictionary,own:float) -> void:
+	for f in others(who):
+		if f.team==who.team or f.state in ["held","ko","climb"] or f.lying(): continue
+		var skin:=nearest_skin(who,f)
+		if skin.gap>d.reach*who.h or absf(who.facing.angle_to(skin.planar-who.at()))>.8: continue
+		var dir:Vector2=(skin.planar-who.at()).normalized()
+		var id:int=f.get_instance_id()
+		if f.state=="push" and f.facing.dot(who.facing)<-.4 and f.h<who.h*Moves.CLIMB_RATIO and who.h<f.h*Moves.CLIMB_RATIO:
+			who.start_lock(f)
+			return
+		if not who.struck.has(id):
+			who.struck[id]=true
+			strike(who,f,d,dir)
+		else:
+			var ratio:=strength(who,f,"upper")
+			f.unbalance(dir*3.4*ratio*own)
+			f.vel=f.vel.move_toward(dir*1.0*minf(ratio,1.4)*f.h*f.tempo,24.*f.h*f.tempo*own)
+
+# --- catching ------------------------------------------------------------------------------------
+
+func catch_something(who) -> bool:
+	var best=null
+	var gap_best:=INF
+	for f in others(who):
+		if f.team==who.team or f.state in ["held","climb","thrown","ko","fall"] or f.fresh>0. and f.state=="move": continue
+		if f.lift>.35*f.h: continue
+		var skin:=nearest_skin(who,f)
+		if f.h>who.h*Moves.CLIMB_RATIO: continue
+		var reach:float=Moves.GRAB.reach*who.h*(1.3 if f.h<who.h*.6 else 1.)
+		if skin.gap>reach or absf(who.facing.angle_to(skin.planar-who.at()))>.95: continue
+		# A fist already on its way beats open hands.
+		if f.state=="punch" and f.t>.05 and f.t<f.data().until: continue
+		if skin.gap<gap_best:
+			gap_best=skin.gap
+			best=f
+	for p in props:
+		if p.held_by!=null or p.mass>who.mass*1.3: continue
+		var to:Vector2=Vector2(p.position.x,p.position.z)-who.at()
+		var gap:float=to.length()-p.r-who.radius()
+		if gap>.42*who.h or absf(who.facing.angle_to(to))>1.1 and to.length()>.25*who.h: continue
+		if best!=null and gap>gap_best-.1*who.h: continue
+		gap_best=gap
+		best=p
+	if best==null: return false
+	if best is Brawler and best.state=="grab" and best.t<Moves.GRAB.until and best.facing.dot(who.facing)<-.3:
+		who.start_lock(best)
+		return true
+	if best is Brawler and best.bracing(): best.say("잡혔다!","hit")
+	who.take(best)
+	note("grip",who)
+	return true
+
+# Any big body near enough: the hands find the closest limb on their own.
+func try_climb(who,reach:float,level:float) -> bool:
+	var best=null
+	var gap_best:=INF
+	for f in others(who):
+		if f.team==who.team or f.h<who.h*Moves.CLIMB_RATIO or f.rig==null: continue
+		if f.lying() or f.state in ["fall","ko","rise"]: continue
+		var gap:float=nearest_skin(who,f).gap
+		if gap<reach*who.h and gap<gap_best:
+			gap_best=gap
+			best=f
+	if best==null: return false
+	var s:=clampf(maxf(level,(who.position.y+who.h*.3-best.position.y)/best.h),.05,.8)
+	var spot:Dictionary=best.rig.closest_climb(who.position+Vector3.UP*who.h*.5,s)
+	who.attach(best,spot.leg,s,spot.phi)
+	return true
+
+func can_pluck(big,prey) -> bool:
+	# Nobody reaches the middle of the own back.
+	return not (prey.climb_s>.50 and prey.climb_s<.80 and absf(prey.climb_phi)<1.0)
+
+func climb_hit(who,big,kind:String) -> void:
+	var zone:String=who.climb_zone()
+	var at:Vector3=who.position
+	if kind=="bite":
+		var before:float=big.hp
+		big.hurt_by(who,2.6 if zone!="head" else 3.6,Vector2.ZERO)
+		who.hp=minf(who.max_hp,who.hp+5.)
+		who.stamina=minf(100.,who.stamina+9.)
+		who.grow(.07)
+		big.mass*=.997
+		note("bite",who,1.,at)
+		who.say("뜯어 먹었다! 커졌다","good")
+		if before>0. and big.hp<=0.: who.say("쓰러뜨렸다!","good")
+		return
+	match zone:
+		"ankle","leg":
+			var worn:float=.105 if zone=="ankle" else .045
+			big.leg_wear=minf(1.,big.leg_wear+worn*pow(big.upper_share/(1.-big.upper_share),.6))
+			big.hurt_by(who,.9,Vector2.ZERO)
+			var out:Vector2=Vector2(sin(big.t*7.),cos(big.t*7.))
+			big.unbalance(out*.5)
+			if big.leg_wear>=1.:
+				# The leg gives way.
+				big.leg_wear=.45
+				big.unbalance(-big.facing.rotated(.4*who.climb_leg)*4.4)
+				big.say("발목이 꺾였다!","hit")
+				note("heavy",big,1.4,at)
+		"back": big.hurt_by(who,1.5,Vector2.ZERO)
+		"head":
+			big.hurt_by(who,3.0,Vector2.ZERO)
+			big.unbalance(-who.facing.rotated(0.)*-.7)
+	note("hit",who,.6,at)
+
+func headbutt(who,prey) -> void:
+	var d:Dictionary=Moves.TABLE.headbutt
+	prey.hurt_by(who,d.damage*clampf(strength(who,prey,"upper"),.4,2.),who.facing)
+	who.grip=minf(1.,who.grip+.28)
+	who.freeze=.05
+	prey.freeze=.05
+	note("heavy",prey,.7,who.head_point())
+	if prey.state!="held" and who.carry==prey: who.carry=null
+
+# E with empty hands: food within arm's length, else a bite out of someone lying there.
+func eat_near(who) -> bool:
+	for p in props:
+		if p.held_by!=null or p.food<=0. or p.gone: continue
+		if Vector2(p.position.x,p.position.z).distance_to(who.at())<.6*who.h+p.r:
+			who.carry=p
+			return eat_carried(who)
+	var prey=downed_near(who)
+	if prey==null or prey.hp<=0.: return false
+	who.facing=(nearest_skin(who,prey).planar-who.at()).normalized()
+	who.enter("eat")
+	prey.hurt_by(who,5.,Vector2.ZERO)
+	who.hp=minf(who.max_hp,who.hp+4.)
+	who.grow(.05)
+	who.say("뜯어 먹었다! 커졌다","good")
+	note("bite",who)
+	return true
+
+func eat_carried(who) -> bool:
+	var thing=who.carry
+	if thing==null: return false
+	if thing is Brawler:
+		if thing.mass<who.mass*Moves.CARRY_RATIO and thing.hp<=thing.max_hp*.4:
+			thing.hurt_by(who,999.,who.facing)
+			who.carry=null
+			who.hp=minf(who.max_hp,who.hp+25.)
+			who.grow(.10)
+			who.say("꿀꺽!","good")
+			thing.visible=false
+		elif who.hack<=0.:
+			who.hack=.7
+			thing.hurt_by(who,8.,who.facing)
+			who.hp=minf(who.max_hp,who.hp+5.)
+			who.grow(.03)
+			who.say("물어뜯었다!","good")
+			note("bite",who)
+			if thing.state!="held":
+				if who.carry==thing: who.carry=null
+				return false
+			return true
+		else: return false
+	elif thing.food>0.:
+		thing.gone=true
+		thing.hide()
+		who.carry=null
+		who.hp=minf(who.max_hp,who.hp+thing.food)
+		who.grow(thing.food*.004)
+		who.say("냠! +%d" % roundi(thing.food),"good")
+	else:
+		who.say("먹을 수 없어요","plain")
+		return false
+	note("bite",who)
+	who.enter("eat")
+	return true
+
+# --- bodies as weapons ------------------------------------------------------------------------------
+
+func spin_sweep(who) -> void:
+	# The swung body clubs whoever stands in the circle.
+	var load_=who.carry
+	var tip:Vector2=who.at()+who.facing*(who.h*.35+(load_.h*.8 if load_ is Brawler else load_.r))
+	for f in others(who):
+		if f==load_ or f.team==who.team or f.struck.has("spin") and false: continue
+		if f.state in ["held","thrown","ko","climb"] or f.lying(): continue
+		var id:int=f.get_instance_id()
+		if clock-float(who.struck.get(id,-9.))<.6: continue
+		var p:=Geometry2D.get_closest_point_to_segment(f.at(),who.at()+who.facing*who.h*.2,tip)
+		if p.distance_to(f.at())>f.radius()+.12*who.h: continue
+		who.struck[id]=clock
+		var side:Vector2=Vector2(who.facing.y,-who.facing.x)*.8+who.facing*.4
+		strike(who,f,Moves.TABLE.body,side.normalized(),.55+.4*who.spin_charge())
+		if load_ is Brawler: load_.hurt_by(who,4.,Vector2.ZERO)
+	if world!=null: world.smash(Vector3(tip.x,who.h*.5,tip.y),.15*who.h,.6*pow(who.h/who.ref_height,2.),who.facing,who)
+
+func thrown_sweep(who) -> void:
+	for f in others(who):
+		var id:int=f.get_instance_id()
+		if who.struck.has(id) or f.state in ["held","ko","climb"] or f.climb_on==who: continue
+		var gap:float=f.at().distance_to(who.at())-f.radius()-.3*who.h
+		if gap>0. or who.lift>f.h*1.0: continue
+		who.struck[id]=true
+		strike(who,f,Moves.TABLE.body,who.vel.normalized(),clampf(who.vel.length()/(3.*who.h*who.tempo),.3,1.3))
+		who.vel*=.35
+	if world!=null and world.smash(who.position+Vector3.UP*.3*who.h,.35*who.h,1.1*pow(who.h/who.ref_height,2.),who.vel.normalized(),who):
+		who.vel*=.4
+		who.hurt_by(null,5.,Vector2.ZERO)
+
+# A falling body flattens what lies under it.
+func body_landed(who) -> void:
+	var weight:float=pow(who.h/who.ref_height,2.)
+	var a:Vector2=who.at()
+	var b:Vector2=a+who.fall_dir*who.h*.95
+	note("land",who,clampf(weight,.6,4.),Vector3((a.x+b.x)*.5,ground(who.position),(a.y+b.y)*.5))
+	for c in who.climbers.duplicate():
+		var out:Vector2=(c.at()-a)
+		var under:bool=c.climb_spot().normal.dot(Vector3(who.fall_dir.x,-.6,who.fall_dir.y).normalized())>.35 and out.length()>0.
+		c.fling(who,.5)
+		if under:
+			c.hurt_by(who,24.,Vector2.ZERO)
+			c.say("깔렸다!","bad")
+	for f in others(who):
+		if f.state in ["held","climb","ko"] or f.lift>.5*f.h: continue
+		var p:=Geometry2D.get_closest_point_to_segment(f.at(),a+who.fall_dir*.2*who.h,b)
+		if p.distance_to(f.at())>.13*who.h+f.radius()*.6: continue
+		if who.fall_kind!="lost" and f.h>who.h*1.5: continue
+		var side:Vector2=(f.at()-p).normalized()
+		if side.length()<.1: side=who.fall_dir
+		strike(who,f,Moves.TABLE.crush,(side+who.fall_dir).normalized(),clampf(strength(who,f,"all"),.4,1.))
+		f.say("깔렸다!","bad")
+	# Going down hurts, and hurts the heavy more.
+	var harm:float={"lost":9.,"flop":5.}.get(who.fall_kind,0.)
+	who.hurt_by(null,harm*clampf(pow(who.h/who.ref_height,.6),.7,2.2),Vector2.ZERO)
+	if world!=null:
+		for i in 6:
+			var q:=a.lerp(b,(i+.5)/6.)
+			world.smash(Vector3(q.x,0,q.y),.16*who.h,1.3*weight,who.fall_dir,who)
+
+func stomp_hit(who,prey,d:Dictionary) -> void:
+	var ratio:=strength(who,prey,"lower")
+	prey.hurt_by(who,d.damage*clampf(ratio,.15,2.5),Vector2.ZERO)
+	prey.down_left+=.25*clampf(ratio,0.,1.5)
+	note("stomp",prey,clampf(ratio,.3,1.5),prey.position)
+	if prey.state=="ko" and prey.hp<=0.: prey.say("제압!","hit")
+
+func pin_damage(who,prey,own:float) -> void:
+	if prey.hp<=0.: return
+	prey.hp=maxf(0.,prey.hp-7.*own*clampf(strength(who,prey,"lower"),.1,2.))
+	if prey.hp<=0.: prey.hurt_by(who,.1,Vector2.ZERO)
+
+func mark_stomp(who,at:Vector3,r:float) -> void:
+	var time:float=.46/who.tempo
+	stomp_marks.append({"at":at,"r":r,"left":time,"total":time})
+
+func ground_stomp(who,at:Vector3,r:float) -> void:
+	note("stomp",who,clampf(who.h/who.ref_height,.6,3.),at)
+	for f in others(who):
+		if f.state in ["held","climb","ko"] or f.lift>.4*f.h: continue
+		var off:Vector2=f.at()-Vector2(at.x,at.z)
+		if off.length()<r+f.radius():
+			strike(who,f,Moves.TABLE.stomp,off.normalized() if off.length()>.01 else who.facing,1.,.1)
+		elif off.length()<r*2.6: f.unbalance(off.normalized()*2.6*(1.-(off.length()-r)/(r*2.)))
+	if world!=null: world.smash(at,r,1.5*pow(who.h/who.ref_height,2.),who.facing,who)
+
+func ground_slam(who,d:Dictionary) -> void:
+	note("slam",who,clampf(who.h/who.ref_height,.7,3.),who.position+Vector3(who.facing.x,0,who.facing.y)*.3*who.h)
+	for f in others(who):
+		if f.team==who.team or f.state in ["held","ko","climb"]: continue
+		var off:Vector2=f.at()-who.at()
+		var reach:float=d.reach*who.h
+		if off.length()>reach: continue
+		if f.lift>.12*f.h:
+			f.say("뛰어넘었다!","good")
+			continue
+		strike(who,f,d,off.normalized(),lerpf(1.1,.45,off.length()/reach),.1 if f.h>who.h*Moves.CLIMB_RATIO else .6)
+	for p in props:
+		var off:Vector2=Vector2(p.position.x,p.position.z)-who.at()
+		if p.held_by==null and off.length()<d.reach*who.h: p.kick(off.normalized()*.8*who.h,1.4*who.h)
+	if world!=null: world.smash(who.position,.75*who.h,.7*pow(who.h/who.ref_height,2.),who.facing,who)
+
+# --- skills ---------------------------------------------------------------------------------------------
+
+func inhale(who,own:float) -> void:
+	var mouth:Vector3=who.head_point()+Vector3(who.facing.x,0,who.facing.y)*.1*who.h
+	for f in others(who):
+		if f.team==who.team or f.state in ["held","ko","climb"]: continue
+		var off:Vector2=who.at()-f.at()
+		if off.length()>3.2*who.h or absf(who.facing.angle_to(-off))>.75: continue
+		var pull:float=strength(who,f,"upper")*(.35 if f.bracing() else 1.)
+		if off.length()>.5*who.h: f.vel=f.vel.move_toward(off.normalized()*1.9*minf(pull,1.3)*f.h*f.tempo,24.*pull*f.h*f.tempo*own)
+		f.unbalance(off.normalized()*1.7*pull*own)
+	for p in props:
+		if p.held_by!=null or p.mass>who.mass*.3: continue
+		var to:Vector3=mouth-p.position
+		if to.length()>3.4*who.h or absf(who.facing.angle_to(Vector2(-to.x,-to.z)))>.8: continue
+		p.wake()
+		p.vel=p.vel.lerp(to.normalized()*3.*who.h*who.tempo,minf(1.,6.*own))
+		if to.length()<.28*who.h and p.food>0.:
+			p.gone=true
+			p.hide()
+			who.hp=minf(who.max_hp,who.hp+p.food)
+			who.grow(p.food*.004)
+			note("bite",who)
+
+func laser(who,own:float) -> void:
+	var from:Vector3=who.head_point()
+	var goal:Vector3=who.intent.aim
+	var foe=aimed_at(who,who.facing,4.5)
+	if foe!=null: goal=foe.chest_point()
+	var flat:=Vector2(goal.x-from.x,goal.z-from.z)
+	var dir:=Vector3(who.facing.x*flat.length(),goal.y-from.y,who.facing.y*flat.length()).normalized()
+	var length:float=4.8*who.h
+	var hit=null
+	for f in others(who):
+		if f.team==who.team or f.state=="ko": continue
+		var top:Vector3=f.head_point()
+		var pts:=Geometry3D.get_closest_points_between_segments(from,from+dir*length,f.position,top)
+		if pts[0].distance_to(pts[1])<.14*f.h:
+			length=from.distance_to(pts[0])
+			hit=f
+	who.beam_end=from+dir*length
+	if hit!=null:
+		var d2:=Vector2(dir.x,dir.z).normalized()
+		var soft:float=.35 if hit.bracing() else 1.
+		hit.hp=maxf(0.,hit.hp-13.*own*soft*clampf(strength(who,hit,"all"),.2,1.6))
+		hit.flash=maxf(hit.flash,.5)
+		hit.unbalance(d2*3.3*own*soft*strength(who,hit,"all"))
+		if hit.hp<=0.: hit.hurt_by(who,.1,d2)
+	if world!=null: world.smash(who.beam_end,.12*who.h,.9*own*pow(who.h/who.ref_height,2.),who.facing,who)
+
+func roar(who) -> void:
+	note("roar",who,1.2,who.head_point())
+	for c in who.climbers.duplicate():
+		if not c.clinging: c.fling(who,.8)
+		else: c.stamina-=25.
+	for f in others(who):
+		if f.team==who.team or f.state in ["held","ko","climb"]: continue
+		var off:Vector2=f.at()-who.at()
+		if off.length()>1.9*who.h: continue
+		var soft:float=.3 if f.bracing() else 1.
+		f.unbalance(off.normalized()*1.7*soft*strength(who,f,"upper"))
+		f.vel+=off.normalized()*1.6*soft*f.h*f.tempo*minf(1.5,strength(who,f,"upper"))
+		if soft==1. and f.on_feet() and f.h<who.h*Moves.CLIMB_RATIO:
+			f._drop()
+			f.enter("hurt")
+			f.stun=.45
+
+# --- bodies do not overlap ----------------------------------------------------------------------------------
+
+func _separate() -> void:
+	for i in fighters.size():
+		for j in range(i+1,fighters.size()):
+			var a=fighters[i]
+			var b=fighters[j]
+			if a.h<b.h:
+				var swap=a
+				a=b
+				b=swap
+			if a.state in ["held","climb"] or b.state in ["held","climb"]: continue
+			if a.lying() or b.lying() or a.state=="thrown" or b.state=="thrown": continue
+			if a.state=="stomp" and a.pinning==b: continue
+			if a.h>b.h*Moves.CLIMB_RATIO:
+				# Between the legs of a giant there is room; only its feet push.
+				if b.lift>.5*b.h or a.rig==null: continue
+				for side in ["foot_l","foot_r"]:
+					var p:Vector3=a.rig.point(side)
+					if p.y-a.position.y>.12*a.h: continue
+					var off:Vector2=b.at()-Vector2(p.x,p.z)
+					var need:float=.045*a.h+b.radius()
+					if off.length()<need:
+						var push:Vector2=off.normalized() if off.length()>.01 else a.facing
+						_shift(b,push*(need-off.length()))
+						if a.pace()>.5 and clock-float(a.struck.get(b,-9.))>1.:
+							a.struck[b]=clock
+							strike(a,b,Moves.TABLE.trample,push,.4)
+				continue
+			if a.lift>.6*b.h or b.lift>.6*a.h: continue
+			var off:Vector2=b.at()-a.at()
+			var need:float=a.radius()+b.radius()
+			var d:=off.length()
+			if d>=need: continue
+			var dir:=off/d if d>.001 else Vector2.RIGHT
+			var share:float=a.mass/(a.mass+b.mass)
+			_shift(b,dir*(need-d)*share)
+			_shift(a,-dir*(need-d)*(1.-share))
+			# Running shoulders exchange momentum.
+			var closing:float=(a.vel-b.vel).dot(dir)
+			if closing>0.:
+				a.vel-=dir*closing*(1.-share)*.9
+				b.vel+=dir*closing*share*.9
+
+func _shift(f,by:Vector2) -> void:
+	f.position.x+=by.x
+	f.position.z+=by.y
+
+func _walls(_dt:float) -> void:
+	if world==null: return
+	for f in fighters:
+		if f.state in ["held","climb"]: continue
+		var before:Vector2=f.at()
+		var fast:float=f.vel.length()/(f.h*f.tempo)
+		var force:float=pow(f.h/f.ref_height,2.)*(.25*fast if f.state!="fall" else 0.)
+		if f.lying() or f.lift>f.h: 
+			world.limit(f)
+			continue
+		var wall:Vector2=world.collide(f,force)
+		if wall!=Vector2.ZERO:
+			var into:float=-f.vel.dot(wall)
+			if into>0.: f.vel+=wall*into
+			if into>1.5*f.h*f.tempo and f.state in ["hurt","teeter","thrown"]:
+				f.hurt_by(null,4.,Vector2.ZERO)
+				f.unbalance(-wall*1.5)
+				note("heavy",f,.8)
+			# Scraping a climber against a house.
+			for c in f.climbers.duplicate():
+				var out:Vector2=(c.at()-f.at()).normalized()
+				if out.dot(-wall)>.5 and into>.3*f.h*f.tempo and c.position.y<9.:
+					c.hurt_by(f,6.,Vector2.ZERO)
+					c.fling(f,.4)
+		if before!=f.at() and f.holder!=null: f.place_in_hands()

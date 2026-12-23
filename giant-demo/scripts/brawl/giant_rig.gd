@@ -1,0 +1,611 @@
+extends Node3D
+# The drawn giant: a skinned body posed from animation clips, then bent by the
+# fight itself (lean, reach, climbing hands). The rules ask it only for
+# point(), climb_point(), climb_radius() and closest_climb(); a dinosaur needs
+# the same four plus sync() to join a brawl (see README.md).
+
+const MODEL_HEIGHT := 1.82
+const UPPER_BONES := ["spine_01"]
+const POINTS := {"head":"Head","neck":"neck_01","chest":"spine_03","hips":"pelvis","hand_l":"hand_l","hand_r":"hand_r","foot_l":"foot_l","foot_r":"foot_r","knee_l":"calf_l","knee_r":"calf_r","hip_l":"thigh_l","hip_r":"thigh_r","elbow_l":"lowerarm_l","elbow_r":"lowerarm_r"}
+# Body lengths travelled in one loop of each walking clip.
+const STRIDE := {"walk":1.0,"jog":1.75,"sprint":2.3,"crouch_walk":.9}
+
+static var clips:AnimationLibrary
+static var body_scene:PackedScene
+static var tracks := {}          # clip -> [[bone, track], ...], pelvis track, length
+static var strikes := {}         # clip -> time of the fullest reach
+static var skin_shader:Shader
+
+var skel:Skeleton3D
+var bone := {}
+var rest:Array[Quaternion]=[]
+var is_upper:=PackedByteArray()
+var pose:Array[Quaternion]=[]    # result of the clip layer
+var from_pose:Array[Quaternion]=[]
+var pelvis:=Vector3.ZERO
+var from_pelvis:=Vector3.ZERO
+var pelvis_rest:=Vector3.ZERO
+var mix_left:=0.
+var mix_time:=.12
+var pose_key:=""
+var loop_time:=0.
+var gait:=0.
+var clock:=0.
+var step_side:=0
+var mats:Array[ShaderMaterial]=[]
+var ik_weight:=0.
+var fade:=1.
+var beam:MeshInstance3D
+var yaw:=0.
+var ready_pose:=false
+var who_h:=8.
+
+const SKIN_CODE := """
+shader_type spatial;
+render_mode diffuse_burley;
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, hint_default_white;
+uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic;
+uniform bool use_normal = false;
+uniform vec3 tint : source_color = vec3(1.0);
+uniform vec3 glow : source_color = vec3(0.2, 0.9, 0.8);
+uniform float markings = 0.0;
+uniform float flash = 0.0;
+uniform float stone = 0.0;
+uniform float fade = 1.0;
+uniform float rough = 0.72;
+uniform float wear = 0.0;
+varying vec3 rest_pos;
+void vertex() { rest_pos = VERTEX; }
+float bayer(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
+void fragment() {
+	if (fade < 0.99 && bayer(FRAGCOORD.xy) >= fade) discard;
+	vec3 c = texture(albedo_tex, UV).rgb;
+	float top = max(c.r, max(c.g, c.b));
+	float sat = (top - min(c.r, min(c.g, c.b))) / max(top, 0.01);
+	float cloth = wear * (1.0 - smoothstep(0.10, 0.22, sat)) * step(0.45, rest_pos.y) * step(rest_pos.y, 1.15);
+	float skin = 1.0 - cloth;
+	c = mix(mix(c, vec3(dot(c, vec3(0.35, 0.5, 0.15))) * 1.15, 0.55 * wear) * tint, vec3(0.16, 0.11, 0.08) * (0.6 + top), cloth);
+	// Alien markings run along the limbs and spine.
+	float band = abs(sin(rest_pos.y * 17.0 + sin(rest_pos.x * 9.0) * 1.4));
+	float mark = smoothstep(0.965, 0.995, band) * step(0.12, abs(rest_pos.x)) * skin * markings;
+	c = mix(c, vec3(0.42, 0.41, 0.39) * (0.8 + 0.4 * band), stone * 0.85);
+	ALBEDO = mix(c, glow, mark * 0.6);
+	EMISSION = glow * mark * 0.55 + vec3(1.0, 0.45, 0.3) * flash * 0.55;
+	ROUGHNESS = rough;
+	SPECULAR = 0.35;
+	RIM = 0.35;
+	RIM_TINT = 0.6;
+	if (use_normal) NORMAL_MAP = texture(normal_tex, UV).rgb;
+}
+"""
+
+func setup(tint:Color,glow:Color,hair:="Hair_Beard",hair_color:=Color("#2a2320")) -> void:
+	if clips==null:
+		clips=load("res://assets/brawl/clips.res")
+		body_scene=load("res://assets/brawl/giant.scn")
+	var body:=body_scene.instantiate()
+	add_child(body)
+	skel=body.get_node("Skeleton")
+	for i in skel.get_bone_count():
+		bone[skel.get_bone_name(i)]=i
+		rest.append(skel.get_bone_rest(i).basis.get_rotation_quaternion())
+	is_upper.resize(rest.size())
+	for i in rest.size():
+		var p:=skel.get_bone_parent(i)
+		is_upper[i]=1 if skel.get_bone_name(i) in UPPER_BONES or (p>=0 and is_upper[p]==1) else 0
+	pelvis_rest=skel.get_bone_rest(bone.pelvis).origin
+	pose=rest.duplicate()
+	from_pose=rest.duplicate()
+	pelvis=pelvis_rest
+	from_pelvis=pelvis_rest
+	if tracks.is_empty(): _index_clips()
+	if skin_shader==null:
+		skin_shader=Shader.new()
+		skin_shader.code=SKIN_CODE
+	for mi:MeshInstance3D in skel.find_children("*","MeshInstance3D",true,false):
+		if String(mi.name).begins_with("Hair_") and mi.name!=hair:
+			mi.queue_free()
+			continue
+		var mat:=ShaderMaterial.new()
+		mat.shader=skin_shader
+		if mi.name=="Eyes":
+			mat.set_shader_parameter("albedo_tex",load("res://assets/brawl/eye_albedo.res"))
+			mat.set_shader_parameter("rough",.2)
+		elif String(mi.name).begins_with("Hair") or mi.name=="Eyebrows":
+			mat.set_shader_parameter("albedo_tex",load("res://assets/brawl/hair_albedo.res"))
+			mat.set_shader_parameter("tint",hair_color)
+		else:
+			mat.set_shader_parameter("albedo_tex",load("res://assets/brawl/skin_albedo.res"))
+			mat.set_shader_parameter("normal_tex",load("res://assets/brawl/skin_normal.res"))
+			mat.set_shader_parameter("use_normal",true)
+			mat.set_shader_parameter("tint",tint)
+			mat.set_shader_parameter("glow",glow)
+			mat.set_shader_parameter("markings",1.)
+			mat.set_shader_parameter("wear",1.)
+		mats.append(mat)
+		mi.material_override=mat
+		# Leans and climbs move far from the rest box.
+		mi.custom_aabb=AABB(Vector3(-1.6,-1.2,-1.6),Vector3(3.2,4.2,3.2))
+	beam=MeshInstance3D.new()
+	var tube:=CylinderMesh.new()
+	tube.top_radius=1.
+	tube.bottom_radius=1.
+	tube.height=1.
+	tube.radial_segments=10
+	beam.mesh=tube
+	var hot:=StandardMaterial3D.new()
+	hot.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	hot.albedo_color=Color(1.,.42,.28)
+	hot.emission_enabled=true
+	hot.emission=Color(1.,.5,.3)
+	beam.material_override=hot
+	beam.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.top_level=true
+	beam.hide()
+	add_child(beam)
+
+func _index_clips() -> void:
+	for name in clips.get_animation_list():
+		var clip:=clips.get_animation(name)
+		var list:=[]
+		var hip:=-1
+		for i in clip.get_track_count():
+			var b:String=clip.track_get_path(i).get_concatenated_subnames()
+			if not bone.has(b): continue
+			if clip.track_get_type(i)==Animation.TYPE_ROTATION_3D: list.append(PackedInt32Array([bone[b],i]))
+			elif b=="pelvis" and clip.track_get_type(i)==Animation.TYPE_POSITION_3D: hip=i
+		tracks[name]={"list":list,"hip":hip,"length":clip.length,"clip":clip}
+	# When does each punch reach furthest? Its swing is timed around that.
+	for name in ["jab","cross"]:
+		var best:=-INF
+		var length:float=tracks[name].length
+		for k in 40:
+			var at:=length*k/40.
+			_read(name,at,pose,false)
+			_write()
+			var z:=maxf(skel.get_bone_global_pose(bone.hand_l).origin.z,skel.get_bone_global_pose(bone.hand_r).origin.z)
+			if z>best+.002:
+				best=z
+				strikes[name]=at
+				strikes[name+"_hand"]="hand_l" if skel.get_bone_global_pose(bone.hand_l).origin.z>skel.get_bone_global_pose(bone.hand_r).origin.z else "hand_r"
+	pose=rest.duplicate()
+
+func _read(name:String,at:float,into:Array[Quaternion],upper_only:bool,weight:=1.) -> void:
+	var info:Dictionary=tracks[name]
+	var clip:Animation=info.clip
+	for pair:PackedInt32Array in info.list:
+		var b:=pair[0]
+		if upper_only and is_upper[b]==0: continue
+		var q:=clip.rotation_track_interpolate(pair[1],at)
+		into[b]=q if weight>=.999 else into[b].slerp(q,weight)
+	if not upper_only and info.hip>=0:
+		var p:=clip.position_track_interpolate(info.hip,at)
+		pelvis=p if weight>=.999 else pelvis.lerp(p,weight)
+
+func _write() -> void:
+	for i in pose.size(): skel.set_bone_pose_rotation(i,pose[i])
+	skel.set_bone_pose_position(bone.pelvis,pelvis)
+
+# --- joints for the rules ---------------------------------------------------------------------
+
+func point(name:String) -> Vector3:
+	var b:int=bone[POINTS.get(name,name)]
+	var at:=skel.global_transform*skel.get_bone_global_pose(b).origin
+	if name=="head": at+=skel.global_transform.basis*(skel.get_bone_global_pose(b).basis.y*.12)
+	return at
+
+# Route from a foot (0) over the knee (.22) and hip (.45), up the trunk to the crown (1).
+# phi 0 is the back, +-PI the front, positive toward the giant's right.
+const ROUTE := [[0.,.060],[.05,.040],[.22,.050],[.44,.068],[.52,.100],[.68,.115],[.80,.110],[.86,.052],[.93,.066],[1.,.045]]
+
+func climb_radius(s:float) -> float:
+	for i in ROUTE.size()-1:
+		if s<=ROUTE[i+1][0]:
+			return lerpf(ROUTE[i][1],ROUTE[i+1][1],inverse_lerp(ROUTE[i][0],ROUTE[i+1][0],s))*who_h
+	return .045*who_h
+
+func _spine_at(leg:float,s:float) -> Vector3:
+	var side:="_r" if leg>0. else "_l"
+	var stops:=[[0.,point("foot"+side)],[.22,point("knee"+side)],[.44,point("hip"+side)],[.52,point("hips")],[.68,point("spine_02")],[.80,point("chest").lerp(point("neck"),.7)],[.87,point("neck")],[1.,point("head")+(point("head")-point("neck")).normalized()*.035*who_h]]
+	for i in stops.size()-1:
+		if s<=stops[i+1][0]: return stops[i][1].lerp(stops[i+1][1],inverse_lerp(stops[i][0],stops[i+1][0],s))
+	return stops[-1][1]
+
+func climb_point(leg:float,s:float,phi:float) -> Dictionary:
+	var core:=_spine_at(leg,s)
+	var up:=(_spine_at(leg,minf(1.,s+.05))-_spine_at(leg,maxf(0.,s-.05))).normalized()
+	var b:=skel.global_transform.basis.orthonormalized()
+	if s>.47: b=(skel.global_transform.basis*skel.get_bone_global_pose(bone.spine_02).basis*skel.get_bone_global_rest(bone.spine_02).basis.inverse()).orthonormalized()
+	var right:=-b.x
+	var back:=-b.z
+	var normal:=(back*cos(phi)+right*sin(phi))
+	normal=(normal-up*normal.dot(up)).normalized()
+	var r:=climb_radius(s)
+	# The trunk is wider than deep.
+	if s>.45 and s<.86: r*=lerpf(.80,1.25,absf(sin(phi)))
+	return {"pos":core+normal*r,"normal":normal,"up":up}
+
+func closest_climb(from:Vector3,s:float) -> Dictionary:
+	var best:={"leg":1.,"phi":0.}
+	var gap:=INF
+	for leg in ([-1.,1.] if s<.47 else [1.]):
+		for k in 12:
+			var phi:=TAU*k/12.-PI
+			var d:float=climb_point(leg,s,phi).pos.distance_to(from)
+			if d<gap:
+				gap=d
+				best={"leg":leg,"phi":phi}
+	return best
+
+# --- choosing the pose --------------------------------------------------------------------------
+
+func _base(name:String,key:String,at:float,blend:float) -> void:
+	if key!=pose_key:
+		from_pose=pose.duplicate()
+		from_pelvis=pelvis
+		mix_left=blend
+		mix_time=maxf(blend,.001)
+		pose_key=key
+	var info:Dictionary=tracks[name]
+	_read(name,fposmod(at,info.length),pose,false)
+
+func sync(f,dt:float) -> void:
+	who_h=f.h
+	clock+=dt
+	var own:float=dt*f.tempo if f.freeze<=0. else 0.
+	loop_time+=own
+	var size:float=f.h/MODEL_HEIGHT
+	mix_left=maxf(0.,mix_left-dt)
+	var moving:float=f.pace()
+	# Clip layer ----------------------------------------------------------------------
+	var gait_clip:="idle"
+	if f.state in ["move","punch","push","grab","hold","teeter","hurt","cast","eat","win","lock","brace","shake","pluck","slam","stomp"]:
+		if moving>1.75: gait_clip="sprint"
+		elif moving>.85: gait_clip="jog"
+		elif moving>.12: gait_clip="walk"
+	if (f.state=="brace" or f.state=="lock" or f.state=="push" and moving<.9): gait_clip="crouch_walk" if moving>.1 else "crouch"
+	if STRIDE.has(gait_clip):
+		var sign_:=-1. if f.vel.dot(f.facing)<0. else 1.
+		var before:=gait
+		gait+=sign_*moving*own/STRIDE[gait_clip]
+		if floorf(gait*2.)!=floorf(before*2.) and f.grounded():
+			f.arena.note("step",f,clampf(moving,.4,2.),f.position)
+	match f.state:
+		"climb":
+			_base("jump","climb",.2,.15)
+		"held","thrown","fall":
+			_base("jump","flail",loop_time*2.6,.12)
+		"down","ko":
+			_base("death","lying",tracks.death.length*.98,.2)
+			for i in pose.size(): if i!=bone.pelvis and is_upper[i]==0 or true: pass
+			pose=_lying_pose()
+		"rise":
+			_base("crouch","rise",loop_time,.3)
+		"dive":
+			_base("jump","dive",.3,.08)
+		"slide":
+			_base("sit","slide",.2,.08)
+		"win":
+			_base("dance","win",loop_time,.3)
+		_:
+			var at:=loop_time
+			if STRIDE.has(gait_clip): at=fposmod(gait,1.)*float(tracks[gait_clip].length)
+			_base(gait_clip,gait_clip,at,.16)
+	# Fists up while an enemy is near and nothing else is going on.
+	if f.state in ["move","brace","hurt"] and moving<1.75:
+		_read("fists" if f.state=="brace" else "jab",0. if f.state!="brace" else loop_time,pose,true,.65)
+	if f.state=="punch":
+		var clip:="jab" if f.move_name=="jab" else "cross"
+		var d:Dictionary=f.data()
+		var peak:float=strikes[clip]
+		var at:float=remap(f.t,0.,d.hit+.03,peak*.35,peak) if f.t<d.hit+.03 else remap(f.t,d.hit+.03,d.end,peak,minf(peak*1.9,tracks[clip].length))
+		_read(clip,at,pose,true,smoothstep(0.,.05,f.t))
+	elif f.state=="hurt": _read("hit_chest",minf(f.t*.8,.3),pose,true,.8*(1.-smoothstep(.2,.5,f.t)))
+	elif f.state=="eat": _read("interact",.5+f.t,pose,true,.6)
+	if mix_left>0.:
+		var w:=1.-smoothstep(0.,1.,mix_left/mix_time)
+		for i in pose.size(): pose[i]=from_pose[i].slerp(pose[i],w)
+		pelvis=from_pelvis.lerp(pelvis,w)
+	_write()
+	_bulk(f)
+	_place(f,size,own)
+	_bend(f)
+	_hands(f,size)
+	_look(f,dt)
+
+func _lying_pose() -> Array[Quaternion]:
+	# Arms and legs thrown out a little from the standing rest.
+	var out:=rest.duplicate()
+	out[bone.upperarm_l]=rest[bone.upperarm_l]*Quaternion(Vector3.RIGHT,.5)
+	out[bone.upperarm_r]=rest[bone.upperarm_r]*Quaternion(Vector3.RIGHT,.4)
+	out[bone.lowerarm_l]=rest[bone.lowerarm_l]*Quaternion(Vector3.RIGHT,.4)
+	out[bone.calf_l]=rest[bone.calf_l]*Quaternion(Vector3.RIGHT,.35)
+	pelvis=pelvis_rest
+	return out
+
+# Upper and lower weight show in the silhouette.
+func _bulk(f) -> void:
+	var top:float=1.+(f.upper_share-.5)*.75
+	var legs:float=1.-(f.upper_share-.5)*.85
+	skel.set_bone_pose_scale(bone.spine_02,Vector3(top,1.,top))
+	skel.set_bone_pose_scale(bone.neck_01,Vector3(1./top,1.,1./top))
+	for s in ["_l","_r"]:
+		skel.set_bone_pose_scale(bone["thigh"+s],Vector3(legs,1.,legs))
+		skel.set_bone_pose_scale(bone["foot"+s],Vector3.ONE*lerpf(1.,1./legs,.5))
+
+# Where the whole body stands, leans, lies, hangs or flies.
+func _place(f,size:float,own:float) -> void:
+	var goal:float=atan2(f.facing.x,f.facing.y)
+	yaw=goal if not ready_pose or f.state in ["hold","punch","dive","slide","held","thrown","climb"] else lerp_angle(yaw,goal,1.-exp(-22.*own)) if own>0. else yaw
+	ready_pose=true
+	var turn:=Basis(Vector3.UP,yaw)
+	var at:Vector3=f.position
+	var b:=turn
+	if f.state=="climb" and f.climb_on!=null:
+		var spot:Dictionary=f.climb_spot()
+		var back:Vector3=spot.normal
+		var up:Vector3=(spot.up*.85+Vector3.UP*.15).normalized()
+		up=(up-back*up.dot(back)).normalized()
+		b=Basis(up.cross(-back),up,-back)
+		at=spot.pos+back*.085*f.h-up*.52*f.h
+		if f.climb_on.state=="shake": at+=Vector3(sin(clock*31.),cos(clock*27.),sin(clock*23.))*.05*f.h
+		var hop:=smoothstep(0.,.22,f.t) if f.move_name=="" and f.climb_phase==0. else 1.
+		var goal_xf:=Transform3D(b,at)
+		if hop<1.:
+			var start:Transform3D=f.climb_from
+			goal_xf=Transform3D(Basis(start.basis.orthonormalized().get_rotation_quaternion().slerp(b.get_rotation_quaternion(),hop)),start.origin.lerp(at,hop)+Vector3.UP*sin(hop*PI)*.25*f.h)
+		global_transform=Transform3D(goal_xf.basis.scaled(Vector3.ONE*size),goal_xf.origin)
+		return
+	if f.state=="held" and f.holder!=null:
+		var by=f.holder
+		if by.spin>0.:
+			# Swung by the feet: the body points away from the spinner.
+			var out:=Vector3(by.facing.x,.0,by.facing.y)
+			var k:=smoothstep(0.,.35,by.spin)
+			var flat:=Basis(out.cross(Vector3.UP).normalized(),out,Vector3.UP)
+			b=Basis(turn.get_rotation_quaternion().slerp(flat.get_rotation_quaternion(),k))
+	elif f.state=="thrown":
+		var out:Vector3=Vector3(f.fall_dir.x,0,f.fall_dir.y)
+		var roll:=Basis(out.cross(Vector3.UP).normalized(),-f.t*5.5)
+		b=roll*Basis(Vector3.UP.cross(out),1.35)*turn
+		at+=Vector3.UP*.35*f.h
+		at-=b.y*.5*f.h
+	else:
+		var amount:float=f.lying_amount()
+		if amount>0.:
+			var axis:=Vector3(f.fall_dir.y,0,-f.fall_dir.x)
+			b=Basis(axis,amount*PI*.5)*turn
+			at+=Vector3.UP*.075*f.h*sin(amount*PI*.5)
+		elif f.state=="dive":
+			var k:=smoothstep(.02,.16,f.t)
+			var axis:=turn.x
+			b=Basis(axis,1.22*k)*turn
+			at+=Vector3.UP*.12*f.h*k-Vector3(f.facing.x,0,f.facing.y)*.25*f.h*k
+		elif f.state=="slide":
+			var k:=smoothstep(0.,.09,f.t)*(1.-smoothstep(.55,.66,f.t))
+			b=Basis(turn.x,-.95*k)*turn
+			at+=Vector3(f.facing.x,0,f.facing.y)*.35*f.h*k+Vector3.DOWN*.12*f.h*k
+		else:
+			var m:float=f.tilt.length()
+			if m>.005:
+				# Pivot on the edge of the foot the body tips over.
+				var d:Vector2=f.tilt/m
+				var axis:=Vector3(d.y,0,-d.x)
+				b=Basis(axis,minf(m,1.1)*.63)*turn
+				at+=Vector3(d.x,0,d.y)*.03*f.h*m
+			var run:=clampf(f.pace()/2.2,0.,1.)*(.16 if f.vel.dot(f.facing)>0. else -.08)
+			if run!=0.: b=Basis(b.x,run)*b
+	global_transform=Transform3D(b.scaled(Vector3.ONE*size),at)
+
+func _twist(name:String,axis_world:Vector3,angle:float) -> void:
+	if absf(angle)<.001: return
+	var b:int=bone[name]
+	var g:=skel.get_bone_global_pose(b)
+	var axis:=(skel.global_transform.basis.orthonormalized().inverse()*axis_world).normalized()
+	g.basis=Basis(axis,angle)*g.basis
+	_turn(b,g.basis)
+
+# Spine and head follow the aim and the blows.
+func _bend(f) -> void:
+	var up:=global_transform.basis.y.normalized()
+	var side:=global_transform.basis.x.normalized()
+	if f.state in ["move","brace","cast"]:
+		var turn:float=clampf(-f.facing.angle_to(f.look),-1.1,1.1)
+		_twist("spine_01",up,turn*.4)
+		_twist("spine_03",up,turn*.4)
+		_twist("Head",up,turn*.25)
+	if f.state=="punch" and f.move_name=="hook":
+		var k:=smoothstep(0.,.14,f.t)-1.9*smoothstep(.14,.27,f.t)+.9*smoothstep(.34,.58,f.t)
+		_twist("spine_01",up,-k*.75)
+	if f.state=="slam":
+		var k:=-.45*smoothstep(0.,.28,f.t)+1.35*smoothstep(.30,.44,f.t)-.9*smoothstep(.55,.86,f.t)
+		_twist("spine_01",side,k*.6)
+		_twist("spine_03",side,k*.4)
+	if f.state=="hold" and f.move_name=="headbutt":
+		var k:=-.5*smoothstep(0.,.08,f.t)+1.5*smoothstep(.08,.15,f.t)-1.*smoothstep(.2,.46,f.t)
+		_twist("spine_02",side,k*.55)
+		_twist("neck_01",side,k*.5)
+	if f.state=="push": _twist("spine_01",side,.28)
+	if f.state=="hold" and f.spin>0.: _twist("spine_01",side,-.35*smoothstep(0.,.6,f.spin))
+	if f.state=="cast":
+		match f.move_name:
+			"inhale": _twist("spine_02",side,-.30*smoothstep(0.,.2,f.t))
+			"roar":
+				_twist("spine_02",side,-.35*smoothstep(0.,.2,f.t)+.6*smoothstep(.2,.3,f.t))
+	if f.state=="shake":
+		var k:float=sin(f.t*26.)*.55*(1.-smoothstep(.8,1.,f.t))
+		_twist("spine_01",up,k)
+		_twist("spine_03",up,k)
+	if f.state=="climb" and f.move_name=="bite": _twist("neck_01",side,.7*sin(minf(f.t/.5,1.)*PI))
+	if f.dizzy>0.: _twist("neck_01",Vector3(sin(clock*7.),0,cos(clock*7.)),.35*minf(1.,f.dizzy))
+
+# Two-bone reach toward a world point.
+func _reach(upper:String,lower:String,tip:String,target:Vector3,pole:Vector3,weight:float) -> void:
+	if weight<=.01: return
+	var inv:=skel.global_transform.affine_inverse()
+	var goal:=inv*target
+	var hint:=(inv.basis*pole).normalized()
+	var a:=skel.get_bone_global_pose(bone[upper])
+	var b:=skel.get_bone_global_pose(bone[lower])
+	var c:=skel.get_bone_global_pose(bone[tip])
+	goal=c.origin.lerp(goal,weight)
+	var l1:=a.origin.distance_to(b.origin)
+	var l2:=b.origin.distance_to(c.origin)
+	var line:=goal-a.origin
+	var d:=clampf(line.length(),absf(l1-l2)+.01,(l1+l2)*.995)
+	var dir:=line.normalized()
+	var k:=(l1*l1-l2*l2+d*d)/(2.*d)
+	var out:=(hint-dir*hint.dot(dir)).normalized()
+	var elbow:=a.origin+dir*k+out*sqrt(maxf(0.,l1*l1-k*k))
+	var q1:=Quaternion((b.origin-a.origin).normalized(),(elbow-a.origin).normalized())
+	a.basis=Basis(q1)*a.basis
+	_turn(bone[upper],a.basis)
+	b=skel.get_bone_global_pose(bone[lower])
+	c=skel.get_bone_global_pose(bone[tip])
+	var q2:=Quaternion((c.origin-b.origin).normalized(),(a.origin+dir*d-b.origin).normalized())
+	b.basis=Basis(q2)*b.basis
+	_turn(bone[lower],b.basis)
+
+func _arm(side:String,target:Vector3,weight:float,pole:=Vector3.ZERO) -> void:
+	var out:=global_transform.basis.x.normalized()*(1. if side=="_l" else -1.)
+	_reach("upperarm"+side,"lowerarm"+side,"hand"+side,target,pole if pole!=Vector3.ZERO else (out*.7-global_transform.basis.y.normalized()),weight)
+
+func _leg(side:String,target:Vector3,weight:float,pole:=Vector3.ZERO) -> void:
+	_reach("thigh"+side,"calf"+side,"foot"+side,target,pole if pole!=Vector3.ZERO else global_transform.basis.z.normalized(),weight)
+
+func _local(f,right:float,up:float,ahead:float) -> Vector3:
+	# Body-relative point in heights; right is the giant's right hand side.
+	var b:=global_transform.basis.orthonormalized()
+	return global_position+(-b.x*right+b.y*up+b.z*ahead)*f.h
+
+func _hands(f,_size:float) -> void:
+	var t:float=f.t
+	match f.state:
+		"push":
+			var k:=smoothstep(.0,.05,t)
+			var out:=lerpf(.12,.42,smoothstep(.04,.13,t))-.03*absf(sin(t*9.))
+			for s in [["_l",-.10],["_r",.10]]: _arm(s[0],_local(f,s[1],.74,out),k)
+		"lock":
+			var foe=f.lock_with
+			for s in [["_l",-.15],["_r",.15]]: _arm(s[0],_local(f,s[1],.80+.02*sin(clock*17.),.30),1.)
+			if foe!=null: _twist("spine_01",global_transform.basis.x.normalized(),.25)
+		"brace":
+			for s in [["_l",-.09],["_r",.07]]: _arm(s[0],_local(f,s[1],.74,.19),.85)
+		"grab":
+			var k:=smoothstep(0.,.10,t)*(1.-smoothstep(.36,.58,t))
+			var wide:=lerpf(.24,.08,smoothstep(.10,.30,t))
+			for s in [["_l",-wide],["_r",wide]]: _arm(s[0],_local(f,s[1],.70,.40),k)
+		"hold": _carry_hands(f)
+		"held":
+			if f.holder!=null and f.holder.spin<=0. and not f.holder.light_load():
+				for s in [["_l",-.12],["_r",.12]]: _arm(s[0],_local(f,s[1]+.03*sin(clock*13.),.74,.20),.7)
+		"dive":
+			for s in [["_l",-.09],["_r",.09]]: _arm(s[0],_local(f,s[1],1.12,.10),smoothstep(0.,.12,t))
+		"slide":
+			_leg("_r",_local(f,.05,.02,.16),1.)
+			_arm("_l",_local(f,-.30,.45,-.20),.8)
+		"stomp":
+			var ground_goal:Vector3=f.stomp_at
+			var lift_t:=.24
+			if f.pinning!=null:
+				var prey=f.pinning
+				ground_goal=prey.position+Vector3(prey.fall_dir.x,0,prey.fall_dir.y)*.55*prey.h+Vector3.UP*.13*prey.h
+			else: lift_t=.46
+			var up_k:=smoothstep(0.,lift_t*.55,t)*(1.-smoothstep(lift_t*.72,lift_t,t))
+			var hold_k:=1. if f.pinning!=null and f.spent else 1.-smoothstep(lift_t+.1,lift_t+.3,t)
+			var foot:Vector3=ground_goal+Vector3.UP*(.05+.42*up_k)*f.h
+			_leg("_r",foot,smoothstep(0.,.08,t)*hold_k)
+			for s in [["_l",-.30],["_r",.28]]: _arm(s[0],_local(f,s[1],.62+.1*up_k,.05),.6)
+		"slam":
+			var k:=smoothstep(0.,.10,t)*(1.-smoothstep(.62,.86,t))
+			var high:=lerpf(lerpf(.6,1.22,smoothstep(0.,.26,t)),.20,smoothstep(.30,.44,t))
+			var ahead:=lerpf(.05,.34,smoothstep(.28,.44,t))
+			for s in [["_l",-.05],["_r",.05]]: _arm(s[0],_local(f,s[1],high,ahead),k)
+		"teeter":
+			# Windmilling arms.
+			var w:=smoothstep(0.,.12,t)
+			for s in [["_l",-1.],["_r",1.]]:
+				var a:float=clock*11.*f.tempo+(0. if s[1]<0. else PI*.8)
+				_arm(s[0],_local(f,s[1]*(.22+.10*cos(a)),.86+.16*sin(a),.14*cos(a)),w)
+		"fall":
+			for s in [["_l",-1.],["_r",1.]]: _arm(s[0],_local(f,s[1]*.34,.95+.06*sin(clock*15.),.12),.8)
+		"cast":
+			if f.move_name=="roar":
+				var k:=smoothstep(.15,.3,t)*(1.-smoothstep(.55,.75,t))
+				for s in [["_l",-.36],["_r",.36]]: _arm(s[0],_local(f,s[1],.62,.05),k)
+			elif f.move_name=="harden":
+				for s in [["_l",.05],["_r",-.05]]: _arm(s[0],_local(f,s[1],.72,.17),smoothstep(0.,.15,t))
+		"pluck":
+			var k:=smoothstep(.05,.55,t)*(1.-smoothstep(.65,.85,t))
+			var side:="_l" if global_transform.basis.x.dot(f.pluck_from-global_position)>0. else "_r"
+			_arm(side,f.pluck_from,k)
+		"climb": _climb_limbs(f)
+
+func _carry_hands(f) -> void:
+	var load_=f.carry
+	if load_==null or not is_instance_valid(load_): return
+	if f.spin>0.:
+		var out:=Vector3(f.facing.x,0,f.facing.y)
+		var mid:Vector3=f.position+out*.33*f.h+Vector3.UP*.56*f.h
+		for s in [["_l",-.05],["_r",.05]]: _arm(s[0],mid-global_transform.basis.x.normalized()*s[1]*f.h,1.)
+	elif load_.has_method("become_held") and load_ is not Node3D: pass
+	elif f.light_load():
+		if "food" in load_:
+			for s in [["_l",-.09],["_r",.09]]: _arm(s[0],_local(f,s[1],.64,.24),1.)
+		else: _arm("_r",_local(f,.10,.78,.34),1.)
+	else:
+		if "food" in load_:
+			for s in [["_l",-.14],["_r",.14]]: _arm(s[0],_local(f,s[1],1.02,.10),1.)
+		else:
+			for s in [["_l",-.11],["_r",.11]]: _arm(s[0],_local(f,s[1],.78,.27),1.)
+
+func _climb_limbs(f) -> void:
+	if f.climb_on==null: return
+	var big=f.climb_on
+	var step:float=f.climb_phase
+	var ring:float=big.rig.climb_radius(f.climb_s)
+	var spread:=minf(1.1,.13*f.h/maxf(ring,.01))
+	var per:float=f.h/(big.h*1.02)
+	for i in 2:
+		var side:="_l" if i==0 else "_r"
+		var s:=-1. if i==0 else 1.
+		var swing:=sin(step*PI+(0. if i==0 else PI))
+		var high:float=f.climb_s+(.27+.09*swing)*per
+		var grab_:Dictionary=big.rig.climb_point(f.climb_leg,clampf(high,.0,1.),f.climb_phi+s*spread)
+		var goal:Vector3=grab_.pos
+		if i==1 and f.move_name=="hack":
+			var k:=1.-smoothstep(.0,.13,f.t)+smoothstep(.16,.27,f.t)*.4
+			goal+=grab_.normal*.38*f.h*k+Vector3.UP*.1*f.h*k
+		if f.climb_pull!=Vector2.ZERO: goal+=Vector3(f.climb_pull.x,0,f.climb_pull.y)*.04*f.h*sin(clock*12.)
+		_arm(side,goal,1.,grab_.normal*.6-global_transform.basis.y+global_transform.basis.x*-s)
+		var low:float=f.climb_s-(.23-.07*swing)*per
+		var toe:Dictionary=big.rig.climb_point(f.climb_leg,clampf(low,.0,1.),f.climb_phi+s*spread*.8)
+		var foot:Vector3=toe.pos+toe.normal*.03*f.h
+		if low<0.: foot+=big.rig.climb_point(f.climb_leg,0.,0.).up*low*big.h
+		_leg(side,foot,1.,toe.normal+global_transform.basis.x*-s*.8)
+
+# --- surface: hit flash, stone skin, fading when it blocks the view --------------------------------
+
+func _look(f,_dt:float) -> void:
+	for m in mats:
+		m.set_shader_parameter("flash",f.flash)
+		m.set_shader_parameter("stone",smoothstep(0.,.3,f.harden))
+		m.set_shader_parameter("fade",fade)
+	beam.visible=f.beam_on
+	if f.beam_on:
+		var from:Vector3=point("head")+Vector3(f.facing.x,0,f.facing.y)*.06*f.h
+		var line:Vector3=f.beam_end-from
+		if line.length()>.01:
+			var y:=line.normalized()
+			var x:=y.cross(Vector3.UP).normalized()
+			var r:float=.018*f.h*(1.+.25*sin(clock*60.))
+			beam.global_transform=Transform3D(Basis(x*r,line,x.cross(y)*r),from+line*.5)
+
+# Rotation only: writing whole matrices back would pile up the bulk scaling.
+func _turn(b:int,goal:Basis) -> void:
+	var above:=skel.get_bone_global_pose(skel.get_bone_parent(b)).basis.orthonormalized()
+	skel.set_bone_pose_rotation(b,(above.inverse()*goal.orthonormalized()).get_rotation_quaternion().normalized())
