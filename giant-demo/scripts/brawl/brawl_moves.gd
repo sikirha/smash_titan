@@ -19,6 +19,13 @@ const TABLE := {
 	"body":     {"power":5.2,"knock":1.7,"damage":12.,"stun":.4,"limb":"all","at":.6,"breaks":true},
 	"rock":     {"power":3.6,"knock":1.1,"damage":9.,"stun":.35,"limb":"all","at":.75},
 	"crush":    {"power":5.0,"knock":.9,"damage":13.,"stun":.4,"limb":"all","at":.5,"breaks":true},
+	# --- animals
+	"nip":      {"hit":.17,"until":.27,"end":.50,"reach":.50,"power":1.05,"knock":.40,"damage":4.,"stun":.18,"limb":"upper","at":.45},
+	"bite":     {"hit":.32,"until":.44,"end":.86,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55},
+	"chomp":    {"hit":.42,"until":.54,"end":1.05,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55},
+	"charge":   {"hit":.0,"until":1.15,"end":1.4,"reach":.26,"power":4.9,"knock":2.0,"damage":11.,"stun":.4,"limb":"all","at":.45,"blockable":true},
+	"pounce":   {"hit":.06,"until":.70,"end":.90,"reach":.24,"power":4.6,"knock":1.4,"damage":10.,"stun":.4,"limb":"all","at":.70,"blockable":true},
+	"tail":     {"hit":.50,"until":.70,"end":1.10,"reach":1.15,"power":3.6,"knock":1.5,"damage":9.,"stun":.35,"limb":"lower","at":.18,"behind":true,"arc":1.75,"hop":true},
 	"trample":  {"power":2.2,"knock":1.2,"damage":3.,"stun":.2,"limb":"lower","at":.3},
 }
 

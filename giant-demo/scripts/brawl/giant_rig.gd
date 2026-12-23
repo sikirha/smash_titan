@@ -513,7 +513,7 @@ func _hands(f,_size:float) -> void:
 			var lift_t:=.24
 			if f.pinning!=null:
 				var prey=f.pinning
-				ground_goal=prey.position+Vector3(prey.fall_dir.x,0,prey.fall_dir.y)*.55*prey.h+Vector3.UP*.13*prey.h
+				ground_goal=Vector3(prey.lying_spot().x,prey.position.y,prey.lying_spot().y)+Vector3.UP*.13*prey.h
 			else: lift_t=.46
 			var up_k:=smoothstep(0.,lift_t*.55,t)*(1.-smoothstep(lift_t*.72,lift_t,t))
 			var hold_k:=1. if f.pinning!=null and f.spent else 1.-smoothstep(lift_t+.1,lift_t+.3,t)

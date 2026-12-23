@@ -27,12 +27,17 @@ var title := "거인"
 # --- size and weight
 var ref_height := 8.            # the height that plays at normal speed in this world
 var mass := 100.                # 100 = ref_height tall
+var law := []                   # [height, mass, power] for worlds with their own size law
 var h := 8.
 var tempo := 1.
 var upper_share := .5           # share of the weight above the hips
 var hp := 100.
 var max_hp := 100.
 var skills := ["inhale","laser"]
+var growth_rate := 1.
+var arm := 1.                   # reach bought in the growth tree
+var nimble := 1.                # shorter time on the ground
+var frail := 1.                 # how much more a stomp hurts this body
 
 # --- motion
 var vel := Vector2.ZERO
@@ -111,13 +116,19 @@ func setup(new_mass:float,world_ref:float) -> void:
 	_retime()
 
 func height_for(m:float) -> float:
+	if not law.is_empty(): return law[0]*pow(maxf(m,.0001)/law[1],law[2])
 	return ref_height*pow(maxf(m,.001)/100.,1./3.)
 
 func _retime() -> void:
 	tempo=clampf(pow(ref_height/h,.40),.42,1.7)
 
+# Changing worlds or outgrowing one: what counts as normal speed moves along.
+func set_reference(height:float) -> void:
+	ref_height=height
+	_retime()
+
 func grow(share:float) -> void:
-	mass*=1.+share
+	mass*=1.+share*growth_rate
 
 # --- small helpers -------------------------------------------------------------
 
@@ -129,6 +140,23 @@ func radius() -> float:
 
 func pace() -> float:
 	return vel.length()/(h*tempo)
+
+# --- the space it takes up; long animals answer these their own way
+
+func core(_from:Vector2) -> Vector2:
+	return at()
+
+func feet() -> Array:
+	return ["foot_l","foot_r"]
+
+func lying_line() -> Array:
+	return [at(),at()+fall_dir*h*.95]
+
+func lying_spot() -> Vector2:
+	return at()+fall_dir*.45*h
+
+func head_ground() -> Vector2:
+	return at()+fall_dir*.88*h
 
 func dir3(d:Vector2) -> Vector3:
 	return Vector3(d.x,0,d.y)
@@ -234,7 +262,12 @@ func tick(dt:float) -> void:
 		"eat": _eat(dt,own)
 		"ko": vel=vel.move_toward(Vector2.ZERO,2.*h*own)
 		"win": vel=vel.move_toward(Vector2.ZERO,6.*h*own)
+		_: _own_state(dt,own)
 	_integrate(dt,own)
+
+# States that only some kinds of fighter have.
+func _own_state(_dt:float,_own:float) -> void:
+	pass
 
 func _integrate(dt:float,own:float) -> void:
 	if state in ["held","climb"]: return
@@ -378,12 +411,12 @@ func _down(_dt:float,own:float) -> void:
 		top.stun=.4
 		say("밀쳐냈다!","good")
 		down_left=0.
-	down_left-=own+(.09 if shook else 0.)
+	down_left-=own/nimble+(.09 if shook else 0.)
 	if down_left<=0.: enter("rise")
 
 func _rise(_dt:float,_own:float) -> void:
 	vel=Vector2.ZERO
-	if t>=rise_time():
+	if t>=rise_time()*nimble:
 		fresh=.45
 		enter("move")
 
@@ -587,7 +620,7 @@ func _stomp(_dt:float,own:float) -> void:
 		_unpin()
 		enter("move")
 		return
-	var gap:Vector2=prey.at()+prey.fall_dir*.45*prey.h-at()
+	var gap:Vector2=prey.lying_spot()-at()
 	if t<d.hit and gap.length()>.22*h: vel=gap.normalized()*1.8*h*tempo
 	if t>=d.hit and not spent:
 		spent=true
@@ -820,6 +853,12 @@ func place_in_hands() -> void:
 	var by=holder
 	if by==null: return
 	var fwd:Vector3=dir3(by.facing)
+	if by.has_method("jaw_spot"):
+		# Dangling from an animal's jaws, not held in hands.
+		position=by.jaw_spot()-Vector3.UP*.52*h
+		facing=by.facing.orthogonal()
+		look=facing
+		return
 	if by.light_load():
 		position=by.rig.point("hand_r")-Vector3.UP*h*.55 if by.rig!=null else by.position+fwd*.5*by.h+Vector3.UP*.6*by.h
 		if by.spin>0.: position=by.position+fwd*(.55*by.h)+Vector3.UP*.62*by.h

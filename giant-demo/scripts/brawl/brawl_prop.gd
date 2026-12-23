@@ -14,6 +14,8 @@ var charge := 0.
 var resting := true
 var gone := false
 var strength := 3
+var unit := 1.                  # length of the world this lies in; 1 suits an 8 m giant
+var heft := 100.                # weight of the arm it was made for
 
 func become_held(by) -> void:
 	held_by=by
@@ -34,23 +36,33 @@ func kick(planar:Vector2,up:float) -> void:
 	wake()
 	vel=Vector3(planar.x,up,planar.y)
 
+# A blow it answers in its own way (true) or by flying off (false).
+func hit_by(_who,_move:Dictionary) -> bool:
+	return false
+
+func feed(who) -> void:
+	gone=true
+	hide()
+	who.hp=minf(who.max_hp,who.hp+food)
+	who.grow(food*.004)
+
 func wake() -> void:
 	resting=false
 
 func tick(dt:float) -> void:
 	if held_by!=null or resting: return
-	vel.y-=30.*dt
+	vel.y-=30.*unit*dt
 	position+=vel*dt
-	rotate(Vector3(vel.z,0,-vel.x).normalized() if vel.length()>.2 else Vector3.RIGHT,vel.length()/maxf(r,.1)*dt*.7)
+	rotate(Vector3(vel.z,0,-vel.x).normalized() if vel.length()>.2*unit else Vector3.RIGHT,vel.length()/maxf(r,.1)*dt*.7)
 	var floor_:float=arena.ground(position)+r
 	if thrower!=null: _hits()
 	if position.y<=floor_:
 		position.y=floor_
-		if vel.y<-4.: arena.note("knock",self,clampf(mass/20.,.2,1.),position)
+		if vel.y<-4.*unit: arena.note("knock",self,clampf(mass/heft*5.,.2,1.),position)
 		vel.y=absf(vel.y)*.28
-		var flat:=Vector2(vel.x,vel.z).move_toward(Vector2.ZERO,14.*dt+Vector2(vel.x,vel.z).length()*.12)
+		var flat:=Vector2(vel.x,vel.z).move_toward(Vector2.ZERO,14.*unit*dt+Vector2(vel.x,vel.z).length()*.12)
 		vel=Vector3(flat.x,vel.y,flat.y)
-		if vel.length()<.8:
+		if vel.length()<.8*unit:
 			vel=Vector3.ZERO
 			resting=true
 			thrower=null
@@ -62,19 +74,19 @@ var tempo := 1.
 
 func _hits() -> void:
 	var flat:=Vector2(vel.x,vel.z)
-	if flat.length()<3.: return
+	if flat.length()<3.*unit: return
 	for f in arena.fighters:
 		if f==thrower or f.state in ["held","ko"] or f.climb_on!=null: continue
 		if Vector2(position.x,position.z).distance_to(f.at())>f.radius()+r: continue
 		if position.y>f.position.y+f.h*(.35 if f.lying() else 1.05): continue
 		var d:Dictionary=Moves.TABLE.rock
 		# The stone borrows the arm that threw it.
-		var scale_:=clampf(sqrt(mass/14.),.35,1.5)*lerpf(.7,1.35,charge)
+		var scale_:=clampf(sqrt(mass/heft/.14),.35,1.5)*lerpf(.7,1.35,charge)
 		arena.strike(thrower,f,d,flat.normalized(),scale_,clampf((position.y-f.position.y)/f.h,.05,1.))
-		vel=Vector3(-vel.x*.25,4.,-vel.z*.25)
+		vel=Vector3(-vel.x*.25,4.*unit,-vel.z*.25)
 		thrower=null
 		return
-	if arena.world!=null and arena.world.smash(position,r,.9*sqrt(mass/14.),flat.normalized(),thrower):
+	if arena.world!=null and arena.world.smash(position,r,.9*sqrt(mass/heft/.14),flat.normalized(),thrower):
 		vel*=.3
 		thrower=null
 
