@@ -53,6 +53,7 @@ func _ready() -> void:
 	world.arena=game
 	world.build()
 	camera=Cam.new()
+	camera.world=world
 	add_child(camera)
 	camera.current=true
 	sound=Sound.new()

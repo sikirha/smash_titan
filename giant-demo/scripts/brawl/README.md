@@ -7,9 +7,18 @@
 - `brawl_match.gd`: 거인 사이의 판정과 스킬. 수치는 `brawl_moves.gd`.
 - `dojo.gd`: 연습장 조립(모드, 카메라, HUD, 소리).
 
+## 타격 (2026-12-23)
+- 주먹·발차기·덮치기·태클은 `Moves.TABLE`의 `touch`에 적힌 팔다리가 상대 몸에 닿는 순간에 맞는다(`BrawlMatch._touches`). 때리는 쪽 rig에 `limb()`, 맞는 쪽 rig에 `shapes()`가 있을 때만이고, 없으면(공룡) 이전처럼 거리로 잰다.
+- 좌클릭 3연타: 왼손, 오른손, 크게 휘두르기. 빠른 클릭은 `clicks`에 쌓인다. 첫 클릭을 `PUSH_HOLD`(0.2초) 넘게 누르고 있으면 밀기.
+- F: 앞차기, 이어서 F는 다리 거는 돌려차기(허둥대는 상대는 바로 넘어짐). 누운 상대는 걷어차고, 2.2배 넘게 작은 적은 날려 보낸다. 잡은 채 F는 무릎차기(세지만 잡은 힘이 풀림). C: 내려찍기.
+- 맞으면 `take_blow(부위, 방향, 세기)`로 기록되고 `giant_rig._feel`이 용수철로 머리·가슴·배·다리를 꺾는다. 멈칫, 불꽃(`hit_spark.gd`), 화면 밀림, 소리는 `last_blow`의 세기를 따른다.
+- 발은 `giant_rig._feet`가 땅에 붙잡아 둔다. `STRIDE`는 걷기 클립에서 잰 값이다.
+- 쥬라기(F5)는 아직 F가 내려찍기이고 발차기가 없다(`jurassic.gd`의 `pad.keys`). 연습장 확인 뒤 맞출 것.
+- 동작 확인 사진: `tools/dojo_film.gd` (장면: combo kick sweep knee spin dive slide fall_back walk run).
+
 ## 다른 시대에 붙이기
 - 월드 노드: `ground(at)`, `limit(f)`, `collide(f, force)`, `smash(at, r, force, dir, who)`, `step(dt)`. 예: `dojo_world.gd`.
-- 몸(rig): `sync(f, dt)`, `point(name)`, `climb_point(leg, s, phi)`, `climb_radius(s)`, `closest_climb(at, s)`. 예: `giant_rig.gd`. 모델을 바꿔도 이 함수만 맞추면 규칙은 그대로다.
+- 몸(rig): (`shapes()`, `limb(name)`은 닿는 타격용, 없어도 됨) `sync(f, dt)`, `point(name)`, `climb_point(leg, s, phi)`, `climb_radius(s)`, `closest_climb(at, s)`. 예: `giant_rig.gd`. 모델을 바꿔도 이 함수만 맞추면 규칙은 그대로다.
 - `Brawler.setup(mass, ref_height)`의 `ref_height`는 그 시대에서 보통 속도로 움직이는 키(m).
 
 - 자체 크기 법칙이 있으면 `setup` 전에 `law=[키, 질량, 지수]`. 몸이 자라는 시대는 `set_reference()`로 기준 키를 따라 옮긴다.

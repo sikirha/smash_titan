@@ -37,12 +37,6 @@ func _initialize() -> void:
 	cam.size=me.h*1.75
 	cam.current=true
 	for i in 20: dojo.game.step(DT)
-	dojo.world.hide()
-	var floor_:=MeshInstance3D.new()
-	var plane:=PlaneMesh.new()
-	plane.size=Vector2(400,400)
-	floor_.mesh=plane
-	dojo.add_child(floor_)
 	var pics:=[]
 	var n:=0
 	while n*DT<time:
@@ -56,7 +50,9 @@ func _initialize() -> void:
 			await process_frame
 			await RenderingServer.frame_post_draw
 			var img:=root.get_texture().get_image()
+			# Without the empty strip below the ground.
 			img.convert(Image.FORMAT_RGB8)
+			img.crop(img.get_width(),int(img.get_height()*.86))
 			pics.append(img)
 			print("%d t=%.2f me=%s/%s foe=%s hp=%.0f" % [pics.size(),n*DT,me.state,me.move_name,foe.state,foe.hp])
 		n+=1

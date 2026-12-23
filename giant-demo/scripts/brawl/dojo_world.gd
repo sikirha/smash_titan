@@ -340,6 +340,21 @@ func dust(at:Vector3,size:float,color:=Color("#c9b48e")) -> void:
 func ground(_at:Vector3) -> float:
 	return 0.
 
+# How high the eye has to be to look over the houses between it and a fighter.
+func clear_eye(eye:Vector3,to:Vector3) -> float:
+	var need:=eye.y
+	for house in houses:
+		if house.down: continue
+		for i in 9:
+			var k:=i/10.
+			var p:=eye.lerp(to,k)
+			var local:Vector2=(Vector2(p.x,p.z)-house.at).rotated(house.yaw)
+			if absf(local.x)>house.half.x+1.2 or absf(local.y)>house.half.y+1.2: continue
+			# Height the line has here, against the ridge of the roof.
+			var top:float=house.h+.6
+			if p.y<top: need=maxf(need,(top-to.y*k)/(1.-k))
+	return minf(need,eye.y+26.)
+
 func limit(f) -> void:
 	var flat:=Vector2(f.position.x,f.position.z)
 	if flat.length()>LIMIT:

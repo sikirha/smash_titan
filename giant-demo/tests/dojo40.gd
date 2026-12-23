@@ -354,13 +354,14 @@ func extras() -> void:
 func clicks(button:String,times:Array,gap:=.55,time:=2.2) -> Array:
 	begin("equal",gap)
 	var landed:=[]
+	var next:=[0]
 	var hp:=[foe.hp]
 	run(time,func(t):
 		me.intent.aim=foe.position
-		var on:=times.any(func(x): return t>=x and t<x+.08)
-		var fresh_:=times.any(func(x): return t>=x and t<x+DT*.99)
-		if fresh_: me.intent.press(button)
-		elif not on: me.intent.release(button)
+		if next[0]<times.size() and t>times[next[0]]-.001:
+			me.intent.press(button)
+			next[0]+=1
+		elif next[0]>0 and t>times[next[0]-1]+.079: me.intent.release(button)
 		if foe.hp<hp[0]-.01:
 			landed.append(me.move_name)
 			hp[0]=foe.hp)

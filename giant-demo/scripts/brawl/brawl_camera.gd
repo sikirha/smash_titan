@@ -6,6 +6,7 @@ extends Camera3D
 
 var hero
 var rival
+var world                       # set where houses can stand in the way: clear_eye()
 var yaw := 0.                   # view direction on the ground, 0 = looking toward -z
 var eye := Vector3.ZERO
 var look := Vector3.ZERO
@@ -92,6 +93,7 @@ func follow(dt:float) -> void:
 		want_look=mid+Vector3.UP*.52*h
 	want_eye=want_look+(want_eye-want_look)*zoom
 	want_eye.y=maxf(want_eye.y,.25*h)
+	if world!=null and hero.state!="climb": want_eye.y=world.clear_eye(want_eye,at+Vector3.UP*.7*h)
 	if not started:
 		eye=want_eye
 		look=want_look
