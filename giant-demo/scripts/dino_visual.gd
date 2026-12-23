@@ -521,7 +521,7 @@ func sync(dt:float,f) -> void:
 	yaw.rotation.y=atan2(f.facing.x,f.facing.y)
 	scaled.scale=Vector3.ONE*sz
 	apply_carry_pose(f)
-	var breath:=sin(clock*2.0+float(get_instance_id()%7))*.018
+	var breath:=sin(clock*2.0+float(int(f.get_meta("hunt_index",0))%7))*.018
 	var facing:Vector2=f.facing
 	var right:=Vector2(facing.y,-facing.x)
 	var spinning:bool=state=="held" and is_instance_valid(f.link_owner) and f.link_owner.spin_active
@@ -752,6 +752,19 @@ func _pose_leg(i:int,phase:float,speed:float,down:float,f,drag:Vector2,buck_lift
 			desired.z=lerpf(foot_rest[i].z,desired.z,blend)
 	else: lifting_from_plant[i]=false
 	planted[i]=contact
+	_place_leg(i,desired,down)
+	ankles[i].rotate_x(-.23*sin(swing*PI)*stride_weight-.45*extended)
+
+# Contacts are solved after the pose: a body shoved in the same tick keeps the
+# feet it stands on where they are instead of dragging them along for a frame.
+func settle_feet() -> void:
+	if not gait_valid or not is_inside_tree(): return
+	for i in 2:
+		if not planted[i] or ankles[i].global_position.distance_squared_to(foot_rest[i])<.000001: continue
+		if ankles[i].global_position.distance_squared_to(foot_rest[i])<pow(.6*scaled.scale.x,2.): _place_leg(i,foot_rest[i],0.)
+
+func _place_leg(i:int,desired:Vector3,down:float) -> void:
+	var side:=-1.0 if i==0 else 1.0
 	var foot:=trunk.to_local(desired)
 	var hip:=Vector3(side*hip_spacing,.05,-.36)
 	foot=foot.lerp(Vector3(side*(hip_spacing+.28),-.52,.05+side*.27),down)
@@ -769,4 +782,3 @@ func _pose_leg(i:int,phase:float,speed:float,down:float,f,drag:Vector2,buck_lift
 	_link(hocks[i],hock,foot)
 	ankles[i].position=foot
 	ankles[i].quaternion=trunk.quaternion.inverse().slerp(Quaternion.IDENTITY,down)
-	ankles[i].rotate_x(-.23*sin(swing*PI)*stride_weight-.45*extended)

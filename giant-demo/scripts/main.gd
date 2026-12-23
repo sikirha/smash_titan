@@ -2445,6 +2445,8 @@ func _physics_process(dt: float) -> void:
 				for link in pairs:
 					if link.node.stabilize(fighters[link.i],fighters[link.j]): moved=true
 				if not moved: break
+		for m in models:
+			if m.has_method("settle_feet"): m.settle_feet()
 		for f in fighters:
 			if f.eliminated(): continue
 			arena.strike_carried_body(f,dt)
