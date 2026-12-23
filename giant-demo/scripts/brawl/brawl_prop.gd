@@ -46,6 +46,9 @@ func feed(who) -> void:
 	who.hp=minf(who.max_hp,who.hp+food)
 	who.grow(food*.004)
 
+func taste() -> String:
+	return "냠! +%d" % roundi(food)
+
 func wake() -> void:
 	resting=false
 
@@ -53,7 +56,7 @@ func tick(dt:float) -> void:
 	if held_by!=null or resting: return
 	vel.y-=30.*unit*dt
 	position+=vel*dt
-	rotate(Vector3(vel.z,0,-vel.x).normalized() if vel.length()>.2*unit else Vector3.RIGHT,vel.length()/maxf(r,.1)*dt*.7)
+	rotate(Vector3(vel.z,0,-vel.x).normalized() if absf(vel.x)+absf(vel.z)>.02*unit else Vector3.RIGHT,vel.length()/maxf(r,.1)*dt*.7)
 	var floor_:float=arena.ground(position)+r
 	if thrower!=null: _hits()
 	if position.y<=floor_:

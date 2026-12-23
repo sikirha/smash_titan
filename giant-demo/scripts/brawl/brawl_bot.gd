@@ -111,10 +111,15 @@ func _carrying(_dt:float) -> void:
 	# Throw toward the nearest house rather than into the open.
 	i.aim=me.position+Vector3(me.facing.y,0,-me.facing.x)*me.h*3.
 
+# From here to the opponent, and how far that is in own heights.
+func reach_to() -> Array:
+	var to:Vector2=foe.at()-me.at()
+	return [to,to.length()/me.h]
+
 func _equal(dt:float) -> void:
 	var i=me.intent
-	var to:Vector2=foe.at()-me.at()
-	var d:float=to.length()/me.h
+	var to:Vector2=reach_to()[0]
+	var d:float=reach_to()[1]
 	var dir:=to.normalized()
 	var fast:float=reaction()
 	plan_left-=dt

@@ -37,6 +37,11 @@ var skills := ["inhale","laser"]
 var growth_rate := 1.
 var arm := 1.                   # reach bought in the growth tree
 var nimble := 1.                # shorter time on the ground
+var brow := 1.                  # headbutt, slam, inhale and laser upgrades
+var quake := 1.
+var breath := 1.
+var glare := 1.
+var hide := 1.                  # share of damage that gets through the skin
 var frail := 1.                 # how much more a stomp hurts this body
 
 # --- motion
@@ -406,7 +411,7 @@ func _down(_dt:float,own:float) -> void:
 			if pin_escape<1.: return
 		var top=pinned_by
 		top._unpin()
-		top.unbalance((top.at()-at()).normalized()*(3.6 if share>=.7 else 5.5))
+		top.unbalance((top.at()-at()).normalized()*(3.6 if share>=.55 else 5.5)*(.6 if pin_escape<.05 and share>=.55 else 1.))
 		top.enter("hurt")
 		top.stun=.4
 		say("밀쳐냈다!","good")
@@ -1093,7 +1098,7 @@ func flop() -> void:
 
 func hurt_by(_by,amount:float,dir:Vector2) -> void:
 	if state=="win" or amount<=0.: return
-	hp=maxf(0.,hp-amount)
+	hp=maxf(0.,hp-amount*hide)
 	flash=1.
 	if hp<=0. and state!="ko":
 		if climb_on!=null: fling(climb_on,.4)

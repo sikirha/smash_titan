@@ -21,6 +21,7 @@ const LOOKS := {
 	"colossus":{"tint":Color("#b3a2ee"),"glow":Color("#c08cff"),"hair":"Hair_Buzzed","color":Color("#2b2634")},
 }
 
+var ref := REF                  # sounds are pitched against this height
 var game
 var world
 var camera
@@ -291,7 +292,7 @@ func _against(lean:Vector2) -> String:
 	return best
 
 func _happened(kind:String,who,at:Vector3,force:float) -> void:
-	var size:float=who.h/REF
+	var size:float=who.h/ref
 	var name:String={"stomp":"heavy","slam":"land","fall":"teeter","thud":"heavy","throw":"whoosh","fly":"grunt","lock":"block","harden":"block","ko":"grunt","knock":"step"}.get(kind,kind)
 	sound.play(name,at,size,force)
 	var near:float=1./(1.+at.distance_to(hero.position)/(hero.h*4.))

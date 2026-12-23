@@ -13,6 +13,8 @@ var shake := 0.
 var shake_t := 0.
 var started := false
 var zoom := 1.
+var tilt := -1.                 # fixed view angle for worlds where the player grows
+var roam := 1.                  # step back this much further while nobody is near
 
 func kick(amount:float) -> void:
 	shake=minf(1.4,maxf(shake,amount))
@@ -74,8 +76,10 @@ func follow(dt:float) -> void:
 		var back:=Vector3(sin(yaw),0,cos(yaw))
 		# Bigger bodies are seen from lower down.
 		var pitch:=lerpf(.44,.15,clampf(log(h/1.8)/log(28.),0.,1.))
+		if tilt>0.: pitch=tilt
 		var far:=lerpf(2.7,5.2,smoothstep(.9*h,6.*h,span))*h*(1. if hero.h>=h else 1.)
-		if rival!=null and is_instance_valid(rival) and rival.h*1.7<h: far*=.9
+		if rival==null: far*=roam
+		elif is_instance_valid(rival) and rival.h*1.7<h: far*=.9 if roam==1. else roam*.8
 		want_eye=mid+back*cos(pitch)*far+Vector3.UP*(sin(pitch)*far+.5*h)
 		want_look=mid+Vector3.UP*.52*h
 	want_eye=want_look+(want_eye-want_look)*zoom
@@ -94,7 +98,7 @@ func follow(dt:float) -> void:
 	var jolt:=Vector3(sin(shake_t*1.1),sin(shake_t*1.37+1.),0)*amp
 	position=eye+global_transform.basis*jolt if amp>0. else eye
 	if position.distance_to(look)>.01: look_at(look+Vector3.UP*jolt.y*.4)
-	near=maxf(.05,.05*h)
+	near=maxf(.002,.05*h)
 	far=1500.
 
 # Bodies between the eye and the fighter thin out.

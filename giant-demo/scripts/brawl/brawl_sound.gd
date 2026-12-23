@@ -32,9 +32,14 @@ func _ready() -> void:
 		"block":func(t,n,l): return (sin(TAU*210.*t)+.6*sin(TAU*347.*t))*exp(-t*18.)*.5+n*exp(-t*70.)*.4+l*exp(-t*20.)*.4,
 		"roar":func(t,n,l): return tanh((sin(TAU*(88.*t+1.4*sin(TAU*5.*t)))+.7*sin(TAU*(133.*t+2.*sin(TAU*7.*t)))+l*1.6+n*.12)*1.6)*sin(PI*minf(t/.95,1.))*.8,
 		"teeter":func(t,n,l): return (l*.9+n*.1)*(.5+.5*sin(TAU*9.*t))*exp(-t*4.)*.7,
+		"growl":func(t,n,l): return tanh((sin(TAU*(140.*t+2.2*sin(TAU*13.*t)))+.6*sin(TAU*(71.*t+1.5*sin(TAU*9.*t)))+l*1.1+n*.1)*1.7)*sin(PI*minf(t/.6,1.))*.6,
+		"spit":func(t,n,l): return (n*.7+l*.5)*exp(-t*16.)*(1.-exp(-t*60.))+sin(TAU*(300.*t-260.*t*t))*exp(-t*18.)*.25,
+		"pop":func(t,_n,_l): return sin(TAU*(420.*t+900.*t*t))*exp(-t*22.)*.35,
+		"chime":func(t,_n,_l): return (sin(TAU*523.*t)+sin(TAU*659.*t)*float(t>.09)+sin(TAU*784.*t)*float(t>.18))*exp(-t*4.)*.2,
+		"boom":func(t,n,l): return n*exp(-t*9.)*.35+sin(TAU*(30.*t+4.*(1.-exp(-t*9.))))*exp(-t*2.6)+l*exp(-t*2.8)*1.2,
 		"grunt":func(t,n,l): return tanh((sin(TAU*(112.*t-60.*t*t))+.5*sin(TAU*(226.*t-110.*t*t))+l*.7)*1.5)*exp(-t*11.)*(1.-exp(-t*90.))*.6,
 	}
-	var length:={"land":1.1,"crumble":1.6,"roar":.95,"heavy":.6,"whoosh":.36,"swing":.2,"saved":.7}
+	var length:={"land":1.1,"crumble":1.6,"roar":.95,"heavy":.6,"whoosh":.36,"swing":.2,"saved":.7,"growl":.6,"chime":1.1,"boom":1.9}
 	for k in make: bank[k]=load_or_make(k,make[k],length.get(k,.4))
 
 static func step_noise(t:float) -> float:

@@ -342,7 +342,7 @@ func climb_hit(who,big,kind:String) -> void:
 
 func headbutt(who,prey) -> void:
 	var d:Dictionary=Moves.TABLE.headbutt
-	prey.hurt_by(who,d.damage*clampf(strength(who,prey,"upper"),.4,2.),who.facing)
+	prey.hurt_by(who,d.damage*who.brow*clampf(strength(who,prey,"upper"),.4,2.),who.facing)
 	who.grip=minf(1.,who.grip+.28)
 	who.freeze=.05
 	prey.freeze=.05
@@ -393,7 +393,7 @@ func eat_carried(who) -> bool:
 	elif thing.food>0.:
 		who.carry=null
 		thing.feed(who)
-		who.say("냠! +%d" % roundi(thing.food),"good")
+		who.say(thing.taste(),"good")
 	else:
 		who.say("먹을 수 없어요","plain")
 		return false
@@ -494,7 +494,7 @@ func ground_slam(who,d:Dictionary) -> void:
 	for f in others(who):
 		if f.team==who.team or f.state in ["held","ko","climb"]: continue
 		var off:Vector2=f.at()-who.at()
-		var reach:float=d.reach*who.h
+		var reach:float=d.reach*who.h*who.quake
 		if off.length()>reach: continue
 		if f.lift>.12*f.h:
 			f.say("뛰어넘었다!","good")
@@ -512,14 +512,14 @@ func inhale(who,own:float) -> void:
 	for f in others(who):
 		if f.team==who.team or f.state in ["held","ko","climb"]: continue
 		var off:Vector2=who.at()-f.at()
-		if off.length()>3.2*who.h or absf(who.facing.angle_to(-off))>.75: continue
+		if off.length()>3.2*who.breath*who.h or absf(who.facing.angle_to(-off))>.75: continue
 		var pull:float=strength(who,f,"upper")*(.35 if f.bracing() else 1.)
 		if off.length()>.5*who.h: f.vel=f.vel.move_toward(off.normalized()*1.9*minf(pull,1.3)*f.h*f.tempo,24.*pull*f.h*f.tempo*own)
 		f.unbalance(off.normalized()*1.7*pull*own)
 	for p in props:
 		if p.held_by!=null or p.mass>who.mass*.3: continue
 		var to:Vector3=mouth-p.position
-		if to.length()>3.4*who.h or absf(who.facing.angle_to(Vector2(-to.x,-to.z)))>.8: continue
+		if to.length()>3.4*who.breath*who.h or absf(who.facing.angle_to(Vector2(-to.x,-to.z)))>.8: continue
 		p.wake()
 		p.vel=p.vel.lerp(to.normalized()*3.*who.h*who.tempo,minf(1.,6.*own))
 		if to.length()<.28*who.h and p.food>0.:
@@ -533,7 +533,7 @@ func laser(who,own:float) -> void:
 	if foe!=null: goal=foe.chest_point()
 	var flat:=Vector2(goal.x-from.x,goal.z-from.z)
 	var dir:=Vector3(who.facing.x*flat.length(),goal.y-from.y,who.facing.y*flat.length()).normalized()
-	var length:float=4.8*who.h
+	var length:float=4.8*who.h*sqrt(who.glare)
 	var hit=null
 	for f in others(who):
 		if f.team==who.team or f.state=="ko": continue
@@ -546,7 +546,7 @@ func laser(who,own:float) -> void:
 	if hit!=null:
 		var d2:=Vector2(dir.x,dir.z).normalized()
 		var soft:float=.35 if hit.bracing() else 1.
-		hit.hp=maxf(0.,hit.hp-13.*own*soft*clampf(strength(who,hit,"all"),.2,1.6))
+		hit.hp=maxf(0.,hit.hp-13.*who.glare*own*soft*clampf(strength(who,hit,"all"),.2,1.6))
 		hit.flash=maxf(hit.flash,.5)
 		hit.unbalance(d2*3.3*own*soft*strength(who,hit,"all"))
 		if hit.hp<=0.: hit.hurt_by(who,.1,d2)

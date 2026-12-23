@@ -12,7 +12,7 @@ const KINDS := {
 	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"turn":9.,"hp":66.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
 	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"turn":6.,"hp":92.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
 	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"turn":4.6,"hp":150.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
-	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"turn":2.2,"hp":150.,"upper":.60,"frail":1.,"moves":["tail"]},
+	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"turn":2.2,"hp":290.,"upper":.60,"frail":1.,"moves":["tail"]},
 }
 const WINDUP := {"charge":.62,"pounce":.42,"spit":.5,"tail":.0}
 

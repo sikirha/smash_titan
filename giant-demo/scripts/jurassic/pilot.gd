@@ -1,0 +1,218 @@
+extends RefCounted
+# Plays the Jurassic run through the same intents as a person: for tests, tuning
+# and unattended screenshots.
+
+const Bot := preload("res://scripts/brawl/brawl_bot.gd")
+
+# Animals are long: measure to their flank, not to their middle.
+class Hunter extends Bot:
+	func reach_to() -> Array:
+		var skin:Dictionary=me.arena.nearest_skin(me,foe)
+		return [skin.planar-me.at(),skin.gap/me.h+.25]
+
+var stage
+var bot := Hunter.new()
+var rng := RandomNumberGenerator.new()
+var level := .5
+var foe = null
+var tapped := 0.
+var stuck := 0.
+var last := Vector2.ZERO
+var detour := 0.
+var turn := 1.
+var patience_ := 6.
+var trying = null               # what it has been after for the last seconds
+var given_up := []
+var brave := 1.                 # how close to the fair weight it dares to fight
+
+func _init(stage_,seed_:int) -> void:
+	stage=stage_
+	rng.seed=seed_
+
+func _hold(b:String,time:float) -> void:
+	bot._hold(b,time)
+
+func step(dt:float) -> void:
+	var me=stage.hero
+	var i=me.intent
+	tapped=maxf(0.,tapped-dt)
+	bot.me=me
+	if stage.lesson>=0:
+		_timers(dt)
+		_lesson(dt)
+		return
+	if stage.scene!="" or not me.alive(): return
+	_pick()
+	if foe!=null and (me.state!="hold" or me.carry==foe):
+		if bot.foe!=foe: bot.setup(me,foe,"climber" if foe.h>me.h*1.7 else "equal",level,rng.randi())
+		bot.kind="climber" if foe.h>me.h*1.7 else "equal"
+		bot.step(dt)
+		_unstick(dt)
+		return
+	_timers(dt)
+	if me.state in ["teeter","held","down","lock"]:
+		bot.foe=me
+		bot._emergency(dt)
+		return
+	_forage(dt)
+
+func _timers(dt:float) -> void:
+	var i=stage.hero.intent
+	i.move=Vector2.ZERO
+	i.stick=Vector2.ZERO
+	for b in bot.hold.keys():
+		bot.hold[b]-=dt
+		if bot.hold[b]<=0.:
+			i.release(b)
+			bot.hold.erase(b)
+
+func _pick() -> void:
+	var me=stage.hero
+	foe=null
+	if me.climb_on!=null:
+		foe=me.climb_on
+		return
+	var c:Dictionary=stage.CHAPTERS[mini(stage.chapter,stage.CHAPTERS.size()-1)]
+	var best:=INF
+	if stage.busy_chapter() and me.mass>=c.ready*brave and (me.hp>45. or not stage.rivals.is_empty()):
+		for b in stage.targets():
+			var d:float=b.at().distance_to(me.at())
+			if d<best:
+				best=d
+				foe=b
+	# Whoever is already biting comes first.
+	for r in stage.rivals:
+		if not r.alive() or foe!=null and foe.at().distance_to(me.at())<3.*me.h: continue
+		if r.at().distance_to(me.at())<2.*maxf(r.h,me.h) and r.mass<me.mass*2.5: foe=r
+
+func _forage(dt:float) -> void:
+	var me=stage.hero
+	var i=me.intent
+	if me.state=="hold":
+		if tapped<=0.:
+			i.tap("eat" if me.carry!=null and "food" in me.carry and me.carry.food>0. else "jump")
+			tapped=.3
+		return
+	# Run from anything hunting that is too big to fight.
+	for r in stage.rivals:
+		if r.mass>me.mass*2.5 and r.alive():
+			i.move=(me.at()-r.at()).normalized()
+			_unstick(dt)
+			return
+	patience_-=dt
+	if patience_<=0. and trying!=null:
+		given_up.append(trying)
+		if given_up.size()>12: given_up.pop_front()
+		trying=null
+	if not _wanted(trying): trying=_choose()
+	if trying==null:
+		i.move=(-me.at()).normalized() if me.at().length()>4. else Vector2(0,-1)
+		return
+	if trying is Dictionary: _go_break(trying,dt)
+	else: _go_eat(trying,dt)
+
+func _wanted(thing) -> bool:
+	if thing is Dictionary: return not thing.down and thing.fall<0.
+	return thing!=null and is_instance_valid(thing) and not thing.gone and thing.held_by==null
+
+func _choose():
+	var me=stage.hero
+	var best=null
+	var best_d:=INF
+	patience_=7.
+	for p in stage.game.props:
+		if p.gone or p.lost or p.held_by!=null or p.worth<.012*me.mass or 2.*p.r>1.1*me.h or _given_up(p): continue
+		var d:float=Vector2(p.position.x,p.position.z).distance_to(me.at())/me.h-40.*minf(.1,p.worth/me.mass)
+		if d<best_d:
+			best_d=d
+			best=p
+	for t in stage.world.near(me.at(),9.*me.h):
+		if t.down or t.fall>=0. or t.worth<.02*me.mass or t.tough>1.5*me.h or _given_up(t): continue
+		var d:float=t.at.distance_to(me.at())/me.h-40.*minf(.1,t.worth/me.mass)
+		if d<best_d:
+			best_d=d
+			best=t
+	return best
+
+func _given_up(thing) -> bool:
+	return given_up.any(func(g): return is_same(g,thing))
+
+func _go_eat(p,dt:float) -> void:
+	var me=stage.hero
+	var to:Vector2=Vector2(p.position.x,p.position.z)-me.at()
+	me.intent.aim=p.position
+	me.intent.move=to.normalized()
+	if 2.*p.r>.38*me.h and to.length()<p.r+.4*me.h and tapped<=0.:
+		me.intent.tap("eat" if rng.randf()<.5 else "punch")
+		tapped=.35
+	_unstick(dt)
+
+func _go_break(t:Dictionary,dt:float) -> void:
+	var me=stage.hero
+	var to:Vector2=-stage.world.offset(t,me.at())
+	me.intent.move=to.normalized()
+	me.intent.aim=Vector3(me.position.x+to.x,me.h*.4,me.position.z+to.y)
+	if to.length()<t.r+.55*me.h and tapped<=0.:
+		me.intent.tap("punch")
+		tapped=.25
+	_unstick(dt)
+
+# Trees and rocks: slide along when no ground is gained.
+func _unstick(dt:float) -> void:
+	var me=stage.hero
+	if me.state!="move": return
+	detour-=dt
+	if me.intent.move.length()>.3:
+		stuck=stuck+dt if me.at().distance_to(last)<.25*me.h*dt*me.tempo*2. else maxf(0.,stuck-dt)
+		if stuck>.25:
+			stuck=0.
+			detour=rng.randf_range(.4,.9)
+			turn=1. if rng.randf()<.5 else -1.
+	last=me.at()
+	if detour>0.: me.intent.move=me.intent.move.rotated(1.35*turn)
+
+func _lesson(dt:float) -> void:
+	var me=stage.hero
+	var i=me.intent
+	i.aim=me.position+Vector3(me.facing.x,0,me.facing.y)*me.h*3.
+	match stage.LESSONS[stage.lesson].id:
+		"move": i.move=Vector2(0,-1)
+		"eat":
+			if me.state=="hold": _forage(dt)
+			else: _go(.0,.38,"",dt)
+		"hit": _go(.38,1.,"punch",dt)
+		"grab": _go(.38,1.,"grab",dt)
+		"throw":
+			if me.state=="hold":
+				if me.t>.3 and not bot.hold.has("grab"): _hold("grab",.9)
+			else: _go(.38,1.,"grab",dt)
+		"dive":
+			if tapped<=0. and me.state=="move":
+				i.tap("jump")
+				tapped=1.
+		"brace":
+			if not bot.hold.has("brace") and me.state=="move": _hold("brace",.8)
+		"slam":
+			if tapped<=0. and me.state=="move":
+				i.tap("slam")
+				tapped=1.
+
+func _go(low:float,high:float,button:String,_dt:float) -> void:
+	var me=stage.hero
+	if not me.state in ["move","brace"]: return
+	var best=null
+	var d_best:=INF
+	for p in stage.game.props:
+		if p.gone or p.lost or p.bit or p.held_by!=null or 2.*p.r<low*me.h or 2.*p.r>high*me.h: continue
+		var d:float=Vector2(p.position.x,p.position.z).distance_to(me.at())
+		if d<d_best:
+			d_best=d
+			best=p
+	if best==null: return
+	var to:Vector2=Vector2(best.position.x,best.position.z)-me.at()
+	me.intent.aim=best.position
+	if button=="" or to.length()>best.r+.3*me.h: me.intent.move=to.normalized()
+	if button!="" and to.length()<best.r+.4*me.h and tapped<=0.:
+		if button=="grab": bot._tap("grab")
+		else: me.intent.tap(button)
+		tapped=.45

@@ -44,6 +44,6 @@ func tint(c:Color) -> void:
 func show_for(f) -> void:
 	visible=f.alive() and not (f.state in ["held","climb","down","ko","win","thrown"])
 	var r:float=.42*f.h
-	global_transform=Transform3D(Basis().scaled(Vector3(r,1,r)),Vector3(f.position.x,f.position.y-f.lift+.03*f.h*.3+.04,f.position.z))
+	global_transform=Transform3D(Basis().scaled(Vector3(r,1,r)),Vector3(f.position.x,f.position.y-f.lift+minf(.009*f.h+.04,.02*f.h),f.position.z))
 	mat.set_shader_parameter("lean",f.tilt if f.state!="fall" else f.fall_dir)
 	mat.set_shader_parameter("struggle",1. if f.state=="teeter" else 0.)
