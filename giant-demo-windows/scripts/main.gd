@@ -818,6 +818,7 @@ func _ready() -> void:
 	hud.city_requested.connect(start_city)
 	hud.village_requested.connect(start_village)
 	hud.dojo_requested.connect(open_dojo)
+	hud.jurassic_requested.connect(open_jurassic)
 	add_child(city)
 	for i in 4:
 		var audio := AudioStreamPlayer.new()
@@ -1451,11 +1452,18 @@ func click_button(e:InputEventMouseButton) -> bool:
 func open_dojo() -> void:
 	get_tree().change_scene_to_file("res://dojo.tscn")
 
+func open_jurassic() -> void:
+	get_tree().change_scene_to_file("res://jurassic.tscn")
+
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and not e.echo:
 		var code = e.physical_keycode if e.physical_keycode else e.keycode
 		if e.pressed and code==KEY_F9:
 			start_city()
+			get_viewport().set_input_as_handled()
+			return
+		if e.pressed and code==KEY_F5:
+			open_jurassic()
 			get_viewport().set_input_as_handled()
 			return
 		if e.pressed and code==KEY_F11:

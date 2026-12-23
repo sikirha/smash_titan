@@ -25,6 +25,7 @@ var card_open := false          # end card showing
 var can_resume := false
 var time := 0.
 var continue_btn:Button
+var fresh_btn:Button
 var tree_panel:Control
 var tree
 var tree_detail:Label
@@ -42,11 +43,11 @@ func _speak(text:String,seconds:float) -> void:
 	speech_left=seconds
 	speech_age=0.
 
-func clear_lines() -> void:
+func clear_lines(card_too:=true) -> void:
 	queue.clear()
 	speech=""
 	speech_left=0.
-	card_left=0.
+	if card_too: card_left=0.
 
 func title_card(top:String,name:String) -> void:
 	card=name
@@ -83,9 +84,9 @@ func _draw_hud() -> void:
 	var view:=canvas.size
 	if stage.scene!="":
 		_bars_of_film(view)
-		_speech(view,view.y-70.)
+		_speech(view,view.y-22.)
 		if flash_white>0.: canvas.draw_rect(Rect2(Vector2.ZERO,view),Color(1.,.96,.86,clampf(flash_white*1.3,0.,1.)))
-		_text(Vector2(view.x-190,view.y-22),"Enter 건너뛰기",15,Color(CREAM,.7))
+		_text(Vector2(view.x-150,34),"Enter 건너뛰기",15,Color(CREAM,.7))
 		return
 	var hint:=hint_text
 	hint_text=""
@@ -165,7 +166,7 @@ func _ruler(view:Vector2) -> void:
 		var now:bool=i==stage.chapter
 		var c:=Color(GOOD,.75) if done else (HIT if now else Color(CREAM,.6))
 		canvas.draw_circle(Vector2(x,y),5. if now else 4.,c)
-		_text(Vector2(x-172,y+5),("✓ " if done else "")+SHORT[role]+(" "+tall(f) if now else ""),15 if now else 13,c,HORIZONTAL_ALIGNMENT_RIGHT,160)
+		_text(Vector2(x-172,y+5),("✓ " if done else "")+SHORT[role]+(" "+tall(f) if now else ""),17 if now else 15,c,HORIZONTAL_ALIGNMENT_RIGHT,160)
 	var me:=_ruler_y(hero.h,top,bottom)
 	canvas.draw_colored_polygon(PackedVector2Array([Vector2(x+3,me),Vector2(x+17,me-9),Vector2(x+17,me+9)]),Color("#53ffd8"))
 	canvas.draw_line(Vector2(x-7,me),Vector2(x+6,me),Color("#53ffd8"),3.)
@@ -238,9 +239,9 @@ func _build_menu() -> void:
 	continue_btn=_button("이어하기   Enter")
 	continue_btn.pressed.connect(func(): start_requested.emit({}))
 	foot.add_child(continue_btn)
-	var fresh:=_button("처음부터")
-	fresh.pressed.connect(func(): start_requested.emit({"fresh":true}))
-	foot.add_child(fresh)
+	fresh_btn=_button("처음부터")
+	fresh_btn.pressed.connect(func(): start_requested.emit({"fresh":true}))
+	foot.add_child(fresh_btn)
 	var back:=_button("기존 게임으로")
 	back.pressed.connect(func(): leave_requested.emit())
 	foot.add_child(back)
@@ -250,6 +251,7 @@ func open(title:String,resume:bool) -> void:
 	menu_title.text=title
 	resume_btn.visible=resume
 	continue_btn.visible=not resume and not stage.saved().is_empty()
+	fresh_btn.text="처음부터" if resume or continue_btn.visible else "시작   Enter"
 	if end_card!=null: end_card.hide()
 	card_open=false
 	menu.show()

@@ -71,7 +71,7 @@ func follow(dt:float) -> void:
 			var off:Vector3=rival.position-at
 			off.y=0
 			span=minf(off.length(),7.*h)
-			mid=at+off.limit_length(5.*h)*.42
+			mid=at+off.limit_length(5.*h)*(.42 if roam==1. else .32)
 		yaw=lerp_angle(yaw,0.,1.-exp(-1.2*dt))
 		var back:=Vector3(sin(yaw),0,cos(yaw))
 		# Bigger bodies are seen from lower down.
@@ -115,4 +115,11 @@ func clear_view(bodies:Array,dt:float) -> void:
 				var p:Vector3=f.rig.point(part)
 				var c:=Geometry3D.get_closest_point_to_segment(p,global_position,chest)
 				if c.distance_to(p)<.06*f.h and c.distance_to(chest)>.4*hero.h: goal=.35
+		elif f.has_method("jaw_spot") and f!=hero.carry:
+			# Long animals lie across the view more easily than a standing giant.
+			var chest:Vector3=hero.position+Vector3.UP*hero.h*.55
+			for part in ["hips","chest","head"]:
+				var p:Vector3=f.rig.point(part)
+				var c:=Geometry3D.get_closest_point_to_segment(p,global_position,chest)
+				if c.distance_to(p)<.24*f.h and c.distance_to(chest)>.2*hero.h: goal=.32
 		f.rig.fade=move_toward(f.rig.fade,goal,dt*3.5)

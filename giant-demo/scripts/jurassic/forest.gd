@@ -35,7 +35,7 @@ void fragment() {
 	vec3 c = CAMERA_POSITION_WORLD;
 	vec3 line = hero - c;
 	float t = dot(w - c, line) / dot(line, line);
-	if (t > 0.0 && t < 0.97) {
+	if (!IN_SHADOW_PASS && t > 0.0 && t < 0.97) {
 		float off = distance(w, c + line * t);
 		float hole = body * mix(1.15, 0.75, t);
 		if (bayer(FRAGCOORD.xy) > smoothstep(hole * 0.65, hole * 1.1, off)) discard;
@@ -82,6 +82,8 @@ func build() -> void:
 	_commit()
 	_debris()
 	for i in 16: _make_dust()
+	# Puffs from the size of a berry to the size of a hill.
+	for p in dust_pool: p.mesh.material.billboard_keep_scale=true
 	plants.free()
 	building=false
 
@@ -99,7 +101,7 @@ func _sky() -> void:
 			sky.sky_top_color=Color("#4f9ec4")
 			sky.sky_horizon_color=Color("#f1dfb4")
 			sky.ground_horizon_color=Color("#cbbf92")
-			n.environment.ambient_light_energy=.55
+			n.environment.ambient_light_energy=.85
 			n.environment.fog_light_color=Color("#a9bfa8")
 			n.environment.fog_density=.0022
 
@@ -139,7 +141,7 @@ void fragment() {
 	float bare = smoothstep(0.50, 0.68, noise(p * 0.45 + 7.0) * 0.6 + mid * 0.4);
 	bare = max(bare, 1.0 - smoothstep(0.35, 0.95, r + (mid - 0.5) * 0.3));
 	vec3 c = mix(moss, soil, bare) * (0.72 + 0.56 * fine);
-	c *= mix(0.25, 1.0, smoothstep(0.05, 0.55, r));
+	c *= mix(0.45, 1.0, smoothstep(0.05, 0.55, r));
 	ALBEDO = c;
 	ROUGHNESS = 1.0;
 }
@@ -260,6 +262,8 @@ func _grow_trees() -> void:
 	while count<330 and tries<4000:
 		tries+=1
 		var at:=ring_point(2.4,EDGE+70.) if count>26 else ring_point(2.4,22.)
+		# A clear lane for the falling star and for the first look around.
+		if absf(Vector2(-.16,-1).angle_to(at))<.24 and at.length()<44. or at.distance_to(Vector2(.6,3.))<2.2: continue
 		if not free_spot(at,2.2 if at.length()<30. else 4.2): continue
 		var k:=rng.randf()
 		count+=1
@@ -351,7 +355,7 @@ func _crater() -> void:
 		var a:=TAU*i/22.+rng.randf()*.15
 		var at:=Vector2.from_angle(a)*rng.randf_range(.50,.64)
 		stores.boulder.xf.append(Transform3D(Basis(Vector3.UP,rng.randf()*TAU).scaled(Vector3.ONE*rng.randf_range(.03,.085)),Vector3(at.x,-.008,at.y)))
-		stores.boulder.colors.append(Color(.55,.45,.40))
+		stores.boulder.colors.append(Color(.95,.80,.70))
 
 func _horizon() -> void:
 	var g:=Geo.new()
@@ -539,6 +543,14 @@ func watch(hero) -> void:
 	near_ground.set_shader_parameter("body",hero.h)
 	sun.directional_shadow_max_distance=clampf(26.*hero.h,3.,190.)
 
+func dust(at:Vector3,size:float,color:=Color("#c9b48e")) -> void:
+	if dust_pool.is_empty(): return
+	var p:CPUParticles3D=dust_pool[dust_next]
+	super.dust(at,size,Color(color,.62))
+	p.gravity=Vector3.DOWN*size*1.2
+	p.damping_min=size*1.5
+	p.damping_max=size*3.
+
 # --- crumbs, chips, spit --------------------------------------------------------------------------
 
 func chips(at:Vector3,size:float,color:Color,count:int,dir:Vector2) -> void:
@@ -607,6 +619,7 @@ func _tint(kind:String,material:String) -> Color:
 		"fruit": return Color("#e79a3c")
 		"gourd": return Color("#d9b04a")
 		"cone": return Color("#9a6b3f")
+		"shard": return Color("#7fd6c2")
 		"amber": return Color("#ffb02e")
 		"meat": return Color("#d4604e")
 	return {"wood":Color("#f2c14e"),"mineral":Color("#b9d2dc"),"protein":Color("#ff8f6b")}.get(material,Color("#f2c14e"))

@@ -183,7 +183,7 @@ func _pose(f,own:float,pace:float) -> void:
 	gaze=gaze.lerp(goal,1.-exp(-2.2*maxf(own,.0001)))
 	var graze:=.5+.5*sin(clock*.23+1.)
 	for i in 5:
-		var up:float=[-1.02,-.10,.02,.06,.10][i]
+		var up:float=[-.50,-.10,.02,.06,.10][i]
 		var low:float=gaze.y*[.42,.16,.10,.08,.06][i] if f.hunting else -.05*graze
 		neck[i].rotation=Vector3(lerpf(up+low+bow*.10-rear*.05-tip_ahead*.25,[-.20,-.05,.0,.05,.05][i],down)+.015*sin(clock*.9-i*.6),
 			gaze.x*.20+tip_side*.30+shake_*.22+.02*sin(clock*.7-i*.5)-yaw_rate*.03+sin(clock*7.-i)*.08*struggle,side*down*.06)

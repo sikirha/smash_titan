@@ -22,17 +22,17 @@ const MATERIAL_RATE := 32.      # growth material for doubling-sized meals
 # ready: weight at which the fight is fair. floor: weight kept after a defeat.
 const CHAPTERS := [
 	{"id":"wake","name":"추락","floor":.38,"ready":0.},
-	{"id":"rat","name":"쥐에게 복수","kind":"repenomamus","floor":.38,"ready":3.1,"count":1,
+	{"id":"rat","name":"쥐에게 복수","goal":"쥐 쓰러뜨리기","kind":"repenomamus","floor":.38,"ready":3.1,"count":1,
 		"line":"아까 그 녀석보다 커져야 한다. 열매를 먹고, 버섯과 돌을 부수자.","go":"이제 비슷한 크기다. 갚아 줄 때다!","won":"쥐는 이제 내 상대가 아니다."},
-	{"id":"compy","name":"콤프소그나투스 무리","kind":"compsognathus","floor":3.4,"ready":9.5,"count":3,
+	{"id":"compy","name":"콤프소그나투스 무리","goal":"콤프 무리 사냥","kind":"compsognathus","floor":3.4,"ready":9.5,"count":3,
 		"line":"풀숲에서 세 마리가 몰려다닌다. 하나씩 떼어 놓아야 한다.","go":"무리 사냥을 시작하자. 하나를 집어 던지면 나머지도 맞는다.","won":"무리가 흩어졌다."},
-	{"id":"raptor","name":"랩터 한 쌍","kind":"raptor","floor":13.,"ready":72.,"count":2,
+	{"id":"raptor","name":"랩터 한 쌍","goal":"랩터 한 쌍 쓰러뜨리기","kind":"raptor","floor":13.,"ready":72.,"count":2,
 		"line":"저 둘은 뛰어올라 덮친다. 나무만큼 커진 다음에 만나자.","go":"랩터가 웅크리면 Shift. 막으면 랩터가 나뒹군다.","won":"이제 숲이 허리 아래로 보인다."},
-	{"id":"dilophosaurus","name":"딜로포사우루스","kind":"dilophosaurus","floor":90.,"ready":520.,"count":1,
+	{"id":"dilophosaurus","name":"딜로포사우루스","goal":"볏공룡 쓰러뜨리기","kind":"dilophosaurus","floor":90.,"ready":520.,"count":1,
 		"line":"볏 달린 사냥꾼은 멀리서 독침을 뱉는다. 소철과 통나무를 부수며 커지자.","go":"독침은 옆으로 피하고, 가까이 붙어서 싸우자.","won":"볏공룡이 쓰러졌다."},
-	{"id":"rex","name":"티라노사우루스","kind":"rex","floor":640.,"ready":4600.,"count":1,
+	{"id":"rex","name":"티라노사우루스","goal":"티라노 쓰러뜨리기","kind":"rex","floor":640.,"ready":4600.,"count":1,
 		"line":"땅이 울린다. 이 숲의 왕이다. 둥지와 큰 바위까지 먹어 치우자.","go":"물리면 WASD를 흔들어 빠져나와라. 돌진은 옆으로 피하면 틈이 생긴다.","won":"숲의 왕이 바뀌었다."},
-	{"id":"boss","name":"브라키오사우루스","kind":"brachiosaurus","floor":5200.,"ready":6200.,"count":1,
+	{"id":"boss","name":"브라키오사우루스","goal":"브라키오에 매달려 무너뜨리기","kind":"brachiosaurus","floor":5200.,"ready":6200.,"count":1,
 		"line":"처음 눈떴을 때 나를 넘어간 그 발. 이제 올려다볼 만하다.","go":"다리에서 우클릭으로 매달려라. 발목을 때리거나, 등을 타고 올라가 머리를 당기자.","won":"가장 큰 것이 무너졌다."},
 ]
 
@@ -143,6 +143,11 @@ func _ready() -> void:
 	_build_meteor()
 	start({"fresh":true})
 	playing=false
+	# Behind the menu: the view the giant will wake up to.
+	hero.rig.show()
+	camera.near=.02
+	camera.fov=58.
+	camera.look_at_from_position(Vector3(.9,.24,2.3),Vector3(-.6,.62,-3.))
 	hud.open("쥬라기 시대",false)
 
 # --- setting up a run -----------------------------------------------------------------
@@ -414,9 +419,9 @@ func goal_text() -> String:
 	if not busy_chapter() or chapter==0: return ""
 	var c:Dictionary=CHAPTERS[chapter]
 	var left:=targets().size()
-	if hero.mass<c.ready: return "먹고 부수며 커지기   %s / %s" % [hud.weight(hero.mass),hud.weight(c.ready)]
-	if int(c.count)>1: return "%s 쓰러뜨리기   %d / %d" % [c.name,int(c.count)-left,int(c.count)]
-	return "%s 쓰러뜨리기" % c.name
+	if not ready_told: return "먹고 부수며 커지기   %s / %s" % [hud.weight(hero.mass),hud.weight(c.ready)]
+	if int(c.count)>1: return "%s   %d / %d" % [c.goal,int(c.count)-left,int(c.count)]
+	return c.goal
 
 func goal_keys() -> Array:
 	return LESSONS[lesson].keys if lesson>=0 and scene=="" else []
@@ -424,7 +429,7 @@ func goal_keys() -> Array:
 func goal_share() -> float:
 	if lesson>=0 or not busy_chapter() or chapter==0: return -1.
 	var c:Dictionary=CHAPTERS[chapter]
-	return clampf(log(hero.mass/c.floor)/log(c.ready/c.floor),0.,1.) if hero.mass<c.ready else -1.
+	return clampf(log(hero.mass/c.floor)/log(c.ready/c.floor),0.,1.) if not ready_told else -1.
 
 # --- lessons ---------------------------------------------------------------------------------
 
@@ -451,6 +456,7 @@ func _next_lesson(i:int) -> void:
 	did=0
 	walked=0.
 	brace_t=0.
+	hud.clear_lines(false)
 	hud.line(LESSONS[i].line,5.)
 	match LESSONS[i].id:
 		"eat":
@@ -644,7 +650,7 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 
 func hint() -> String:
 	if not hero.alive() or result!="": return ""
-	if lesson>=0 and hero.state in ["move","brace","hold"]: return ""
+	if lesson>=0 and not hero.state in ["teeter","down"]: return ""
 	return super.hint()
 
 # --- losing and winning ------------------------------------------------------------------------------
@@ -915,10 +921,10 @@ func _play_scene(step:float,dt:float) -> void:
 	match scene:
 		"fall":
 			var k:=clampf(scene_t/3.,0.,1.)
-			meteor.position=Vector3(-7.,26.,-46.).lerp(Vector3(0,.05,0),k*k)
-			meteor.scale=Vector3.ONE*lerpf(1.3,.16,k)
-			trail.scale_amount_min=lerpf(1.3,.2,k)
-			trail.scale_amount_max=lerpf(1.6,.3,k)
+			meteor.position=Vector3(-6.,24.,-40.).lerp(Vector3(0,.05,0),k*k)
+			meteor.scale=Vector3.ONE*lerpf(3.4,.22,k)
+			trail.scale_amount_min=lerpf(3.2,.25,k)
+			trail.scale_amount_max=lerpf(4.2,.4,k)
 			_film(Vector3(1.0,.35,3.4),meteor.position+Vector3.UP*.1,62.,dt,3.)
 			if k>=1.: _scene("impact")
 		"impact":
@@ -986,7 +992,7 @@ func _fling(rat,dir:Vector2) -> void:
 	camera.kick(1.)
 	hero.mass=BEATEN
 	for k in 12:
-		var p=world.spawn_morsel("bit",hero.position+Vector3.UP*.05,.0065+.003*(k%3),.04,"mineral")
+		var p=world.spawn_morsel("shard",hero.position+Vector3.UP*.05,.006+.003*(k%3),.04,"mineral")
 		p.lost=true
 		p.kick(dir.rotated(k*.55-3.)*.38,.45+.05*(k%4))
 	hud.line("쥐 한 마리에게… 몸이 조각났다.",3.4)
