@@ -17,8 +17,8 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 config/name="거인의 무게"
 config/description="사암 경기장 · 거인 전투 훈련"
 run/main_scene="res://arena.tscn"
-run/max_fps=60
 config/features=PackedStringArray("4.7", "GL Compatibility")
+run/max_fps=60
 config/icon="res://icon.svg"
 
 [display]
@@ -30,12 +30,12 @@ window/size/window_height_override=713
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
+[physics]
+
+3d/physics_engine="Jolt Physics"
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=1
-
-[physics]
-
-3d/physics_engine="Jolt Physics"
