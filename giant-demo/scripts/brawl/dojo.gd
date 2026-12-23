@@ -136,8 +136,8 @@ func start(c:Dictionary) -> void:
 	if mode in ["equal","both"]: rivals.append(spawn("rival",105.,Vector2(-4,-11),.52,["inhale","roar"],"붉은 거인",1))
 	if mode in ["colossus","both"]:
 		var b=spawn("colossus",big,Vector2(0,-34) if mode=="colossus" else Vector2(26,-40),.52,["roar","laser"],"보랏빛 거신",1 if mode=="colossus" else 2)
-		b.max_hp=130.
-		b.hp=130.
+		b.max_hp=120.
+		b.hp=120.
 		rivals.append(b)
 	if mode=="reverse":
 		var s=spawn("rival",100.,Vector2(4,-10),.5,["harden","roar"],"붉은 거인",1)
@@ -274,6 +274,7 @@ func hint() -> String:
 	if not hero.climbers.is_empty(): return "Shift 털어내기   우클릭 떼어 내기   스페이스 뒤로 깔아뭉개기"
 	if game.downed_near(hero)!=null: return "좌클릭 밟기, 누르고 있으면 제압   E 뜯어 먹고 커지기"
 	for r in rivals:
+		if r.alive() and r.h>hero.h*1.7 and r.lying(): return "좌클릭 연타!  머리가 급소" if game.head_down(hero,r) else "쓰러졌다!  머리로 달려가 때리기"
 		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<1.15*hero.h: return "우클릭 매달리기"
 	for p in game.props:
 		if p.held_by==null and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "E 먹기   우클릭 집기" if p.food>0. else "우클릭 집기"

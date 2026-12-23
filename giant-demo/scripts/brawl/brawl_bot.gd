@@ -208,6 +208,7 @@ func _colossus(dt:float) -> void:
 		if c==foe or true:
 			# Lean against whoever hauls on the head, late and not fully.
 			if me.tilt.length()>.2: i.move=-me.tilt.normalized()*lerpf(.3,.8,skill)
+			if me.leg_wear>.55 and skill>.3: rest-=dt*.8
 			if rest<=0. and me.state=="move":
 				var choices:=["brace"]
 				if me.arena.can_pluck(me,c): choices.append_array(["grab","grab"])
@@ -216,7 +217,7 @@ func _colossus(dt:float) -> void:
 				if pick==last_counter: pick=choices[rng.randi()%choices.size()]
 				last_counter=pick
 				_tap(pick)
-				rest=rng.randf_range(3.2,5.)*lerpf(1.3,.85,skill)
+				rest=rng.randf_range(4.2,6.5)*lerpf(1.35,.75,skill)
 		return
 	var to:Vector2=foe.at()-me.at()
 	var d:float=to.length()/me.h
@@ -272,7 +273,7 @@ func _climber(dt:float) -> void:
 	if climb_plan=="ankle":
 		if me.climb_s>.14: i.stick.y=-1.
 		elif rng.randf()<dt*9.: _tap("punch")
-		if big.leg_wear>.6 or me.stamina<45.: climb_plan="up"
+		if me.stamina<(45. if big.leg_wear<.6 else 18.): climb_plan="up"
 	elif climb_plan=="up":
 		if me.climb_s<.95:
 			i.stick.y=1.

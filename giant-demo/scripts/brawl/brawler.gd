@@ -47,6 +47,7 @@ var tilt := Vector2.ZERO        # lean on the ground plane; 1 = falling
 var tilt_vel := Vector2.ZERO
 var sway := Vector2.ZERO        # built up by someone hauling at the head
 var leg_wear := 0.              # hammered ankles hold less
+var leg_falls := 0             # the same trick works less well each time
 var counter := 0.               # time left for a boosted hit after saving yourself
 var dizzy := 0.
 var harden := 0.

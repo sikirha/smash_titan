@@ -103,6 +103,10 @@ func downed_near(who):
 		if nearest_skin(who,f).gap<.60*who.h: return f
 	return null
 
+func head_down(a,b) -> bool:
+	if not b.lying() or b.h<a.h*Moves.CLIMB_RATIO: return false
+	return a.at().distance_to(b.at()+b.fall_dir*.88*b.h)<.13*b.h+.6*a.h
+
 func small_target(who):
 	var best=null
 	for f in foes(who):
@@ -129,6 +133,10 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.) -> String:
 	var damage:float=d.damage*clampf(pow(ratio,1.2),.12,3.)*scale_
 	var knock:float=d.knock*ratio*scale_
 	var word_:=""
+	# The payoff for toppling a giant: its head is within reach, and it hurts.
+	if head_down(a,b) and d.limb!="all":
+		damage=maxf(damage,d.damage*.85*scale_)
+		word_="급소!"
 	if a.counter>0.:
 		power*=1.45
 		damage*=1.4
@@ -310,13 +318,14 @@ func climb_hit(who,big,kind:String) -> void:
 	match zone:
 		"ankle","leg":
 			var worn:float=.105 if zone=="ankle" else .045
-			big.leg_wear=minf(1.,big.leg_wear+worn*pow(big.upper_share/(1.-big.upper_share),.6))
+			big.leg_wear=minf(1.,big.leg_wear+worn/(1.+.45*big.leg_falls)*pow(big.upper_share/(1.-big.upper_share),.6))
 			big.hurt_by(who,.9,Vector2.ZERO)
 			var out:Vector2=Vector2(sin(big.t*7.),cos(big.t*7.))
 			big.unbalance(out*.5)
 			if big.leg_wear>=1.:
 				# The leg gives way.
-				big.leg_wear=.45
+				big.leg_wear=.2
+				big.leg_falls+=1
 				big.unbalance(-big.facing.rotated(.4*who.climb_leg)*4.4)
 				big.say("발목이 꺾였다!","hit")
 				note("heavy",big,1.4,at)
