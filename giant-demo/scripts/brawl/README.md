@@ -12,8 +12,10 @@
 - 몸(rig): `sync(f, dt)`, `point(name)`, `climb_point(leg, s, phi)`, `climb_radius(s)`, `closest_climb(at, s)`. 예: `giant_rig.gd`. 모델을 바꿔도 이 함수만 맞추면 규칙은 그대로다.
 - `Brawler.setup(mass, ref_height)`의 `ref_height`는 그 시대에서 보통 속도로 움직이는 키(m).
 
+- 자체 크기 법칙이 있으면 `setup` 전에 `law=[키, 질량, 지수]`. 몸이 자라는 시대는 `set_reference()`로 기준 키를 따라 옮긴다.
+- 사람 모양이 아닌 몸은 `core/feet/lying_line/lying_spot/head_ground`를 바꾼다. 예: `scripts/jurassic/beast.gd`.
+
 ## 남은 일 (2026-12-23)
-- `dino_play25`가 이 브랜치에서 실패한다(PASS 7, FAIL 1). `dino_visual.gd:524`의 숨쉬기 위상이 `get_instance_id()%7`이라, 메뉴에 노드가 하나 늘면 값이 바뀐다. 이전 코드(6234a7f)에 위상을 직접 넣어 보면 0, 1, 5, 6은 통과하고 2, 3, 4는 물기 뒤 발이 4~6프레임 미끄러져 실패한다. 원래 있던 발 미끄러짐을 고치고 위상을 고정할 것.
-- 거인 모델을 실제 사람 같은 모습에서 가벼운 카툰풍으로 바꾸기(사용자 요청).
-- 급소·발목 조정 뒤 `dojo40`을 다시 돌리지 않았다.
-- `GiantArena.pck` 다시 만들기.
+- 거인 모델을 실제 사람 같은 모습에서 가벼운 카툰풍으로 바꾸기(사용자 요청, 나중에).
+- 효과음은 전부 합성음. 파일을 `assets/brawl/sound/<이름>.ogg`로 넣으면 대신 쓴다.
+- PC에서 `giant-demo-windows/Build.cmd`로 `GiantArena.pck` 다시 만들기, 실제 그래픽카드에서 FPS 재기.

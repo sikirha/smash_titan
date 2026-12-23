@@ -518,7 +518,8 @@ func absorb(worth:float,material:String,special:float,by_hand:bool) -> void:
 	hero.mass*=1.+share
 	hero.hp=minf(hero.max_hp,hero.hp+clampf(share*70.,.6,10.))
 	hero_hp=maxf(hero_hp,hero.hp)
-	growth.add(material,share*MATERIAL_RATE)
+	# Stones are rarer than fruit, so each counts for more.
+	growth.add(material,share*MATERIAL_RATE*(4. if material=="mineral" else 1.))
 	if special>0.:
 		growth.add("special",special)
 		hero.say("특수광물!","good")
