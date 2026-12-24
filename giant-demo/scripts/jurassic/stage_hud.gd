@@ -63,6 +63,9 @@ static func weight(m:float) -> String:
 func _height(f) -> String:
 	return tall(f.h)
 
+func _weight(f) -> String:
+	return "  ·  "+weight(f.mass)
+
 static func tall(h:float) -> String:
 	return "%d cm" % roundi(h*100.) if h<1. else "%.1f m" % h
 
@@ -92,7 +95,6 @@ func _draw_hud() -> void:
 	hint_text=""
 	super._draw_hud()
 	hint_text=hint
-	_text(Vector2(28,84 if hero.stamina>=99. and hero.state!="climb" else 118),weight(hero.mass),16,Color(CREAM,.85))
 	_ruler(view)
 	_goal(view)
 	_pointer(view)
@@ -229,7 +231,7 @@ func _build_menu() -> void:
 	menu_title=_label("쥬라기 시대",32,CREAM)
 	rows.add_child(menu_title)
 	rows.add_child(_label("10 cm로 떨어진 거인이 먹고 부수며 자라, 12 m 공룡을 무너뜨릴 때까지.",17,Color("#dfe6d2")))
-	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 때리기, 길게 밀기  ·  우클릭 잡기, 누르고 있으면 돌려 던지기\n스페이스 덮치기  ·  Shift 버티기, 달리는 중엔 다리 태클  ·  E 먹기  ·  F 내려찍기  ·  Tab 성장 노드\n큰 공룡 곁에서 우클릭하면 매달려요. W로 오르고, 발목을 때리거나 머리를 당겨 넘어뜨려요.",15,Color("#cfd6c4")))
+	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 주먹, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 달리는 중엔 태클\nR 잡기: 커서로 가리킨 곳. 꼬리는 손에 쥐고, 다리·허리·등·목에는 매달려요. 정면은 이빨에 막히니 옆이나 뒤로  ·  C 놓기\n꼬리를 쥐면 Q로 버티며 마우스를 좌우로 크게 당겨 넘어뜨리고, 우클릭을 누르고 있다가 떼면 돌려 던져요\nE 덮치기  ·  Q 막기  ·  F 먹기  ·  1 내려찍기  ·  2 3 스킬  ·  Tab 성장 노드\n질량이 곧 체력이에요. 맞으면 작아지고, 먹거나 살점을 흡수하면 다시 커져요. 훨씬 작은 공룡은 밟고 지나가요.",15,Color("#cfd6c4")))
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)
 	rows.add_child(foot)
@@ -334,10 +336,10 @@ func _build_tree() -> void:
 
 # The nodes were written for the older controls; name the keys of this mode.
 const NOTES := {
-	"quake":"F · 땅을 내려찍어 주변을 밀어내고 사물을 부숴요",
-	"inhale":"Q · 앞의 적과 먹을 것을 끌어당겨요",
+	"quake":"1 · 땅을 내려찍어 주변을 밀어내고 사물을 부숴요",
+	"inhale":"2 · 앞의 적과 먹을 것을 끌어당겨요",
 	"headbutt":"잡은 상대에게 좌클릭 박치기가 35% 세져요",
-	"eye_laser":"Q 또는 R · 겨눈 곳을 태우며 밀어내요",
+	"eye_laser":"2 또는 3 · 겨눈 곳을 태우며 밀어내요",
 	"quake_plus":"내려찍기 범위 +35%",
 	"inhale_plus":"들이마시기 범위 +40%",
 	"headbutt_plus":"박치기 피해 +60%",

@@ -10,6 +10,7 @@ const DinoRig := preload("res://scripts/jurassic/dino_rig.gd")
 const SauropodRig := preload("res://scripts/jurassic/sauropod_rig.gd")
 const Forest := preload("res://scripts/jurassic/forest.gd")
 const StageHud := preload("res://scripts/jurassic/stage_hud.gd")
+const Moves := preload("res://scripts/brawl/brawl_moves.gd")
 const Growth := preload("res://scripts/growth.gd")
 const Pilot := preload("res://scripts/jurassic/pilot.gd")
 
@@ -23,17 +24,17 @@ const MATERIAL_RATE := 32.      # growth material for doubling-sized meals
 const CHAPTERS := [
 	{"id":"wake","name":"추락","floor":.38,"ready":0.},
 	{"id":"rat","name":"쥐에게 복수","goal":"쥐 쓰러뜨리기","kind":"repenomamus","floor":.38,"ready":3.1,"count":1,
-		"line":"아까 그 녀석보다 커져야 한다. 열매를 먹고, 버섯과 돌을 부수자.","go":"이제 비슷한 크기다. 갚아 줄 때다!","won":"쥐는 이제 내 상대가 아니다."},
+		"line":"아까 그 녀석보다 커져야 한다. 열매를 먹고, 버섯과 돌을 부수자.","go":"이제 비슷한 크기다. 정면은 이빨이다. 옆으로 돌아 꼬리를 잡자!","won":"쥐는 이제 내 상대가 아니다."},
 	{"id":"compy","name":"콤프소그나투스 무리","goal":"콤프 무리 사냥","kind":"compsognathus","floor":3.4,"ready":9.5,"count":3,
 		"line":"풀숲에서 세 마리가 몰려다닌다. 하나씩 떼어 놓아야 한다.","go":"무리 사냥을 시작하자. 하나를 집어 던지면 나머지도 맞는다.","won":"무리가 흩어졌다."},
 	{"id":"raptor","name":"랩터 한 쌍","goal":"랩터 한 쌍 쓰러뜨리기","kind":"raptor","floor":13.,"ready":72.,"count":2,
-		"line":"저 둘은 뛰어올라 덮친다. 나무만큼 커진 다음에 만나자.","go":"랩터가 웅크리면 Shift. 막으면 랩터가 나뒹군다.","won":"이제 숲이 허리 아래로 보인다."},
+		"line":"저 둘은 뛰어올라 덮친다. 나무만큼 커진 다음에 만나자.","go":"랩터가 웅크리면 Q. 막으면 랩터가 나뒹군다.","won":"이제 숲이 허리 아래로 보인다."},
 	{"id":"dilophosaurus","name":"딜로포사우루스","goal":"볏공룡 쓰러뜨리기","kind":"dilophosaurus","floor":90.,"ready":520.,"count":1,
-		"line":"볏 달린 사냥꾼은 멀리서 독침을 뱉는다. 소철과 통나무를 부수며 커지자.","go":"독침은 옆으로 피하고, 가까이 붙어서 싸우자.","won":"볏공룡이 쓰러졌다."},
+		"line":"볏 달린 사냥꾼은 멀리서 독침을 뱉는다. 소철과 통나무를 부수며 커지자.","go":"독침은 옆으로 피하고, 꼬리를 잡아 Q로 버티며 당기자.","won":"볏공룡이 쓰러졌다."},
 	{"id":"rex","name":"티라노사우루스","goal":"티라노 쓰러뜨리기","kind":"rex","floor":640.,"ready":4600.,"count":1,
-		"line":"땅이 울린다. 이 숲의 왕이다. 둥지와 큰 바위까지 먹어 치우자.","go":"물리면 WASD를 흔들어 빠져나와라. 돌진은 옆으로 피하면 틈이 생긴다.","won":"숲의 왕이 바뀌었다."},
+		"line":"땅이 울린다. 이 숲의 왕이다. 둥지와 큰 바위까지 먹어 치우자.","go":"물리면 WASD를 흔들어 빠져나와라. 물고 난 뒤가 등에 올라탈 틈이다.","won":"숲의 왕이 바뀌었다."},
 	{"id":"boss","name":"브라키오사우루스","goal":"브라키오에 매달려 무너뜨리기","kind":"brachiosaurus","floor":5200.,"ready":6200.,"count":1,
-		"line":"처음 눈떴을 때 나를 넘어간 그 발. 이제 올려다볼 만하다.","go":"다리에서 우클릭으로 매달려라. 발목을 때리거나, 등을 타고 올라가 머리를 당기자.","won":"가장 큰 것이 무너졌다."},
+		"line":"처음 눈떴을 때 나를 넘어간 그 발. 이제 올려다볼 만하다.","go":"다리나 꼬리를 가리키고 R로 매달려라. 걷는 다리에 Q로 버티면 걸려 넘어진다.","won":"가장 큰 것이 무너졌다."},
 ]
 
 # Who lives where, in metres from the crater. role: the chapter it answers for.
@@ -60,11 +61,12 @@ const LESSONS := [
 	{"id":"move","line":"몸이 부서졌다. 손바닥만 해졌다. 일단 걸어 보자.","goal":"WASD로 걷기","keys":["W","A","S","D"],"need":1},
 	{"id":"eat","line":"저 열매, 먹으면 몸이 돌아올 것 같다.","goal":"작은 열매 위로 지나가 먹기","keys":["W","A","S","D"],"need":3},
 	{"id":"hit","line":"큰 건 쪼개면 된다.","goal":"큰 열매에 다가가 때려 쪼개기","keys":["좌클릭"],"need":1},
-	{"id":"grab","line":"손에 쥘 수도 있다.","goal":"열매를 집기","keys":["우클릭"],"need":1},
-	{"id":"throw","line":"무거운 건 돌려서 던진다.","goal":"누르고 있다가 떼어 돌려 던지기","keys":["우클릭 꾹"],"need":1},
-	{"id":"dive","line":"몸을 날려 덮칠 수도 있다.","goal":"겨눈 쪽으로 덮치기","keys":["스페이스"],"need":1},
-	{"id":"brace","line":"아까는 버티지 못해서 날아갔다. 발에 힘을 주자.","goal":"제자리에서 잠깐 버티기","keys":["Shift 꾹"],"need":1},
-	{"id":"slam","line":"힘을 모아 땅을 친다.","goal":"땅 내려찍기","keys":["F"],"need":1},
+	{"id":"kick","line":"발도 쓸 수 있다.","goal":"발차기","keys":["우클릭"],"need":1},
+	{"id":"grab","line":"손에 쥘 수도 있다.","goal":"열매에 다가가 집기","keys":["R"],"need":1},
+	{"id":"throw","line":"무거운 건 돌려서 던진다.","goal":"든 채로 누르고 있다가 떼어 돌려 던지기","keys":["우클릭 꾹"],"need":1},
+	{"id":"dive","line":"몸을 날려 덮칠 수도 있다.","goal":"겨눈 쪽으로 덮치기","keys":["E"],"need":1},
+	{"id":"brace","line":"아까는 버티지 못해서 날아갔다. 발에 힘을 주자.","goal":"제자리에서 잠깐 막기","keys":["Q 꾹"],"need":1},
+	{"id":"slam","line":"힘을 모아 땅을 친다.","goal":"땅 내려찍기","keys":["1"],"need":1},
 ]
 
 var chapter := 0
@@ -77,7 +79,6 @@ var beasts := []
 var minds := []                 # one BeastBot per beast
 var growth := Growth.new()
 var locked := false
-var best_mass := 0.
 var hero_hp := 100.
 var calm_time := 0.
 var gained := 0.
@@ -88,6 +89,8 @@ var food_timer := 0.
 var camera_rival = null
 var meteor:Node3D
 var trail:CPUParticles3D
+var reach_mark:MeshInstance3D
+var reach_part := ""
 var pilot = null
 var save_path := SAVE
 var kills := 0
@@ -103,6 +106,7 @@ func _ready() -> void:
 	world.stage=self
 	add_child(world)
 	game=Match.new()
+	game.full=true
 	add_child(game)
 	game.world=world
 	world.arena=game
@@ -116,10 +120,6 @@ func _ready() -> void:
 	growth.load_saved()
 	hud=StageHud.new()
 	hud.stage=self
-	# Kicks come to this era once the practice ground feels right.
-	pad.use_first_layout()
-	hud.slam_key="F"
-	hud.skill_keys=["Q","R"]
 	hud.growth=growth
 	add_child(hud)
 	hud.camera=camera
@@ -144,6 +144,19 @@ func _ready() -> void:
 		m.hide()
 		add_child(m)
 		marks.append(m)
+	reach_mark=MeshInstance3D.new()
+	var dot:=SphereMesh.new()
+	dot.radial_segments=16
+	dot.rings=8
+	reach_mark.mesh=dot
+	var lit:=StandardMaterial3D.new()
+	lit.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	lit.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
+	lit.no_depth_test=true
+	reach_mark.material_override=lit
+	reach_mark.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	reach_mark.hide()
+	add_child(reach_mark)
 	_build_meteor()
 	start({"fresh":true})
 	playing=false
@@ -165,7 +178,7 @@ func saved() -> Dictionary:
 func _save() -> void:
 	if save_path=="": return
 	var file:=FileAccess.open(save_path,FileAccess.WRITE)
-	if file!=null: file.store_string(JSON.stringify({"chapter":chapter,"mass":hero.mass,"time":stats.time,"kills":kills,"eaten":eaten,"defeats":defeats}))
+	if file!=null: file.store_string(JSON.stringify({"chapter":chapter,"mass":hero.prime,"time":stats.time,"kills":kills,"eaten":eaten,"defeats":defeats}))
 	growth.save()
 
 func start(c:Dictionary) -> void:
@@ -206,7 +219,6 @@ func start(c:Dictionary) -> void:
 	camera.started=false
 	lesson=-1
 	ready_told=false
-	best_mass=hero.mass
 	hero_hp=hero.hp
 	locked=false
 	scene=""
@@ -226,6 +238,8 @@ func _hero(weight:float,at:Vector2) -> void:
 	var f:=Brawler.new()
 	add_child(f)
 	f.law=LAW
+	f.own_scale=true
+	f.taker=take_in
 	f.setup(weight,reference(.1*pow(weight,.4)))
 	f.title="나"
 	f.team=0
@@ -337,16 +351,18 @@ func _physics_process(dt:float) -> void:
 		camera.follow(dt)
 		_chapter_step(step)
 	camera.clear_view(game.fighters,dt)
+	for b in beasts: b.rig.set_outline(game.threat_band(hero,b) if b in rivals and b.alive() and hero.alive() else -1)
 	for r in rings:
 		r[0].show_for(r[1])
 		if r[1]!=hero and not r[1] in rivals: r[0].hide()
 	_show_marks()
+	_show_reach()
 	hud.hint_text="" if locked or scene!="" else hint()
 	hud.refresh(dt)
 	_judge(dt)
 
 func _keep_reference() -> void:
-	var now:=reference(hero.h)
+	var now:=reference(hero.usual_height())
 	if absf(now-hero.ref_height)<.004*now: return
 	ref=now
 	for f in game.fighters: f.set_reference(now)
@@ -356,19 +372,30 @@ func _far_away() -> void:
 	for b in beasts:
 		if "far" in b.rig: b.rig.far=b.at().distance_to(hero.at())>maxf(9.*b.h,30.*hero.h) and b.state=="move"
 
-# Blows chip mass off the giant, less so with thicker skin.
+# Being hit is losing weight (Brawler.weigh); here only what it looks like.
 func _wear() -> void:
 	if hero.hp<hero_hp-.01 and scene=="":
-		var lost:float=(hero_hp-hero.hp)
-		var before:float=hero.mass
-		hero.mass=maxf(_floor(),hero.mass*(1.-.0035*lost*growth.wear_scale()))
 		calm_time=0.
-		if before>hero.mass: world.chips(hero.chest_point(),.05*hero.h,Color("#8fd8c8"),clampi(int(lost*.6),2,8),-hero.facing)
+		world.chips(hero.chest_point(),.05*hero.h,Color("#8fd8c8"),clampi(int((hero_hp-hero.hp)*.6),2,8),-hero.facing)
 	hero_hp=hero.hp
-	best_mass=maxf(best_mass,hero.mass)
 
 func _floor() -> float:
-	return maxf(float(CHAPTERS[mini(chapter,CHAPTERS.size()-1)].floor),best_mass*.55)
+	return float(CHAPTERS[mini(chapter,CHAPTERS.size()-1)].floor)
+
+# Weight at full health, with all of it on the body.
+func _set_weight(kilos:float) -> void:
+	hero.prime=kilos
+	hero.hp=hero.max_hp
+	hero.weigh()
+	hero_hp=hero.hp
+
+# New weight first fills what was knocked off, then makes the giant bigger.
+func take_in(kilos:float) -> void:
+	var flesh:float=hero.prime*(1.-Moves.FLESH_FLOOR)
+	var heal:=minf(kilos,(1.-hero.hp/hero.max_hp)*flesh)
+	hero.hp=minf(hero.max_hp,hero.hp+heal/flesh*hero.max_hp)
+	hero.prime+=kilos-heal
+	hero.weigh()
 
 func _chapter_step(dt:float) -> void:
 	calm_time+=dt
@@ -440,10 +467,7 @@ func goal_share() -> float:
 func _begin_lessons() -> void:
 	scene=""
 	locked=false
-	hero.mass=BEATEN
-	hero.hp=hero.max_hp
-	hero_hp=hero.hp
-	best_mass=BEATEN
+	_set_weight(BEATEN)
 	for m in minds: m.calm=true
 	hud.title_card("쥬라기 시대","추락한 거인")
 	_next_lesson(0)
@@ -483,6 +507,7 @@ func _teach(dt:float) -> void:
 		"move":
 			walked+=hero.vel.length()*dt
 			if walked>4.*hero.h: did=1
+		"kick": if hero.state=="kick": did=1
 		"grab": if hero.state=="hold": did=1
 		"dive": if hero.state=="dive": did=1
 		"slam": if hero.state=="slam" and hero.t>.44: did=1
@@ -513,21 +538,26 @@ func cracked() -> void:
 
 # --- eating ------------------------------------------------------------------------------------
 
-func absorb(worth:float,material:String,special:float,by_hand:bool) -> void:
-	var share:=minf(worth/hero.mass,.22)
+func absorb(worth:float,material:String,special:float,by_hand:bool,own:=false) -> void:
+	if own:
+		# Its own flesh, gathered up again.
+		take_in(worth)
+		hero.say("되찾았다","good")
+		sound.play("pop",hero.position,1.,.5)
+		return
+	var share:=minf(worth/hero.prime,.22)
 	# Being much heavier than the next rival slows growth instead of ending the challenge.
 	if busy_chapter() and chapter>0:
 		var fair:float=CHAPTERS[chapter].ready*2.2
-		if hero.mass>fair: share*=pow(fair/hero.mass,2.)
-	hero.mass*=1.+share
-	hero.hp=minf(hero.max_hp,hero.hp+clampf(share*70.,.6,10.))
+		if hero.prime>fair: share*=pow(fair/hero.prime,2.)
+	take_in(share*hero.prime)
 	hero_hp=maxf(hero_hp,hero.hp)
 	# Stones are rarer than fruit, so each counts for more.
 	growth.add(material,share*MATERIAL_RATE*(4. if material=="mineral" else 1.))
 	if special>0.:
 		growth.add("special",special)
 		hero.say("특수광물!","good")
-	gained+=share*hero.mass
+	gained+=share*hero.prime
 	eaten+=1
 	if lesson>=0 and LESSONS[lesson].id=="eat": did+=1
 	sound.play("bite" if by_hand else "pop",hero.position,1.,.5)
@@ -541,9 +571,9 @@ func _draw_in(dt:float) -> void:
 		if p.gone or p.held_by!=null: continue
 		p.food=1. if 2.*p.r<h and not p.lost else 0.
 		if p.pulled>0. or p.lost or 2.*p.r>.38*h or p.thrower!=null: continue
-		if p.bit and p.age<.4: continue
+		if p.bit and p.age<p.wait: continue
 		var gap:float=Vector2(p.position.x,p.position.z).distance_to(here)-p.r-hero.radius()
-		if gap<(.95 if p.bit else .20)*h*hero.arm: p.pulled=.001
+		if gap<(.60 if p.own else (.95 if p.bit else .20))*h*hero.arm: p.pulled=.001
 	gain_shown-=dt
 	if gained>0. and gain_shown<=0.:
 		hero.say("+"+hud.weight(gained),"good")
@@ -558,7 +588,7 @@ func _harvest(_dt:float) -> void:
 		var swallowed:bool=not b.visible
 		if not swallowed and b.t<(1.6 if b.kind!="brachiosaurus" else 4.): continue
 		if not swallowed:
-			var total:float=minf(.5*b.mass,.55*hero.mass)
+			var total:float=minf(.5*b.prime,.55*hero.prime)
 			var line:Array=b.lying_line()
 			for k in 7:
 				var q:Vector2=line[0].lerp(line[1],(k+.5)/7.)
@@ -575,6 +605,7 @@ func _remove(b) -> void:
 	if b.holder!=null and b.holder.carry==b: b.holder.carry=null
 	if b.pinned_by!=null: b.pinned_by._unpin()
 	if hero.pinning==b: hero.pinning=null
+	if hero.tail_of==b: hero.enter("move")
 	var i:=beasts.find(b)
 	beasts.remove_at(i)
 	minds.remove_at(i)
@@ -601,11 +632,11 @@ func _feed_the_land(dt:float) -> void:
 	var h:float=hero.h
 	for p in game.props:
 		if p.gone or p.lost or p.bit: continue
-		if 2.*p.r<h and p.worth>.02*hero.mass and Vector2(p.position.x,p.position.z).distance_to(hero.at())<11.*h: n+=1
+		if 2.*p.r<h and p.worth>.02*hero.prime and Vector2(p.position.x,p.position.z).distance_to(hero.at())<11.*h: n+=1
 	for k in maxi(0,7-n):
 		var at:Vector2=hero.at()+Vector2.from_angle(world.rng.randf()*TAU)*world.rng.randf_range(5.,10.)*h
 		if at.length()>Forest.EDGE-2. or not world.free_spot(at,.2*h): continue
-		world._morsel_for(at,h*world.rng.randf_range(.75,1.1),hero.mass)
+		world._morsel_for(at,h*world.rng.randf_range(.75,1.1),hero.prime)
 	# Crumbs nobody picked up and fruit left far behind.
 	for p in game.props:
 		if p.bit and p.age>25. or p.position.distance_to(hero.position)>400.*p.r+30.*h and p.age>30. and p.has_meta("late"):
@@ -622,7 +653,7 @@ func _engaged() -> void:
 		var b=beasts[i]
 		if b.state=="ko" and b.t>1.: continue
 		var d:float=b.at().distance_to(hero.at())
-		var on:bool=minds[i].hunting() and d<maxf(7.*b.h,8.*hero.h) or hero.climb_on==b or hero.carry==b or b.carry==hero
+		var on:bool=minds[i].hunting() and d<maxf(7.*b.h,8.*hero.h) or hero.climb_on==b or hero.carry==b or b.carry==hero or hero.tail_of==b
 		on=on or b.hp<b.max_hp and d<3.*maxf(b.h,hero.h)
 		if on: near.append([d,b])
 	near.sort_custom(func(a,b): return a[0]<b[0])
@@ -630,6 +661,7 @@ func _engaged() -> void:
 
 func _focus():
 	if hero.climb_on!=null: return hero.climb_on
+	if hero.tail_of!=null: return hero.tail_of
 	var best=null
 	var d_best:=INF
 	for r in rivals:
@@ -656,7 +688,53 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 func hint() -> String:
 	if not hero.alive() or result!="": return ""
 	if lesson>=0 and not hero.state in ["teeter","down"]: return ""
+	match hero.state:
+		"tug":
+			if hero.tail_of==null: return ""
+			var spin:="   우클릭 누르고 있다가 떼면 돌려 던지기" if hero.tail_of.mass<=Brawler.SWING_LIMIT*hero.mass else ""
+			return ("마우스를 좌우로 크게: 당겨 넘어뜨리기" if hero.braced_tug() else "Q 누르고 버티기")+"   좌클릭 확 당기기"+spin
+		"climb":
+			var on=hero.climb_on
+			if on.state in ["shake","fall"]: return super.hint()
+			match hero.climb_zone():
+				"ankle","leg": return "Q 버티기: 걸을 때 발 걸기   좌클릭 때리기   W 오르기   E 뛰어내리기"
+				"tail": return "Q 버티기: 움직일 때 넘어뜨리기   W 등으로 오르기   좌클릭 때리기"
+				"back": return "좌클릭 때리기   F 뜯어 먹기   W 목으로   흔들면 Q"
+		"move","brace":
+			if reach_part!="" and hero.climbers.is_empty(): return reach_part
 	return super.hint()
+
+const PART_NAMES := {"tail":"꼬리","ankle":"뒤꿈치","leg":"다리","waist":"허리","back":"등","neck":"목","head":"머리"}
+
+# What R would do to the animal under the cursor, in words, with a mark on the spot.
+func _show_reach() -> void:
+	reach_part=""
+	reach_mark.hide()
+	if not hero.free_to_act() or scene!="" or lesson>=0 or rivals.is_empty(): return
+	var what:Dictionary=game.grab_choice(hero)
+	if what.is_empty() or not what.who.has_method("guards"): return
+	var b=what.who
+	if what.kind=="mount":
+		reach_part="R 올라타기   좌클릭 내려치기   우클릭 밟기   F 뜯어 먹기"
+		return
+	var name:="body"
+	var at:Vector3=b.chest_point()
+	if what.kind=="climb":
+		var s:float=what.part.s
+		name="tail" if what.part.leg==DinoRig.TAIL_WAY and s<.42 else ("ankle" if s<.17 else ("leg" if s<.42 else ("waist" if s<.58 else ("back" if s<.76 else ("neck" if s<.94 else "head")))))
+		at=b.rig.climb_point(what.part.leg,s,what.part.phi).pos
+	elif what.part=="tail":
+		name="tail"
+		at=b.rig.point("tail_grip")
+	var shut:bool=name!="tail" and b.guards(hero)
+	if shut: reach_part="정면은 이빨에 막혀요. 옆이나 뒤로 돌거나, 물고 난 틈에 R"
+	elif name=="body": reach_part="R 집어 들기"
+	elif what.kind=="climb": reach_part="R "+PART_NAMES[name]+"에 매달리기"
+	else: reach_part="R 꼬리 잡기"
+	reach_mark.show()
+	reach_mark.position=at
+	reach_mark.scale=Vector3.ONE*.055*hero.h*(1.+.15*sin(stats.time*9.))
+	reach_mark.material_override.albedo_color=Color(1.,.3,.2,.85) if shut else Color(.35,1.,.85,.85)
 
 # --- losing and winning ------------------------------------------------------------------------------
 
@@ -696,6 +774,8 @@ func _revive() -> void:
 	hero.pinned_by=null
 	hero.carry=null
 	hero.position=Vector3(spot.x,0,spot.y)
+	# Some of the flesh stays behind on the ground.
+	hero.prime=maxf(_floor(),hero.prime*.95)
 	hero.lift=0.
 	hero.lift_vel=0.
 	hero.vel=Vector2.ZERO
@@ -729,7 +809,7 @@ func _apply_growth() -> void:
 	hero.quake=growth.quake_radius_scale()
 	hero.breath=growth.inhale_range_scale()
 	hero.glare=growth.laser_power()
-	hero.hide=.74*pow(.86,mini(tries,4))
+	hero.hide=1.0*growth.wear_scale()*pow(.86,mini(tries,4))
 	hero.brow=(1.35 if growth.has_skill("headbutt") else 1.)*growth.headbutt_power()
 	hero.skills=[]
 	if growth.has_skill("inhale"): hero.skills.append("inhale")
@@ -985,7 +1065,6 @@ func _play_scene(step:float,dt:float) -> void:
 
 func _fling(rat,dir:Vector2) -> void:
 	game.note("heavy",hero,1.4)
-	hero.hp=hero.max_hp
 	hero.tilt=Vector2.ZERO
 	hero.tilt_vel=Vector2.ZERO
 	hero.freeze=0.
@@ -995,7 +1074,7 @@ func _fling(rat,dir:Vector2) -> void:
 	slow=.55
 	last_slow=stats.time
 	camera.kick(1.)
-	hero.mass=BEATEN
+	_set_weight(BEATEN)
 	for k in 12:
 		var p=world.spawn_morsel("shard",hero.position+Vector3.UP*.05,.006+.003*(k%3),.04,"mineral")
 		p.lost=true

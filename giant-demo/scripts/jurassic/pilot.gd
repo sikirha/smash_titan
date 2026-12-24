@@ -10,6 +10,47 @@ class Hunter extends Bot:
 		var skin:Dictionary=me.arena.nearest_skin(me,foe)
 		return [skin.planar-me.at(),skin.gap/me.h+.25]
 
+	var pull:=1.
+	var pull_in:=0.
+	var tail_plan:=""
+
+	func _emergency(dt:float) -> bool:
+		if me.state=="tug":
+			_on_tail(dt)
+			return true
+		if me.state=="climb" and kind=="equal":
+			_on_back(dt)
+			return true
+		return super._emergency(dt)
+
+	# Digs in and hauls from side to side, or swings what is light enough.
+	func _on_tail(dt:float) -> void:
+		var i=me.intent
+		var big=me.tail_of
+		if big==null: return
+		if me.t<dt*2.: tail_plan="spin" if rng.randf()<.5 and big.mass<=me.SWING_LIMIT*me.mass else "haul"
+		if tail_plan=="spin":
+			if me.t>.4 and not hold.has("kick"): _hold("kick",rng.randf_range(.8,1.6))
+			return
+		i.down["brace"]=true
+		hold["brace"]=.05
+		pull_in-=dt
+		if pull_in<=0.:
+			pull=-pull
+			pull_in=lerpf(.6,.28,skill)
+		i.aim=me.position+me.dir3(me.facing.rotated(1.1*pull))*me.h*3.
+		if big.state in ["windup","punch"] and rng.randf()<dt*6.*skill: _tap("punch")
+
+	func _on_back(dt:float) -> void:
+		var i=me.intent
+		var big=me.climb_on
+		if big.state=="shake" and big.t>reaction()*big.tempo or me.climb_zone() in ["ankle","leg","tail"]:
+			i.down["brace"]=true
+			hold["brace"]=.06
+			if big.state=="shake": return
+		if me.stamina<12.: _tap("jump")
+		elif rng.randf()<dt*6.: _tap("eat" if me.hp<60. and rng.randf()<.3 else "punch")
+
 var stage
 var bot := Hunter.new()
 var rng := RandomNumberGenerator.new()
@@ -50,7 +91,7 @@ func step(dt:float) -> void:
 		_unstick(dt)
 		return
 	_timers(dt)
-	if me.state in ["teeter","held","down","lock"]:
+	if me.state in ["teeter","held","down","lock","mount","tug","climb"]:
 		bot.foe=me
 		bot._emergency(dt)
 		return
@@ -90,7 +131,7 @@ func _forage(dt:float) -> void:
 	var i=me.intent
 	if me.state=="hold":
 		if tapped<=0.:
-			i.tap("eat" if me.carry!=null and "food" in me.carry and me.carry.food>0. else "jump")
+			i.tap("eat" if me.carry!=null and "food" in me.carry and me.carry.food>0. else "drop")
 			tapped=.3
 		return
 	# Run from anything hunting that is too big to fight.
@@ -184,8 +225,12 @@ func _lesson(dt:float) -> void:
 		"grab": _go(.38,1.,"grab",dt)
 		"throw":
 			if me.state=="hold":
-				if me.t>.3 and not bot.hold.has("grab"): _hold("grab",.9)
+				if me.t>.3 and not bot.hold.has("kick"): _hold("kick",.9)
 			else: _go(.38,1.,"grab",dt)
+		"kick":
+			if tapped<=0. and me.state=="move":
+				i.tap("kick")
+				tapped=1.
 		"dive":
 			if tapped<=0. and me.state=="move":
 				i.tap("jump")

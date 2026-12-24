@@ -47,6 +47,9 @@ func _all() -> void:
 	_bodies()
 	_opening()
 	_eating()
+	_tails()
+	_climbing()
+	_small()
 	_defeat()
 	_boss()
 	_saving()
@@ -83,8 +86,12 @@ func _eating() -> void:
 	ok(s.hero.mass<before*1.25,"one bite never adds more than a quarter")
 	before=s.hero.mass
 	s.hero.hurt_by(null,30.,Vector2.RIGHT)
-	s._wear()
-	ok(s.hero.mass<before and s.hero.mass>before*.8,"being hit chips off some weight (%.1f to %.1f kg)" % [before,s.hero.mass])
+	run(.1,func(): return false)
+	ok(s.hero.mass<before*.9 and s.hero.mass>before*.6,"being hit costs weight (%.1f to %.1f kg)" % [before,s.hero.mass])
+	var hurt:float=s.hero.mass
+	var full_:float=s.hero.prime
+	s.absorb(1.,"protein",0.,false)
+	ok(s.hero.mass>hurt and is_equal_approx(s.hero.prime,full_),"eating first puts lost flesh back")
 	s.hero.position=Vector3(0,0,60.)
 	run(6.,func(): return false)
 	ok(s._near_food(11.,.1,1.)>=4,"food turns up around the giant wherever it is")
@@ -93,6 +100,130 @@ func _eating() -> void:
 	rat.hurt_by(s.hero,999.,Vector2.RIGHT)
 	var kills:int=s.kills
 	ok(run(6.,func(): return s.kills>kills)>0. and s.game.props.any(func(p): return p.material=="protein" and not p.gone),"a beaten animal leaves meat")
+
+# The giant alone with one animal, `far` in heights of the animal; heading 1 turns its tail to the giant.
+func pair(kind:String,mass_:float,far:float,heading:float,aside:=0.):
+	begin({"fresh":true,"chapter":1,"mass":mass_},false)
+	var foe=null
+	for b in s.beasts.duplicate():
+		if foe==null and b.kind==kind: foe=b
+		else: s._remove(b)
+	for p in s.game.props: p.queue_free()
+	s.game.props.clear()
+	var me=s.hero
+	var spot:=Vector2.ZERO
+	for i in 400:
+		spot=s.world.ring_point(3.*me.h,60.+3.*me.h)
+		if s.world.free_spot(spot,3.*me.h): break
+	me.position=Vector3(spot.x,0,spot.y)
+	foe.position=me.position+Vector3(far*foe.h,0,-aside*foe.h)
+	me.facing=Vector2(1,0)
+	me.look=me.facing
+	foe.facing=Vector2(heading,0)
+	me.intent.clear()
+	me.intent.aim=foe.position
+	drive(foe,.1,Callable())
+	return foe
+
+# Steps the fight alone, without minds or stage; `each` gets the tick number and may end it by returning true.
+func drive(foe,time:float,each:Callable) -> bool:
+	for i in int(time/DT):
+		foe.intent.clear()
+		if each.is_valid() and each.call(i): return true
+		s.game.step(DT)
+	return false
+
+func point_at(p:Vector3) -> void:
+	var i=s.hero.intent
+	i.ray_from=p+Vector3(0,.5,3.)*s.hero.h
+	i.ray=(p-i.ray_from).normalized()
+	i.aim=p
+
+func grab_at(foe,part:String) -> void:
+	point_at(foe.rig.point(part))
+	s.hero.intent.press("grab")
+	s.hero.intent.release("grab")
+
+func _tails() -> void:
+	var me
+	var foe=pair("raptor",75.,.85,1.)
+	me=s.hero
+	grab_at(foe,"tail_grip")
+	ok(drive(foe,1.,func(_i): return me.state=="tug"),"R on the tail of something as big takes hold of it")
+	var apart:=[0.]
+	var fell:=drive(foe,5.,func(i):
+		me.intent.down["brace"]=true
+		foe.hunting=true
+		foe.intent.move=Vector2(1,0)
+		if me.state=="tug": apart[0]=maxf(apart[0],me.rig.point("hand_r").distance_to(foe.rig.point("tail_grip"))/me.h)
+		me.intent.aim=me.position+me.dir3(me.facing.rotated(1.1 if (i/22)%2==0 else -1.1))*me.h*3.
+		return foe.state=="fall")
+	ok(fell and foe.hp<foe.max_hp,"digging in and hauling from side to side topples it")
+	foe=pair("raptor",75.,.85,1.)
+	me=s.hero
+	grab_at(foe,"tail_grip")
+	drive(foe,1.,func(_i): return me.state=="tug")
+	me.intent.press("kick")
+	var swung:=drive(foe,1.5,func(_i): return me.spin>.8)
+	ok(swung and foe.holder==me and me.hold_kind=="tail" and me.rig.point("hand_r").distance_to(foe.rig.point("tail_grip"))<.35*me.h,"holding the right button swings it by the tail, hands on the tail")
+	me.intent.release("kick")
+	var from:Vector2=foe.at()
+	drive(foe,1.5,Callable())
+	ok(foe.holder==null and foe.at().distance_to(from)>1.*me.h and foe.hp<foe.max_hp,"letting go throws it (%.1f heights)" % (foe.at().distance_to(from)/me.h))
+	foe=pair("rex",1200.,.8,1.)
+	me=s.hero
+	grab_at(foe,"tail_grip")
+	drive(foe,1.,func(_i): return me.state in ["tug","climb"])
+	me.intent.press("kick")
+	drive(foe,1.,Callable())
+	ok(foe.holder==null,"one far too heavy cannot be swung")
+
+func _climbing() -> void:
+	var foe=pair("rex",4700.,.9,-1.)
+	var me=s.hero
+	grab_at(foe,"neck")
+	ok(not drive(foe,1.2,func(_i): return me.state=="climb"),"nobody gets on from right in front of the jaws")
+	var zones:=[]
+	for part in ["foot_r","chest","neck"]:
+		foe=pair("rex",4700.,.05,1.,.45)
+		me=s.hero
+		grab_at(foe,part)
+		drive(foe,1.5,func(_i): return me.state=="climb")
+		zones.append(me.climb_zone() if me.state=="climb" else me.state)
+	ok(zones[0] in ["ankle","leg"] and zones[1] in ["waist","back"] and zones[2] in ["back","neck","head"] and zones[1]!=zones[2],"the cursor picks where to cling: %s" % [zones])
+	foe=pair("rex",4700.,.05,1.,.45)
+	me=s.hero
+	grab_at(foe,"foot_r")
+	drive(foe,1.5,func(_i): return me.state=="climb")
+	ok(drive(foe,8.,func(_i):
+		me.intent.down["brace"]=true
+		foe.hunting=true
+		foe.intent.move=Vector2(1,0)
+		return foe.state=="fall"),"hanging on to a walking leg with Q trips it")
+
+func _small() -> void:
+	var foe=pair("raptor",75.,1.05,-1.)
+	var me=s.hero
+	var heavy:float=foe.mass
+	me.intent.press("kick")
+	me.intent.release("kick")
+	drive(foe,.6,Callable())
+	ok(foe.hp<foe.max_hp and foe.mass<heavy,"a kick lands and costs the animal weight (%.0f to %.0f kg)" % [heavy,foe.mass])
+	foe=pair("compsognathus",150.,1.6,1.)
+	me=s.hero
+	ok(drive(foe,2.,func(_i):
+		me.intent.move=Vector2(1,0)
+		return not foe.alive()) and foe.flat,"something ten times lighter is trodden flat")
+	me.intent.clear()
+	begin({"fresh":true,"chapter":2,"mass":12.},false)
+	var compy=s.beasts.filter(func(b): return b.kind=="compsognathus")[0]
+	me=s.hero
+	me.position=compy.position+Vector3(1.2*me.h,0,0)
+	run(.5,func(): return false)
+	compy.hurt_by(me,compy.max_hp*.6,Vector2.LEFT)
+	var near:float=compy.at().distance_to(me.at())
+	run(2.5,func(): return false)
+	ok(compy.at().distance_to(me.at())>near+1.5*me.h,"a badly hurt compy runs away (%.1f heights)" % (compy.at().distance_to(me.at())/me.h))
 
 func _defeat() -> void:
 	begin({"fresh":true,"chapter":3,"mass":60.},false)
@@ -139,11 +270,27 @@ func _keys() -> void:
 	run(1.2,func(): return false)
 	key(KEY_W,false)
 	ok(s.hero.at().y<from.y-.05,"W walks into the picture (%.2f m)" % (from.y-s.hero.at().y))
-	key(KEY_SPACE,true)
+	key(KEY_E,true)
 	await process_frame
-	ok(run(.5,func(): return s.hero.state=="dive")>0.,"space dives")
-	key(KEY_SPACE,false)
-	run(2.5,func(): return false)
+	ok(run(.5,func(): return s.hero.state=="dive")>0.,"E dives")
+	key(KEY_E,false)
+	run(2.5,func(): return s.hero.state=="move")
+	for b in [MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_LEFT]:
+		run(1.,func(): return s.hero.state=="move")
+		var e:=InputEventMouseButton.new()
+		e.button_index=b
+		e.pressed=true
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+		var want:="kick" if b==MOUSE_BUTTON_RIGHT else "punch"
+		ok(run(.4,func(): return s.hero.state==want)>0.,"the %s button is a %s" % ["right" if want=="kick" else "left",want])
+		e=e.duplicate()
+		e.pressed=false
+		Input.parse_input_event(e)
+		Input.flush_buffered_events()
+		await process_frame
+	run(1.5,func(): return s.hero.state=="move")
 	tap(KEY_TAB)
 	await process_frame
 	ok(s.hud.growth_open() and not s.playing,"Tab opens the growth nodes and stops the fight")

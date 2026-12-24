@@ -292,7 +292,7 @@ func hint() -> String:
 		if r.alive() and r.h>hero.h*1.7 and r.lying(): return "좌클릭 연타!  머리가 급소" if game.head_down(hero,r) else "쓰러졌다!  머리로 달려가 때리기"
 		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<2.2*hero.h: return "커서로 부위를 가리키고 R: 뛰어올라 매달리기"
 	for p in game.props:
-		if p.held_by==null and p.flesh<=0. and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "F 먹기   R 집기" if p.food>0. else "R 집기"
+		if p.held_by==null and not p.loose() and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "F 먹기   R 집기" if p.food>0. else "R 집기"
 	return ""
 
 func _against(lean:Vector2) -> String:

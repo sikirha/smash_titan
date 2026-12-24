@@ -8,11 +8,19 @@ var special := 0.               # special ore inside
 var hull := 1.                  # blows of an equal-sized giant it takes
 var bit := false                # loose crumb that flies to the giant
 var age := 0.
+var wait := .4                  # a loose piece lies this long before it can be drawn in
+var own := false                # flesh of the giant itself
 var lost := false               # beaten out of the giant: only for others
 var pulled := 0.                # seconds since the giant started drawing it in
 var stage                       # Jurassic, told when something is eaten
 var tint := Color.WHITE
 var glow_node:Node3D
+
+func loose() -> bool:
+	return bit or lost or pulled>0.
+
+func scrap() -> bool:
+	return bit or lost
 
 func hit_by(who,move:Dictionary) -> bool:
 	if bit or who!=stage.hero: return false
@@ -51,4 +59,4 @@ func tick(dt:float) -> void:
 	if k>=1. or position.distance_to(goal)<.12*who.h:
 		gone=true
 		hide()
-		stage.absorb(worth,material,special,false)
+		stage.absorb(worth,material,special,false,own)

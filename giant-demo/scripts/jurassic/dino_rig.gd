@@ -4,6 +4,8 @@ extends Node3D
 # state of a Beast. Rules may ask it for point(), climb_point(), climb_radius()
 # and closest_climb(), exactly like the giant's rig.
 
+const Rim := preload("res://scripts/brawl/giant_rig.gd")
+const TAIL_WAY := 3.            # the route along the tail, next to the two legs
 const Model := preload("res://scripts/dino_visual.gd")
 # Drawn height for one model unit, standing (see dino_hunt.gd; rex measured by the jurassic test).
 const UNIT_HEIGHT := {"repenomamus":1.665,"compsognathus":2.084,"raptor":2.164,"dilophosaurus":2.635,"rex":2.70}
@@ -29,6 +31,18 @@ var skipped := 0.
 var yaw_rate := 0.
 var last_yaw := 0.
 var glow := Color(1.,.45,.3)
+var seen_blow := 0
+var flinch := Vector2.ZERO      # the body giving way to a blow
+var flinch_v := Vector2.ZERO
+var neck_flinch := Vector2.ZERO
+var neck_v := Vector2.ZERO
+var tail_flinch := 0.
+var tail_v := 0.
+var tail_off:=Vector3(0,.32,-.62)   # from the feet to where a tail is held, in heights, facing +z
+var tail_aim := 0.              # held tail pointing at the hands that hold it
+var stance_yaw := 0.
+var outline:ShaderMaterial
+var outline_band := -1
 
 func setup(kind:String) -> void:
 	v=Model.new()
@@ -41,6 +55,18 @@ func setup(kind:String) -> void:
 func skin() -> StandardMaterial3D:
 	return v.skin_material
 
+# Coloured rim, as on the giants: can the player overpower this one right now?
+func set_outline(band:int) -> void:
+	if band==outline_band: return
+	outline_band=band
+	if outline==null:
+		outline=ShaderMaterial.new()
+		outline.shader=Shader.new()
+		outline.shader.code=Rim.RIM_CODE
+		outline.set_shader_parameter("width",.006*unit)
+	if band>=0: outline.set_shader_parameter("ink",Rim.RIM_INK[band])
+	skin().next_pass=outline if band>=0 else null
+
 # --- joints for the rules -------------------------------------------------------------
 
 func point(name:String) -> Vector3:
@@ -52,6 +78,7 @@ func point(name:String) -> Vector3:
 		"chest": return v.trunk.to_global(Vector3(0,.16,.42))
 		"hips": return v.trunk.to_global(Vector3(0,.12,-.38))
 		"tail": return v.tail[-1].global_position
+		"tail_grip": return v.tail[2].global_position
 	match name.get_slice("_",0):
 		"foot": return v.ankles[i].global_position
 		"knee": return v.shins[i].global_position
@@ -59,14 +86,44 @@ func point(name:String) -> Vector3:
 		"hand","elbow": return v.arms[i].global_position
 	return v.trunk.global_position
 
+# Capsules for blows that have to touch: [part, from, to, radius].
+func shapes() -> Array:
+	var g:float=v.girth/unit*who_h
+	var hips:=point("hips")
+	var chest:=point("chest")
+	var throat:Vector3=v.throat.to_global(Vector3(0,.10,.12))
+	var nape:Vector3=v.throat.to_global(Vector3(0,.38,v.neck_len*.8))
+	var out:=[["belly",hips,chest,.42*g],["chest",chest,throat,.36*g],["chest",throat,nape,.26*g],
+		["head",v.skull.global_position,point("jaw"),v.skull_width/unit*who_h*.8]]
+	for i in v.tail.size()-1: out.append(["tail",v.tail[i].global_position,v.tail[i+1].global_position,[.28,.20,.13,.08][mini(i,3)]*g])
+	for i in 2:
+		var side:="leg_l" if i==1 else "leg_r"
+		out.append([side,v.thighs[i].global_position,v.shins[i].global_position,.17*g])
+		out.append([side,v.shins[i].global_position,v.ankles[i].global_position,.10*g])
+	return out
+
+# What it strikes with: [joint behind, far end, radius].
+func limb(name:String) -> Array:
+	match name:
+		"tail": return [v.tail[1].global_position,v.tail[-1].to_global(Vector3(0,0,-.4)),.10*v.girth/unit*who_h]
+		"ram": return [point("chest"),point("jaw"),.36*v.girth/unit*who_h]
+	return [v.skull.global_position,point("jaw"),v.skull_width/unit*who_h]
+
 # [distance along the route, joint, radius in body heights]: up a leg, along the
 # back, up the neck.
 func stops(leg:float) -> Array:
 	var l:="_l" if leg<0. else "_r"
 	var i:=1 if leg<0. else 0
 	var g:float=v.girth/unit
+	if leg==TAIL_WAY:
+		var t:Array=v.tail
+		return [[0.,t[3].global_position,.10*g],[.14,t[2].global_position,.16*g],[.28,t[1].global_position,.23*g],[.42,t[0].global_position,.32*g]]+_ridge(g)
 	return [[0.,point("foot"+l),.10*g],[.10,v.hocks[i].global_position,.09*g],[.22,point("knee"+l),.15*g],
-		[.42,point("hip"+l),.24*g],[.50,v.trunk.to_global(Vector3(0,.15,-.42)),.42*g],[.68,v.trunk.to_global(Vector3(0,.14,.44)),.44*g],
+		[.42,point("hip"+l),.24*g]]+_ridge(g)
+
+# From the hips on, every way up is the same: back, neck, head.
+func _ridge(g:float) -> Array:
+	return [[.50,v.trunk.to_global(Vector3(0,.15,-.42)),.42*g],[.68,v.trunk.to_global(Vector3(0,.14,.44)),.44*g],
 		[.80,v.throat.to_global(Vector3(0,.10,.12)),.32*g],[.91,v.throat.to_global(Vector3(0,.38,v.neck_len*.8)),.25*g],
 		[1.,v.skull.to_global(Vector3(0,.12,.14)),v.skull_width/unit]]
 
@@ -78,15 +135,18 @@ func _route(leg:float,s:float) -> Array:
 			return [list[i][1].lerp(list[i+1][1],k),lerpf(list[i][2],list[i+1][2],k)]
 	return [list[-1][1],list[-1][2]]
 
-func climb_radius(s:float) -> float:
-	return float(_route(1.,s)[1])*who_h
+func climb_radius(s:float,leg:=1.) -> float:
+	return float(_route(leg,s)[1])*who_h
+
+func _spine_at(leg:float,s:float) -> Vector3:
+	return _route(leg,s)[0]
 
 func climb_point(leg:float,s:float,phi:float) -> Dictionary:
 	var here:=_route(leg,s)
 	var up:Vector3=(_route(leg,minf(1.,s+.04))[0]-_route(leg,maxf(0.,s-.04))[0]).normalized()
 	var b:Basis=v.trunk.global_transform.basis.orthonormalized()
 	# On the legs "behind" is the tail side, on the trunk it is the ridge of the back.
-	var ridge:=(-b.z).lerp(b.y,smoothstep(.36,.48,s)).normalized()
+	var ridge:=(-b.z).lerp(b.y,smoothstep(.36,.48,s)).normalized() if leg!=TAIL_WAY else b.y
 	var normal:=ridge*cos(phi)-b.x*sin(phi)
 	normal=(normal-up*normal.dot(up)).normalized()
 	return {"pos":here[0]+normal*here[1]*who_h,"normal":normal,"up":up}
@@ -104,7 +164,7 @@ func closest_climb(from:Vector3,s:float) -> Dictionary:
 	return best
 
 func routes() -> Array:
-	return [-1.,1.]
+	return [-1.,1.,TAIL_WAY]
 
 # --- pose ------------------------------------------------------------------------------
 
@@ -134,9 +194,43 @@ func sync(f,dt:float) -> void:
 	lean=lean.lerp(f.tilt,1.-exp(-dt*16.))
 	struggle=lerpf(struggle,1. if f.state=="teeter" else smoothstep(.12,.5,lean.length()),1.-exp(-9.*dt))
 	shiver=lerpf(shiver,1. if f.state=="shake" else (.7 if f.state=="down" and f.pinned_by!=null else 0.),1.-exp(-10.*dt))
+	_feel(f,dt)
 	_place(f)
 	_pose(f,own,pace)
+	_flatten(f)
 	_look(f,dt)
+
+# Springs that answer each blow at the part it struck, as on the giants.
+func _feel(f,dt:float) -> void:
+	if f.blow_id!=seen_blow:
+		seen_blow=f.blow_id
+		var b:Dictionary=f.blow
+		var k:float=9.*clampf(.3+.7*b.force,.4,1.3)
+		var here:=Vector2(b.dir.dot(Vector2(f.facing.y,-f.facing.x)),b.dir.dot(f.facing))   # to its left, ahead
+		match b.part:
+			"head": neck_v+=here*k*1.6
+			"tail": tail_v+=here.x*k*1.3
+			"chest":
+				neck_v+=here*k*.7
+				flinch_v+=here*k*.8
+			_: flinch_v+=here*k
+	var step:float=dt*f.tempo*(1. if f.freeze<=0. else .45)
+	flinch_v+=(-150.*flinch-14.*flinch_v)*step
+	flinch=(flinch+flinch_v*step).limit_length(.8)
+	neck_v+=(-130.*neck_flinch-12.*neck_v)*step
+	neck_flinch=(neck_flinch+neck_v*step).limit_length(1.1)
+	tail_v+=(-110.*tail_flinch-10.*tail_v)*step
+	tail_flinch=clampf(tail_flinch+tail_v*step,-1.,1.)
+	var goal:=0.
+	if f.tugged_by!=null:
+		# The tail bends toward whoever has hold of it.
+		var to:Vector2=(f.tugged_by.at()-f.ahead(-.3)).normalized()
+		goal=clampf((-f.facing).angle_to(to),-1.3,1.3)
+	tail_aim=lerpf(tail_aim,goal,1.-exp(-9.*dt))
+
+# Trodden on: pressed into the ground.
+func _flatten(f) -> void:
+	if f.flat: scale.y=maxf(.12,1.-6.*f.t)*scale.x
 
 func _place(f) -> void:
 	var yaw:=atan2(f.facing.x,f.facing.y)
@@ -146,7 +240,10 @@ func _place(f) -> void:
 	var at:Vector3=f.position
 	if f.state=="held" and f.holder!=null and f.holder.spin>0.:
 		var out:=Vector3(f.holder.facing.x,0,f.holder.facing.y)
-		b=Basis(Vector3.UP,atan2(-out.x,-out.z))*Basis(Vector3.RIGHT,-.25)
+		if f.holder.hold_kind=="tail": b=Basis(Vector3.UP,atan2(out.x,out.z))
+		else: b=Basis(Vector3.UP,atan2(-out.x,-out.z))*Basis(Vector3.RIGHT,-.25)
+	elif f.state=="held" and f.holder!=null and f.holder.hold_kind=="tail":
+		b=b*Basis(Vector3.RIGHT,1.35+.12*sin(clock*11.))
 	elif f.state=="held": b=b*Basis(Vector3.RIGHT,-.35+.12*sin(clock*13.))
 	elif f.state=="thrown":
 		var out:=Vector3(f.fall_dir.x,0,f.fall_dir.y)
@@ -208,8 +305,8 @@ func _pose(f,own:float,pace:float) -> void:
 			var d:Dictionary=f.data()
 			var wind:=smoothstep(0.,d.hit*.75,f.t)*(1.-smoothstep(d.hit*.8,d.hit,f.t))
 			var whip:=smoothstep(d.hit*.8,d.until,f.t)*(1.-smoothstep(d.until,d.end,f.t))
-			body_yaw=-.55*wind+1.05*whip
-			tail_yaw=-.40*wind+.75*whip
+			body_yaw=(-.55*wind+1.05*whip)*f.tail_side
+			tail_yaw=(-.40*wind+.75*whip)*f.tail_side
 		else: jaw+=.62*smoothstep(0.,f.data().hit*.6,f.t)*(1.-smoothstep(f.data().hit*.85,f.data().hit+.03,f.t))
 	if down>.5 and f.state=="ko": jaw=.35
 	var breath:=sin(clock*2.)*.016
@@ -221,10 +318,15 @@ func _pose(f,own:float,pace:float) -> void:
 	v.throat.rotation=Vector3(.12*run+neck_up+maxf(0.,bite)*.18-maxf(0.,-bite)*.8+low*.55-tip_ahead*.5+down*.15,yaw_rate*.2+.04*sin(clock*1.3)+worry-body_yaw*.7+tip_side*.4-shake_*.3,0)
 	v.skull.rotation=Vector3(-maxf(0.,bite)*.12-pitch*.8-neck_up*.35+.04*cos(phase*2.)*walk,worry*.4-shake_*.2,-side*down*.3)
 	v.mandible.rotation.x=jaw
+	v.trunk.rotation+=Vector3(flinch.y*.45,flinch.x*.25,-flinch.x*.55)
+	v.trunk.position+=Vector3(flinch.x*.12,-absf(flinch.y)*.06,flinch.y*.14)
+	v.throat.rotation+=Vector3(neck_flinch.y*.4-absf(neck_flinch.x)*.1,neck_flinch.x*.8,-neck_flinch.x*.3)
+	v.skull.rotation+=Vector3(-neck_flinch.y*.3,neck_flinch.x*.4,0)
+	if bite>0. and f.move_name!="tail": _aim_jaws(f,bite)
 	for i in v.tail.size():
 		var k:float=1./(1.+.3*i)
 		v.tail[i].rotation=Vector3(.03+.028*sin(clock*1.3-i*.65)-tip_ahead*.25*k-pitch*.35*k,
-			.067*sin(clock*1.55-i*.65)+.115*sin(phase-i*.48)*walk-yaw_rate*.09+tail_yaw*(1.+.15*i)*.8+tip_side*.4*k+sin(clock*8.-i*.9)*.14*struggle+shake_*.35,0)
+			.067*sin(clock*1.55-i*.65)+.115*sin(phase-i*.48)*walk-yaw_rate*.09+tail_yaw*(1.+.15*i)*.8+tip_side*.4*k+sin(clock*8.-i*.9)*.14*struggle+shake_*.35-tail_flinch*(.35+.1*i)-tail_aim*(.55 if i==0 else .22),0)
 		if v.species=="rex": v.tail[i].rotation.x-=[.18,.18,.14,.08][i]*(1.-down)
 	for i in 2:
 		var s:=-1. if i==0 else 1.
@@ -233,6 +335,17 @@ func _pose(f,own:float,pace:float) -> void:
 		v.wrists[i].rotation.x=-.12+maxf(0.,bite)*.3
 		_leg(i,s,f,pace)
 	v.gait_valid=true
+	if f.state=="held": tail_off=(point("tail_grip")-global_position).rotated(Vector3.UP,-atan2(f.facing.x,f.facing.y))/f.h
+
+# The last of the way the jaws take themselves: shoulders forward, neck round and down.
+func _aim_jaws(f,out:float) -> void:
+	for pass_ in 2:
+		var goal:=to_local(f.bite_at)
+		var tip:=to_local(point("jaw"))
+		var base:Vector3=to_local(v.throat.global_position)
+		v.trunk.position.z+=clampf(goal.z-tip.z+.10,-.35,.40)*out*.6
+		v.throat.rotation.y+=clampf(atan2(goal.x-base.x,maxf(.3,goal.z-base.z))-atan2(tip.x-base.x,maxf(.3,tip.z-base.z)),-.7,.7)*out*.7
+		v.throat.rotation.x+=clampf((tip.y-goal.y)/(tip.distance_to(base)+.2),-.6,.8)*out*.6
 
 # One foot of a biped: planted while it carries, swinging forward in between.
 func _leg(i:int,s:float,f,pace:float) -> void:

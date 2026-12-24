@@ -9,10 +9,10 @@ extends "res://scripts/brawl/brawler.gd"
 const KINDS := {
 	"repenomamus":   {"stature":1.,"long":[.55,.75],"girth":.27,"speed":[.55,1.75],"turn":9.,"hp":62.,"upper":.52,"frail":2.6,"moves":["nip","charge"]},
 	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"turn":12.,"hp":34.,"upper":.52,"frail":5.,"moves":["nip"]},
-	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"turn":9.,"hp":66.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
-	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"turn":6.,"hp":92.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
-	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"turn":4.6,"hp":150.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
-	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"turn":2.2,"hp":290.,"upper":.60,"frail":1.,"moves":["tail"]},
+	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
+	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
+	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"turn":4.6,"hp":200.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
+	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"moves":["tail"]},
 }
 const WINDUP := {"charge":.62,"pounce":.42,"spit":.5,"tail":.0}
 
@@ -24,6 +24,10 @@ var planned := ""               # move after the windup
 var fed := false                # carcass already given up its meat
 var spat := 0.
 var chew := 0.
+var bite_at := Vector3.ZERO     # where the jaws are going
+var tail_side := 1.             # which way the tail whips
+var turn_rate := 0.             # radians per own second, smoothed
+var flat := false               # trodden into the ground
 
 func set_kind(name:String) -> void:
 	kind=name
@@ -33,6 +37,14 @@ func set_kind(name:String) -> void:
 	hp=max_hp
 	frail=body.frail
 	skills=[]
+	own_scale=true
+
+func tick(dt:float) -> void:
+	var before:=facing
+	super.tick(dt)
+	if freeze>0. or dt<=0.: return
+	turn_rate=lerpf(turn_rate,before.angle_to(facing)/(dt*tempo),1.-exp(-8.*dt))
+	trip_load=maxf(0.,trip_load-.10*dt*tempo)
 
 func height_for(m:float) -> float:
 	return super.height_for(m)*float(body.get("stature",1.))
@@ -60,6 +72,67 @@ func lying_line() -> Array:
 func lying_spot() -> Vector2:
 	return at()+lying_side()*.1*h
 
+func seat() -> Dictionary:
+	# Astride the flank, just behind the shoulder, fists on the neck.
+	return {"at":at()+lying_side()*.12*h+facing*.05*h,"dir":facing,"high":girth_up(),"mark":rig.point("neck")}
+
+func girth_up() -> float:
+	return body.girth*h*.8
+
+# Even a lighter giant keeps an animal on its side for a few blows.
+func stays_pinned(share:float) -> bool:
+	return share>=.22
+
+func hp_cap() -> float:
+	return max_hp
+
+# Flesh belongs to the giant; animals only bleed.
+func gain(_weight:float) -> void:
+	pass
+
+func _escape_burst(_amount:float) -> void:
+	pass
+
+# How fast it goes, as a share of its chase.
+func stride_share() -> float:
+	return vel.length()/(h*tempo*body.speed[1])
+
+func tangle(amount:float) -> void:
+	trip_load+=amount/(1.+.5*trips)
+
+# Jaws and claws keep hands off from the front. Openings: after a bite, off balance,
+# or from the side and behind.
+func guards(who) -> bool:
+	if kind=="brachiosaurus" or mass<.7*who.mass or h>1.9*who.h: return false
+	if not (state in ["move","brace","windup","charge","punch"]) or state=="punch" and t>data().until: return false
+	if tilt.length()>.35 or tugged_by!=null: return false
+	return facing.dot((who.at()-at()).normalized())>.60
+
+func swat(who) -> void:
+	var away:Vector2=(who.at()-at()).normalized()
+	who.lift=maxf(0.,who.position.y-arena.ground(who.position))
+	who.enter("hurt")
+	who.stun=.38
+	who.vel=away*1.7*who.h*who.tempo
+	who.unbalance(away*1.2)
+	who.take_blow("chest",away,.7,who.chest_point())
+	who.hurt_by(self,2.,away)
+	who.say("정면은 막힌다! 옆이나 뒤로","bad")
+	arena.note("block",who)
+
+# Caught by the tail it hangs or flies nose outward.
+func place_in_hands() -> void:
+	var by=holder
+	if by==null or by.hold_kind!="tail" or by.rig==null:
+		super.place_in_hands()
+		return
+	var hands:Vector3=by.rig.point("hand_r")
+	if by.spin>0.: hands=by.position+dir3(by.facing)*.30*by.h+Vector3.UP*lerpf(.30,.60,smoothstep(0.,.5,by.spin))*by.h
+	position=hands-rig.tail_off.rotated(Vector3.UP,atan2(by.facing.x,by.facing.y))*h
+	if by.spin>0.: position.y=maxf(position.y,by.position.y)
+	facing=by.facing
+	look=facing
+
 func jaw_spot() -> Vector3:
 	return rig.point("jaw")
 
@@ -76,6 +149,8 @@ func begin(move:String) -> void:
 	match move:
 		"nip","bite","chomp","tail":
 			enter("punch",move)
+			var foe=arena.aimed_at(self,-facing if move=="tail" else facing,2.)
+			if move=="tail" and foe!=null: tail_side=1. if facing.cross(foe.at()-at())>0. else -1.
 			_aim_low()
 			arena.note("swing",self)
 		"stomp": enter("stomp","stomp")
@@ -89,6 +164,7 @@ func _aim_low() -> void:
 	# Jaws travel to the height of whatever is being bitten.
 	var foe=arena.aimed_at(self,facing,2.)
 	var high:float=foe.chest_point().y-position.y if foe!=null else .4*h
+	bite_at=foe.chest_point() if foe!=null else position+dir3(facing)*(body.long[1]+.3)*h+Vector3.UP*.4*h
 	bite_low=clampf(1.-high/(.8*h),0.,1.)
 
 # --- moving -------------------------------------------------------------------------
@@ -103,6 +179,7 @@ func _move(_dt:float,own:float) -> void:
 		goal=facing*want.length()*top*h*tempo*clampf(.25+.85*facing.dot(want.normalized()),.12,1.)
 	elif intent.aim!=Vector3.ZERO and hunting: turn_to(aim_dir(),body.turn,own)
 	if not climbers.is_empty(): goal*=.8
+	if tugged_by!=null: goal*=1./(1.+tugged_by.mass/mass*(1.1 if tugged_by.braced_tug() else .35))
 	vel=vel.move_toward(goal,(7. if goal.length()>vel.length() else 9.)*h*tempo*own)
 	look=facing
 	if press("brace") and not climbers.is_empty(): enter("shake")
@@ -110,6 +187,7 @@ func _move(_dt:float,own:float) -> void:
 func turn_to(dir:Vector2,rate:float,own:float) -> void:
 	if dir.length_squared()<.0001: return
 	if not climbers.is_empty(): rate*=.6
+	if tugged_by!=null: rate*=.65/(1.+tugged_by.mass/mass*(2. if tugged_by.braced_tug() else 1.))
 	facing=facing.rotated(clampf(facing.angle_to(dir),-rate*own,rate*own)).normalized()
 
 func _punch(_dt:float,own:float) -> void:
@@ -120,6 +198,8 @@ func _punch(_dt:float,own:float) -> void:
 		if foe!=null:
 			turn_to((foe.at()-at()).normalized(),body.turn*.5,own)
 			if arena.nearest_skin(self,foe).gap>.25*h: step_in=.9
+			# The bite is aimed until the jaws are on their way; then it can be dodged.
+			if t<d.hit*.75: bite_at=foe.chest_point()
 	vel=vel.move_toward(facing*step_in*h*tempo,6.*h*tempo*own)
 	look=facing
 	if t>=d.hit and t<=d.until:

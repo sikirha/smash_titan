@@ -35,12 +35,12 @@ const TABLE := {
 	"face":     {"hit":.10,"until":.14,"end":.23,"reach":.5,"power":1.,"knock":.0,"damage":4.2,"stun":.0,"limb":"upper","at":.9},
 	"club":     {"hit":.24,"until":.36,"end":.60,"reach":.36,"ideal":.26,"power":3.4,"knock":1.2,"damage":9.,"stun":.42,"limb":"upper","at":.80},
 	# --- animals
-	"nip":      {"hit":.17,"until":.27,"end":.50,"reach":.50,"power":1.05,"knock":.40,"damage":4.,"stun":.18,"limb":"upper","at":.45},
-	"bite":     {"hit":.32,"until":.44,"end":.86,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55},
-	"chomp":    {"hit":.42,"until":.54,"end":1.05,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55},
-	"charge":   {"hit":.0,"until":1.15,"end":1.4,"reach":.26,"power":4.9,"knock":2.0,"damage":11.,"stun":.4,"limb":"all","at":.45,"blockable":true},
-	"pounce":   {"hit":.06,"until":.70,"end":.90,"reach":.24,"power":4.6,"knock":1.4,"damage":10.,"stun":.4,"limb":"all","at":.70,"blockable":true},
-	"tail":     {"hit":.50,"until":.70,"end":1.10,"reach":1.15,"power":3.6,"knock":1.5,"damage":9.,"stun":.35,"limb":"lower","at":.18,"behind":true,"arc":1.75,"hop":true},
+	"nip":      {"hit":.17,"until":.27,"end":.50,"reach":.50,"power":1.05,"knock":.40,"damage":4.,"stun":.18,"limb":"upper","at":.45,"touch":"jaw"},
+	"bite":     {"hit":.32,"until":.44,"end":.86,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55,"touch":"jaw"},
+	"chomp":    {"hit":.42,"until":.54,"end":1.05,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55,"touch":"jaw"},
+	"charge":   {"hit":.0,"until":1.15,"end":1.4,"reach":.26,"power":4.9,"knock":2.0,"damage":11.,"stun":.4,"limb":"all","at":.45,"blockable":true,"touch":"ram"},
+	"pounce":   {"hit":.06,"until":.70,"end":.90,"reach":.24,"power":4.6,"knock":1.4,"damage":10.,"stun":.4,"limb":"all","at":.70,"blockable":true,"touch":"ram"},
+	"tail":     {"hit":.50,"until":.70,"end":1.10,"reach":1.15,"power":3.6,"knock":1.5,"damage":9.,"stun":.35,"limb":"lower","at":.18,"behind":true,"arc":1.75,"hop":true,"touch":"tail"},
 	"trample":  {"power":2.2,"knock":1.2,"damage":3.,"stun":.2,"limb":"lower","at":.3},
 }
 

@@ -6,11 +6,6 @@ extends RefCounted
 var keys := {KEY_R:"grab",KEY_E:"jump",KEY_Q:"brace",KEY_F:"eat",KEY_C:"drop",KEY_1:"slam",KEY_2:"skill_a",KEY_3:"skill_b"}
 var mouse := {MOUSE_BUTTON_LEFT:"punch",MOUSE_BUTTON_RIGHT:"kick"}
 
-# Layout of eras that have not moved over yet (Jurassic).
-func use_first_layout() -> void:
-	keys={KEY_E:"eat",KEY_F:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
-	mouse={MOUSE_BUTTON_LEFT:"punch",MOUSE_BUTTON_RIGHT:"grab"}
-
 func event(e:InputEvent,intent) -> bool:
 	if e is InputEventMouseButton:
 		var b:String=mouse.get(e.button_index,"")

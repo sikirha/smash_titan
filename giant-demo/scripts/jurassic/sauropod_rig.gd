@@ -120,6 +120,7 @@ func point(name:String) -> Vector3:
 		"chest": return trunk.to_global(Vector3(0,.05,.2))
 		"hips": return trunk.to_global(Vector3(0,.01,-.18))
 		"tail": return tail[-1].global_position
+		"tail_grip": return tail[4].global_position
 		"foot_l","foot_r","fore_l","fore_r": return legs[_leg_index(name)].foot.global_position
 		"knee_l": return legs[1].shin.global_position
 		"knee_r": return legs[0].shin.global_position
@@ -131,9 +132,26 @@ func point(name:String) -> Vector3:
 
 # leg: +-1 the hind legs, +-2 the front ones. Both ways join on the ridge of the back.
 func routes() -> Array:
-	return [-1.,1.,-2.,2.]
+	return [-1.,1.,-2.,2.,TAIL_WAY]
+
+func shapes() -> Array:
+	var out:=[["belly",trunk.to_global(Vector3(0,0,-.18)),trunk.to_global(Vector3(0,.02,.16)),.135*who_h],["head",skull.global_position,point("jaw"),.034*who_h]]
+	for i in 4: out.append(["chest",neck[i].global_position,neck[i+1].global_position,lerpf(.062,.040,i/3.)*who_h])
+	for i in 5: out.append(["tail",tail[i].global_position,tail[i+1].global_position,.045*pow(.72,i)*who_h])
+	for i in 4:
+		var side:="leg_l" if LEGS[i][1]>0. else "leg_r"
+		out.append([side,legs[i].thigh.global_position,legs[i].shin.global_position,.055*who_h])
+		out.append([side,legs[i].shin.global_position,legs[i].foot.global_position,.043*who_h])
+	return out
+
+func limb(name:String) -> Array:
+	if name=="tail": return [tail[1].global_position,tail[-1].to_global(Vector3(0,0,-.13)),.03*who_h]
+	return [neck[3].global_position,point("jaw"),.04*who_h]
 
 func stops(leg:float) -> Array:
+	if leg==TAIL_WAY:
+		return [[0.,tail[5].global_position,.012],[.14,tail[3].global_position,.022],[.28,tail[1].global_position,.040],[.42,tail[0].global_position,.055],
+			[.47,trunk.to_global(Vector3(0,.0,-.16)),.135]]+_ridge(0.)
 	var front:=absf(leg)>1.5
 	var i:=(2 if front else 0)+(1 if leg<0. else 0)
 	var l:Dictionary=legs[i]
@@ -141,7 +159,10 @@ func stops(leg:float) -> Array:
 	var top:=Vector3(x*.07,.02,.17) if front else Vector3(x*.07,.0,-.18)
 	var ridge:=Vector3(0,.04,.16) if front else Vector3(0,.0,-.16)
 	return [[0.,l.foot.global_position,.042],[.20,l.shin.global_position,.044],[.38,l.thigh.global_position.lerp(trunk.to_global(top),.5),.070],
-		[.47,trunk.to_global(ridge),.135],[.62,trunk.to_global(Vector3(0,.05,.22)),.120],
+		[.47,trunk.to_global(ridge),.135]]+_ridge(0.)
+
+func _ridge(_g:float) -> Array:
+	return [[.62,trunk.to_global(Vector3(0,.05,.22)),.120],
 		[.70,neck[0].global_position,.068],[.78,neck[1].global_position,.060],[.86,neck[3].global_position,.046],
 		[.94,neck[4].to_global(Vector3(0,0,NECK_LEN*.8)),.036],[1.,skull.to_global(Vector3(0,.010,.03)),.038]]
 
@@ -149,7 +170,7 @@ func climb_point(leg:float,s:float,phi:float) -> Dictionary:
 	var here:=_route(leg,s)
 	var up:Vector3=(_route(leg,minf(1.,s+.04))[0]-_route(leg,maxf(0.,s-.04))[0]).normalized()
 	var b:Basis=trunk.global_transform.basis.orthonormalized()
-	var ridge:=(-b.z).lerp(b.y,smoothstep(.36,.47,s)).normalized()
+	var ridge:=(-b.z).lerp(b.y,smoothstep(.36,.47,s)).normalized() if leg!=TAIL_WAY else b.y
 	var normal:=ridge*cos(phi)-b.x*sin(phi)
 	normal=(normal-up*normal.dot(up)).normalized()
 	return {"pos":here[0]+normal*here[1]*who_h,"normal":normal,"up":up}
@@ -174,7 +195,7 @@ func _pose(f,own:float,pace:float) -> void:
 	var shake_:=sin(clock*17.)*shiver
 	var breath:=sin(clock*1.1)*.004
 	trunk.position=Vector3(tip_side*.05-side*down*.10,lerpf(.45+breath+.006*cos(phase*2.)*walk+rear*.10-struggle*.012,.145,down),-rear*.05)
-	trunk.rotation=Vector3(tip_ahead*.5-rear*.55,shake_*.10+wind*.12-whip*.25,-tip_side*.55+side*down*1.36+.02*sin(phase)*walk+shake_*.12)
+	trunk.rotation=Vector3(tip_ahead*.5-rear*.55,shake_*.10+(wind*.12-whip*.25)*-f.tail_side,-tip_side*.55+side*down*1.36+.02*sin(phase)*walk+shake_*.12)
 	# The head follows whatever it is after.
 	var goal:=Vector2.ZERO
 	if f.hunting and f.intent.aim!=Vector3.ZERO and down<.1:
@@ -191,7 +212,7 @@ func _pose(f,own:float,pace:float) -> void:
 	jawbone.rotation.x=.05+.03*maxf(0.,sin(clock*2.3))+(.35 if f.state in ["windup","slam","teeter","shake"] else 0.)+.3*down*float(f.state=="ko")
 	for i in 6:
 		var k:float=1./(1.+.3*i)
-		tail[i].rotation=Vector3((-.13 if i<3 else .05)*(1.-down)-rear*.05,.05*sin(clock*.9-i*.7)+.05*sin(phase-i*.5)*walk+(wind*.28-whip*.62)*(.7+.12*i)+tip_side*.25*k+shake_*.28+sin(clock*6.-i)*.08*struggle,0)
+		tail[i].rotation=Vector3((-.13 if i<3 else .05)*(1.-down)-rear*.05,.05*sin(clock*.9-i*.7)+.05*sin(phase-i*.5)*walk+(wind*.28-whip*.62)*(.7+.12*i)*-f.tail_side-tail_flinch*.12+tip_side*.25*k+shake_*.28+sin(clock*6.-i)*.08*struggle,0)
 	for i in 4: _pillar(i,f,pace,rear)
 
 func _pillar(i:int,f,pace:float,rear:float) -> void:

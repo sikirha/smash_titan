@@ -588,6 +588,19 @@ func spill(at:Vector3,r:float,worth:float,material:String,special:float,tint:Col
 		p.special=special if i==0 else 0.
 		p.kick(Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(.3,1.1)*h,rng.randf_range(1.,2.)*h)
 
+# What a blow knocks off. The giant can gather its own pieces again and grow on
+# those of others; animals leave them lying.
+func spawn_flesh(at:Vector3,weight:float,dir:Vector2,who) -> void:
+	var hero=stage.hero
+	var mine:bool=who==hero
+	var worth:float=weight if mine else minf(weight,.015*hero.prime)
+	var n:=2 if who.h>.5*hero.h else 1
+	for i in n:
+		var p=spawn_morsel("bit",at,hero.h*rng.randf_range(.045,.065),worth/n,"mineral" if mine else "protein")
+		p.own=mine
+		p.wait=1. if mine else .5
+		p.kick(dir.rotated(rng.randf_range(-1.,1.))*rng.randf_range(.7,1.5)*hero.h,rng.randf_range(1.,1.7)*hero.h)
+
 func spawn_morsel(kind:String,at:Vector3,r:float,worth:float,material:=""):
 	var p:=Morsel.new()
 	p.r=r

@@ -11,8 +11,8 @@ const POINTS := {"head":"Head","neck":"neck_01","chest":"spine_03","hips":"pelvi
 # Measured from the planted foot, so the ground does not slip under it.
 const STRIDE := {"walk":.70,"jog":3.17,"crouch_walk":.80}
 const ANKLE := .0475            # height of the ankle joint above the sole
-const STANCED := ["punch","kick","grab","push","hurt","teeter","lock","slam","stomp","shake","pluck","hammer","uplift"]
-const PLANTED := ["move","brace","hurt","teeter","punch","push","grab","hold","kick","lock","cast","eat","slam","pluck","shake","stomp","win","arm","hammer","uplift"]
+const STANCED := ["punch","kick","grab","push","hurt","teeter","lock","slam","stomp","shake","pluck","hammer","uplift","tug"]
+const PLANTED := ["move","brace","hurt","teeter","punch","push","grab","hold","kick","lock","cast","eat","slam","pluck","shake","stomp","win","arm","hammer","uplift","tug"]
 
 static var clips:AnimationLibrary
 static var body_scene:PackedScene
@@ -256,7 +256,7 @@ func limb(name:String) -> Array:
 # phi 0 is the back, +-PI the front, positive toward the giant's right.
 const ROUTE := [[0.,.060],[.05,.040],[.22,.050],[.44,.068],[.52,.100],[.68,.115],[.80,.110],[.86,.052],[.93,.066],[1.,.045]]
 
-func climb_radius(s:float) -> float:
+func climb_radius(s:float,_leg_:=1.) -> float:
 	for i in ROUTE.size()-1:
 		if s<=ROUTE[i+1][0]:
 			return lerpf(ROUTE[i][1],ROUTE[i+1][1],inverse_lerp(ROUTE[i][0],ROUTE[i+1][0],s))*who_h
@@ -537,6 +537,8 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		up=(up-back*up.dot(back)).normalized()
 		b=Basis(up.cross(-back),up,-back)
 		at=spot.pos+back*.085*f.h-up*.52*f.h
+		# Low on a leg not much longer than its own: down on the knees around it.
+		at.y=maxf(at.y,f.climb_on.position.y-.27*f.h)
 		if f.climb_on.state=="shake": at+=Vector3(sin(clock*31.),cos(clock*27.),sin(clock*23.))*.05*f.h
 		var hop:=smoothstep(0.,.22,f.t) if f.move_name=="" and f.climb_phase==0. else 1.
 		if hop<1.:
@@ -598,6 +600,10 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		if run!=0.: b=Basis(b.x,run)*b
 		var low:=.09*sink+.05*maxf(0.,fold)
 		if f.state=="teeter": low+=.05
+		if f.state=="tug":
+			var k:=.8 if f.braced_tug() else .3
+			low+=.10*k
+			b=Basis(b.x,-.22*k)*b
 		if f.state=="brace" and f.full(): low+=.10*smoothstep(0.,.10,f.t)
 		if f.state=="hammer":
 			var k:=smoothstep(.10,.24,f.t)*(1.-smoothstep(.34,.52,f.t))
@@ -724,6 +730,10 @@ func _bend(f) -> void:
 		_twist("spine_02",side,k*.55)
 		_twist("neck_01",side,k*.5)
 	if f.state=="push": _twist("spine_01",side,.28)
+	if f.state=="tug":
+		# Weight thrown back against the tail.
+		_twist("spine_01",side,(-.42 if f.braced_tug() else -.12)-.5*smoothstep(.35,.60,f.hack))
+		_twist("spine_03",up,clampf(-f.facing.angle_to(f.aim_dir()),-.6,.6)*(1. if f.braced_tug() else .3))
 	if f.state=="brace" and f.full():
 		_twist("spine_01",side,.40)
 		_twist("Head",side,.20)
@@ -895,6 +905,10 @@ func _hands(f,_size:float) -> void:
 				_arm(s[0],_local(f,s[1],.72,.14).lerp(on,out),k)
 		"punch": _fists(f)
 		"kick": _boot(f)
+		"tug":
+			if f.tail_of!=null and is_instance_valid(f.tail_of):
+				var hold_at:Vector3=f.tail_of.rig.point("tail_grip")
+				for s in [["_l",-.05],["_r",.05]]: _arm(s[0],hold_at-global_transform.basis.x.normalized()*s[1]*f.h,smoothstep(0.,.08,t))
 		"lock":
 			var foe=f.lock_with
 			for s in [["_l",-.15],["_r",.15]]: _arm(s[0],_local(f,s[1],.80+.02*sin(clock*17.),.30),1.)
@@ -1084,6 +1098,7 @@ func _carry_hands(f) -> void:
 	if f.spin>0.:
 		var out:=Vector3(f.facing.x,0,f.facing.y)
 		var mid:Vector3=f.position+out*.30*f.h+Vector3.UP*lerpf(.30,.60,smoothstep(0.,.5,f.spin))*f.h
+		if f.hold_kind=="tail" and load_.has_method("guards"): mid=load_.rig.point("tail_grip")
 		for s in [["_l",-.05],["_r",.05]]: _arm(s[0],mid-global_transform.basis.x.normalized()*s[1]*f.h,1.)
 	elif f.move_name=="club":
 		var back_:=smoothstep(0.,.14,f.t)*(1.-smoothstep(.17,.27,f.t))
@@ -1113,7 +1128,7 @@ func _climb_limbs(f) -> void:
 	if f.climb_on==null: return
 	var big=f.climb_on
 	var step:float=f.climb_phase
-	var ring:float=big.rig.climb_radius(f.climb_s)
+	var ring:float=big.rig.climb_radius(f.climb_s,f.climb_leg)
 	var spread:=minf(1.1,.13*f.h/maxf(ring,.01))
 	var per:float=f.h/(big.h*1.02)
 	for i in 2:

@@ -19,6 +19,14 @@ var strength := 3
 var unit := 1.                  # length of the world this lies in; 1 suits an 8 m giant
 var heft := 100.                # weight of the arm it was made for
 
+# Crumbs and flesh: nothing to grab, kick or eat by hand.
+func loose() -> bool:
+	return flesh>0.
+
+# Not worth keeping once it is gone.
+func scrap() -> bool:
+	return flesh>0.
+
 func become_held(by) -> void:
 	held_by=by
 	resting=false

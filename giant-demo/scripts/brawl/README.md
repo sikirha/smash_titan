@@ -16,7 +16,7 @@
 - 동작 확인 사진: `tools/dojo_film.gd` (장면: combo kick sweep push knee spin dive slide arm shoulder mount hammer face behind club uplift lock teeter fall_back walk run).
 
 ## 질량이 곧 체력, 이전 대전의 동작 (2026-12-24, `BrawlMatch.full`)
-- `full=true`일 때만 켜진다. 연습장은 켜고, 쥬라기(F5)는 아직 꺼 두어 이전 규칙과 키(`player_input.use_first_layout()`)를 쓴다. 사용자가 연습장을 확인한 뒤 옮길 것.
+- `full=true`일 때만 켜진다. 연습장(F11)과 쥬라기(F5) 모두 켠다. 공룡만의 규칙(꼬리 잡기, 정면 막기, 밟기)은 `scripts/jurassic/README.md`.
 - `hp`가 기준이고 `mass`는 `weigh()`가 따라 맞춘다: 체력 0이면 시작 질량의 35%(`FLESH_FLOOR`). 맞은 만큼 `shed`에 쌓여 살점(`BrawlProp.flesh`)으로 떨어지고, 가까운 거인이 흡수하면 `gain()`. 체력은 최대의 2.6배까지 넘칠 수 있다.
 - 작을수록 `swift()`(달리기)와 `spring()`(점프)이 커진다.
 - R은 `grab_choice()`가 고른 대상이 있을 때만 움직인다: 큰 거인은 커서가 가리킨 부위로 뛰어 매달리기(`leap`), 쓰러진 상대는 올라타 파운딩(`mount`), 그 밖은 잡기. 잡은 방향은 `hold_kind`(front, back, head).

@@ -21,6 +21,7 @@ var last_hp := 0.
 var wiggle := 0.
 var circle := 1.
 var retreat := 0.
+var breath := 4.5               # how long it can still run away
 var calm := false               # scripted: leaves the giant alone
 var forced := 0.
 var last_move := ""
@@ -61,6 +62,9 @@ func step(dt:float) -> void:
 				i.move=Vector2.RIGHT.rotated(rng.randf()*TAU)
 			return
 	if me.busy(): return
+	if me.tugged_by!=null:
+		_tugged(dt)
+		return
 	if not me.climbers.is_empty():
 		_climbed(dt)
 		return
@@ -89,11 +93,37 @@ func _stroll(dt:float) -> void:
 	me.intent.move=to.normalized()
 
 func _climbed(dt:float) -> void:
-	# Late, clumsy counter-lean, then a shake that can be held through.
+	# Runs in circles to get rid of the weight, which is just what trips it. Late,
+	# clumsy counter-lean, then a shake that can be held through.
+	me.hunting=true
+	pause-=dt*me.tempo
+	if pause<=0.:
+		pause=rng.randf_range(1.2,2.6)
+		circle=-circle
 	if me.tilt.length()>.25: me.intent.move=-me.tilt.normalized()*.45
+	elif me.at().distance_to(home)>leash*me.h: me.intent.move=(home-me.at()).normalized()
+	else: me.intent.move=me.facing.rotated(.55*circle)
 	if rest<=0.:
 		me.intent.tap("brace")
 		rest=rng.randf_range(4.6,6.6)
+
+# Someone has the tail: bolt, then whip round to get the teeth on them.
+func _tugged(dt:float) -> void:
+	var i=me.intent
+	var by=me.tugged_by
+	me.hunting=true
+	anger=maxf(anger,4.)
+	i.aim=by.position+Vector3.UP*by.h*.5
+	var to:Vector2=(by.at()-me.at()).normalized()
+	pause-=dt*me.tempo
+	if pause<=0.:
+		pause=rng.randf_range(.9,1.7)
+		circle=-circle
+		wiggle=0. if wiggle>0. else 1.
+	if rest<=0.:
+		if absf(me.facing.angle_to(to))<.8: return _go("bite" if "bite" in me.body.moves else "nip",1.4)
+		if "tail" in me.body.moves and rng.randf()<dt*.8: return _go("tail",2.6)
+	i.move=-to if wiggle<=0. else me.facing.rotated(signf(me.facing.angle_to(to))*1.2)
 
 func _others_busy() -> int:
 	var n:=0
@@ -116,6 +146,12 @@ func _hunt(dt:float) -> void:
 	var ready:bool=rest<=0. and foe.state!="held" and _others_busy()==0 and foe.fresh<=0.
 	# Whoever is on the ground gets a moment before the next bite.
 	if foe.state in ["fall","down","thrown","rise"] and me.kind!="brachiosaurus": ready=ready and foe.state=="down" and foe.t>1.3
+	breath-=dt*me.tempo
+	if breath<-3.5: breath=4.5
+	if _flees():
+		# Badly hurt pack animals scatter instead of trading bites, until out of breath.
+		if gap<9.: i.move=(-dir).rotated(.35*circle*sin(me.age*1.3))
+		return
 	if retreat>0.:
 		i.move=(-dir).rotated(.9*circle)
 		return
@@ -158,6 +194,9 @@ func _hunt(dt:float) -> void:
 				return
 			if ready and off>1.75 and gap<.55: return _go("tail",2.)
 			if d>.34: i.move=dir
+
+func _flees() -> bool:
+	return me.kind=="compsognathus" and me.mass<.68*me.prime and breath>0.
 
 func _close(dir:Vector2,gap:float,near:float) -> void:
 	if gap>near: me.intent.move=dir
