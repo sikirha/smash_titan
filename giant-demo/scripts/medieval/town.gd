@@ -162,6 +162,10 @@ var people = null
 var towers := []                # what holds the castle: chapter 4
 var bell_left := 0.
 
+# Roofs are not for standing on; houses are walked through or broken.
+func _init() -> void:
+	ledges=false
+
 func build() -> void:
 	rng.seed=1348
 	plants=Plants.new()

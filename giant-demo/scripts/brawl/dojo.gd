@@ -266,7 +266,13 @@ func hint() -> String:
 		"lock": return "앞으로 밀면서 좌클릭 연타!   우클릭 발로 밀어내기"
 		"stomp":
 			if hero.pinning!=null: return "우클릭을 누르고 있으면 계속 밟아 눌러요"
-		"mount": return "좌클릭 연타로 파운딩   E 일어나기"
+		"mount":
+			if hero.pinning!=null and is_instance_valid(hero.pinning) and hero.pinning.limp>0.: return "기절!   E 두 주먹으로 끝내기"
+			return "좌클릭 연타로 기절시키기   E 일어나기"
+		"coil": return "누르고 있으면 더 높이"
+		"dive":
+			if hero.move_name=="dive": return "좌클릭 두 주먹 내려치기   우클릭 두 발 차기   R 붙잡기"
+			return ""
 		"arm": return "좌클릭을 누른 채 달려서 목에 걸기"
 		"brace":
 			for r in rivals:
@@ -275,9 +281,10 @@ func hint() -> String:
 			if hero.spin>0.: return "우클릭을 떼면 겨눈 쪽으로 던져요"
 			if hero.carry!=null and "food" in hero.carry: return ("F 먹기   " if hero.carry.food>0. else "")+"좌클릭 휘둘러 치기   R 던지기   우클릭 누르면 돌려 던지기   C 내려놓기"
 			if hero.light_load(): return "마우스로 휘두르기   좌클릭 때리기   우클릭 걷어차기   R 던지기   F 물어뜯기"
+			if hero.carry!=null and hero.carry.limp>0.: return "기절!   E 머리 내려찍기   우클릭 누르면 돌려 던져 박살"
 			if hero.hold_kind=="back": return "마우스를 좌우로 크게: 넘어뜨리기   우클릭 누르면 돌려 던지기"
-			if hero.hold_kind=="head": return "좌클릭 연타: 얼굴 때리기   우클릭 무릎차기, 누르면 돌려 던지기"
-			return "좌클릭 박치기   우클릭 무릎차기, 누르면 돌려 던지기   R 밀쳐 던지기"
+			if hero.hold_kind=="head": return "좌클릭 연타로 바를 비우면 기절   우클릭 무릎차기, 누르면 돌려 던지기"
+			return "좌클릭 박치기로 바를 비우면 기절   우클릭 무릎차기, 누르면 돌려 던지기   R 밀쳐 던지기"
 	if hero.counter>0.: return "지금 치면 반격!"
 	if hero.charged: return "그대로 부딪히면 어깨치기   우클릭 슬라이딩으로 다리 걸기"
 	if not hero.climbers.is_empty(): return "Q 털어내기   R 떼어 내기   E 뒤로 깔아뭉개기"
@@ -316,7 +323,7 @@ func _blow_landed(b:Dictionary,at:Vector3,force:float,near:float) -> String:
 
 func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	var size:float=who.h/ref
-	var name:String={"stomp":"heavy","slam":"land","fall":"teeter","thud":"heavy","throw":"whoosh","fly":"grunt","lock":"block","harden":"block","ko":"grunt","knock":"step"}.get(kind,kind)
+	var name:String={"stomp":"heavy","slam":"land","fall":"teeter","thud":"heavy","throw":"whoosh","fly":"grunt","lock":"block","harden":"block","ko":"grunt","knock":"step","finish":"land","daze":"teeter"}.get(kind,kind)
 	var near:float=1./(1.+at.distance_to(hero.position)/(hero.h*4.))
 	if not game.last_blow.is_empty(): name=_blow_landed(game.last_blow,at,force,near)
 	sound.play(name,at,size,force)
@@ -335,6 +342,10 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 		"slam","stomp":
 			camera.kick(clampf(.7*force,.5,1.3)*near)
 			world.dust(at,.30*who.h)
+		"finish":
+			camera.kick(1.1*near)
+			slow=.32
+			world.dust(at,.40*who.h)
 		"crumble": camera.kick(.7*near)
 		"step":
 			if who.h>hero.h*2.:

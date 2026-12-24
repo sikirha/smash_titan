@@ -31,6 +31,7 @@ var skipped := 0.
 var yaw_rate := 0.
 var last_yaw := 0.
 var glow := Color(1.,.45,.3)
+var jar := 0.
 var seen_blow := 0
 var flinch := Vector2.ZERO      # the body giving way to a blow
 var flinch_v := Vector2.ZERO
@@ -204,6 +205,7 @@ func sync(f,dt:float) -> void:
 func _feel(f,dt:float) -> void:
 	if f.blow_id!=seen_blow:
 		seen_blow=f.blow_id
+		jar=clampf(f.blow.force,.3,1.4)
 		var b:Dictionary=f.blow
 		var k:float=9.*clampf(.3+.7*b.force,.4,1.3)
 		var here:=Vector2(b.dir.dot(Vector2(f.facing.y,-f.facing.x)),b.dir.dot(f.facing))   # to its left, ahead
@@ -215,6 +217,7 @@ func _feel(f,dt:float) -> void:
 				flinch_v+=here*k*.8
 			_: flinch_v+=here*k
 	var step:float=dt*f.tempo*(1. if f.freeze<=0. else .45)
+	if f.freeze<=0.: jar=maxf(0.,jar-dt*6.)
 	flinch_v+=(-150.*flinch-14.*flinch_v)*step
 	flinch=(flinch+flinch_v*step).limit_length(.8)
 	neck_v+=(-130.*neck_flinch-12.*neck_v)*step
@@ -244,12 +247,21 @@ func _place(f) -> void:
 		else: b=Basis(Vector3.UP,atan2(-out.x,-out.z))*Basis(Vector3.RIGHT,-.25)
 	elif f.state=="held" and f.holder!=null and f.holder.hold_kind=="tail":
 		b=b*Basis(Vector3.RIGHT,1.35+.12*sin(clock*11.))
-	elif f.state=="held": b=b*Basis(Vector3.RIGHT,-.35+.12*sin(clock*13.))
+	elif f.state=="held" and f.holder!=null and f.holder.state=="finish":
+		# Up in the arms and over, nose going down first.
+		var k:=smoothstep(.02,.40,f.holder.t)
+		b=b*Basis(Vector3.RIGHT,1.25*k)
+		at+=Vector3.UP*(.35*f.holder.h*k+.35*f.h*k)
+	elif f.state=="held" and f.holder!=null and f.holder.hold_kind=="head":
+		b=b*Basis(Vector3.RIGHT,.10+(.07*sin(clock*13.) if f.limp<=0. else .10))*Basis(Vector3.UP,.10*sin(clock*9.) if f.limp<=0. else 0.)
+	elif f.state=="held": b=b*Basis(Vector3.RIGHT,-.35+(.12*sin(clock*13.) if f.limp<=0. else .30))
 	elif f.state=="thrown":
 		var out:=Vector3(f.fall_dir.x,0,f.fall_dir.y)
 		b=Basis(out.cross(Vector3.UP).normalized(),-f.t*6.5)*b
 		at+=Vector3.UP*.3*f.h-b.y*.3*f.h
 	elif f.state=="dive": b=b*Basis(Vector3.RIGHT,clampf(-f.lift_vel/(2.*f.h*f.tempo),-.5,.6))
+	# The blow stands still for a moment and shakes in the body.
+	if f.freeze>0. and jar>0.: at+=b.x*sin(clock*105.)*.014*f.h*jar
 	global_transform=Transform3D(b.scaled(Vector3.ONE*f.h/unit),at)
 
 # 0..1..0 over a bite: jaws forward.
@@ -359,7 +371,9 @@ func _leg(i:int,s:float,f,pace:float) -> void:
 		var catching:=1. if s*tip.x>=0. else .35
 		local+=Vector3(tip.x,0.,tip.y)*.55*struggle*catching+Vector3.UP*.12*struggle*catching*maxf(0.,sin(clock*9.+s))
 	if f.state=="dive" or f.lift>.02*f.h: local+=Vector3(0,.35,.42)
-	if f.state in ["held","thrown"]: local+=Vector3(0,.35+.2*sin(clock*14.+s*1.7),.2*cos(clock*14.+s*1.7))
+	var standing:bool=f.state=="held" and f.holder!=null and f.holder.hold_kind=="head" and f.holder.spin<=0. and f.holder.state=="hold" and not f.holder.light_load()
+	if standing and f.limp<=0.: local+=Vector3(0,.10*maxf(0.,sin(clock*11.+s*1.6)),.10*sin(clock*7.+s*1.6))
+	elif f.state in ["held","thrown"] and not standing: local+=Vector3(0,.35+.2*sin(clock*14.+s*1.7),.2*cos(clock*14.+s*1.7))
 	if down>.1 and f.state!="ko": local+=Vector3(0,.0,.2*sin(clock*11.+s))*down
 	if f.state=="windup" and f.planned=="charge" and i==1: local.z-=.35*maxf(0.,sin(f.t*11.))
 	var goal:Vector3=global_transform*local

@@ -140,7 +140,16 @@ func swat(who) -> void:
 # Caught by the tail it hangs or flies nose outward.
 func place_in_hands() -> void:
 	var by=holder
-	if by==null or by.hold_kind!="tail" or by.rig==null:
+	if by!=null and by.state!="finish" and by.hold_kind=="head" and by.rig!=null and not by.light_load() and by.spin<=0.:
+		# The skull stays between the two hands, the body hangs on behind it.
+		var skull:Vector3=rig.point("head")-position
+		var long_:float=clampf(Vector2(skull.x,skull.z).length(),.2*h,1.1*h)
+		position=by.position+dir3(by.facing)*(.32*by.h+long_)
+		position.y=arena.ground(position)
+		facing=-by.facing
+		look=facing
+		return
+	if by==null or by.hold_kind!="tail" or by.rig==null or by.state=="finish":
 		super.place_in_hands()
 		return
 	var hands:Vector3=by.rig.point("hand_r")
@@ -223,7 +232,8 @@ func _punch(_dt:float,own:float) -> void:
 		if move_name=="chomp" and _snatch(d): return
 		arena.sweep(self,d)
 		if state!="punch": return
-	if t>=d.end: enter("move")
+	# Big jaws that closed on nothing take a moment to come back up.
+	if t>=d.end+(.24 if arena.full and struck.is_empty() and move_name in ["bite","chomp"] else 0.): enter("move")
 
 # Big jaws lift small prey off the ground, worry it and toss it.
 func _snatch(d:Dictionary) -> bool:

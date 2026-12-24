@@ -50,7 +50,7 @@ func _initialize() -> void:
 		call(scene,n)
 		stage.game.step(DT)
 		if n%every==0:
-			var mid:Vector3=(me.position+foe.position)*.5
+			var mid:Vector3=(me.position+foe.position)*.5 if scene!="leaproll" else me.position
 			cam.position=Vector3(mid.x,cam.size*.36,mid.z+me.h*2.5)
 			cam.rotation=Vector3(-.10,0,0)
 			await process_frame
@@ -158,3 +158,61 @@ func mount(n:int) -> void:
 func tread(n:int) -> void:
 	if n<0: place(me.at(),.8*me.h,1.)
 	me.intent.move=Vector2(1,0)
+
+# --- the leap and the hold
+
+# Tap E next to its flank: crouch, clasp, down together, astride.
+func leapat(n:int) -> void:
+	if n<0:
+		place(me.at(),1.25*me.h,-1.)
+		foe.facing=Vector2(0,1)
+	if n==0: tap("jump")
+	if n in [70,84,98]: tap("punch")
+
+# From behind onto the neck.
+func leapneck(n:int) -> void:
+	if n<0: place(me.at(),foe.body.long[0]*foe.h*.6+1.*me.h,1.)
+	if n==0: tap("jump")
+
+func leapfists(n:int) -> void:
+	if n<0:
+		place(me.at(),1.6*me.h,-1.)
+		foe.facing=Vector2(0,1)
+	if n==0: me.intent.press("jump")
+	if n==30: me.intent.release("jump")
+	if n>30 and me.state=="dive" and me.move_name=="dive" and me.lift>.45*me.h: tap("punch")
+
+func leapfeet(n:int) -> void:
+	if n<0:
+		place(me.at(),1.5*me.h,-1.)
+		foe.facing=Vector2(0,1)
+	if n==0: tap("jump")
+	if n>4 and me.state=="dive" and me.move_name=="dive": tap("kick")
+
+func leaproll(n:int) -> void:
+	if n<0: place(me.at(),7.*me.h,1.)
+	if n==0: tap("jump")
+	if n>8: me.intent.move=Vector2(1,0) if n<90 else Vector2.ZERO
+
+# Off balance, taken by the head, beaten senseless, then E.
+func headslam(n:int) -> void:
+	if n<0: place(me.at(),foe.body.long[1]*.5*foe.h+.45*me.h,-1.)
+	if n==0:
+		foe.enter("hurt")
+		foe.stun=1.
+		point_at(foe.head_point())
+		tap("grab")
+	if n>24 and foe.limp<=0. and foe.holder==me and n%8==0: tap("punch")
+	if foe.limp>0. and me.state=="hold" and foe.limp<4.2: tap("jump")
+
+# Two fists on someone already out cold.
+func lastblow(n:int) -> void:
+	if n<0:
+		place(me.at(),1.*me.h,-1.)
+		foe.start_fall(Vector2(1,0))
+	if n==0:
+		foe.enter("down")
+		foe.down_left=9.
+		me.start_mount(foe)
+	if n==26: foe.start_daze()
+	if n==34: tap("jump")

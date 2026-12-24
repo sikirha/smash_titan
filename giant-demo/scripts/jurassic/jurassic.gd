@@ -66,7 +66,7 @@ const LESSONS := [
 	{"id":"kick","line":"발도 쓸 수 있다.","goal":"발차기","keys":["우클릭"],"need":1},
 	{"id":"grab","line":"손에 쥘 수도 있다.","goal":"열매에 다가가 집기","keys":["R"],"need":1},
 	{"id":"throw","line":"무거운 건 돌려서 던진다.","goal":"든 채로 누르고 있다가 떼어 돌려 던지기","keys":["우클릭 꾹"],"need":1},
-	{"id":"dive","line":"몸을 날려 덮칠 수도 있다.","goal":"겨눈 쪽으로 덮치기","keys":["E"],"need":1},
+	{"id":"dive","line":"몸을 날려 덮칠 수도 있다.","goal":"겨눈 쪽으로 덮치기 (꾹 누르면 높이)","keys":["E"],"need":1},
 	{"id":"brace","line":"아까는 버티지 못해서 날아갔다. 발에 힘을 주자.","goal":"제자리에서 잠깐 막기","keys":["Q 꾹"],"need":1},
 	{"id":"slam","line":"힘을 모아 땅을 친다.","goal":"땅 내려찍기","keys":["1"],"need":1},
 ]
@@ -763,7 +763,7 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	if away>40.*hero.h+4.*who.h: return
 	super._happened(kind,who,at,force)
 	if slow>before:
-		if stats.time-last_slow<5. or scene!="": slow=before
+		if stats.time-last_slow<5. and kind!="finish" or scene!="": slow=before
 		else: last_slow=stats.time
 	if kind=="bite" and who==hero: growth.add("protein",.6)
 	if kind=="throw" and who==hero and lesson>=0 and lessons[lesson].id=="throw": did+=1
@@ -806,12 +806,16 @@ func _show_reach() -> void:
 		var s:float=what.part.s
 		name="tail" if what.part.leg==DinoRig.TAIL_WAY and s<.42 else ("ankle" if s<.17 else ("leg" if s<.42 else ("waist" if s<.58 else ("back" if s<.76 else ("neck" if s<.94 else "head")))))
 		at=b.rig.climb_point(what.part.leg,s,what.part.phi).pos
+	elif what.part=="head":
+		name="head"
+		at=b.head_point()
 	elif what.part=="tail":
 		name="tail"
 		at=b.rig.point("tail_grip")
 	var shut:bool=name!="tail" and b.guards(hero)
 	if shut: reach_part="정면은 이빨에 막혀요. 옆이나 뒤로 돌거나, 물고 난 틈에 R"
 	elif name=="body": reach_part="R 집어 들기"
+	elif what.kind=="take" and name=="head": reach_part="지금! R 머리 잡기"
 	elif what.kind=="climb": reach_part="R "+PART_NAMES[name]+"에 매달리기"
 	else: reach_part="R 꼬리 잡기"
 	reach_mark.show()

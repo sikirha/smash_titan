@@ -96,7 +96,8 @@ func _emergency(dt:float) -> bool:
 			elif me.full() and me.t>.6 and rng.randf()<dt*.9: _tap("kick")
 			return true
 		"mount":
-			if me.spent and rng.randf()<dt*lerpf(4.,9.,skill): _tap("punch")
+			if me.pinning!=null and me.pinning.limp>0. and not me.ending: _tap("jump")
+			elif me.spent and rng.randf()<dt*lerpf(4.,9.,skill): _tap("punch")
 			return true
 		"leap": return true
 		"hold":
@@ -114,6 +115,10 @@ func _carrying(_dt:float) -> void:
 	if "food" in me.carry:
 		if me.carry.food>0.: _tap("eat")
 		elif me.t>.25 and me.spin<=0. and not hold.has(key): _hold(key,.45)
+		return
+	if me.full() and me.carry.limp>0. and me.spin<=0. and me.move_name=="" and not hold.has(key):
+		if rng.randf()<.6: _tap("jump")
+		else: _hold(key,1.3)
 		return
 	if me.full() and me.hold_kind=="head" and me.move_name in ["","face"] and me.grip>.35 and me.t<4.:
 		if rng.randf()<_dt*9.: _tap("punch")

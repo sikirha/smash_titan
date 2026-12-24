@@ -271,7 +271,7 @@ func _build_menu() -> void:
 	menu_title=_label(stage.words.title,32,CREAM)
 	rows.add_child(menu_title)
 	rows.add_child(_label(stage.words.intro,17,Color("#dfe6d2")))
-	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 주먹, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 달리는 중엔 태클\nR 잡기: 커서로 가리킨 곳. 꼬리는 손에 쥐고, 다리·허리·등·목에는 매달려요. 정면은 이빨에 막히니 옆이나 뒤로  ·  C 놓기\n꼬리를 쥐면 Q로 버티며 마우스를 좌우로 크게 당겨 넘어뜨리고, 우클릭을 누르고 있다가 떼면 돌려 던져요\nE 덮치기  ·  Q 막기  ·  F 먹기  ·  1 내려찍기  ·  2 3 스킬  ·  Tab 성장 노드\n질량이 곧 체력이에요. 맞으면 작아지고, 먹거나 살점을 흡수하면 다시 커져요. 훨씬 작은 상대는 밟고 지나가요."+stage.words.tips,15,Color("#cfd6c4")))
+	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 주먹, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 달리는 중엔 태클\nR 잡기: 커서로 가리킨 곳. 꼬리는 손에 쥐고, 다리·허리·등·목에는 매달려요. 정면은 이빨에 막히니 옆이나 뒤로, 물기가 빗나갔거나 휘청일 때는 앞에서 머리  ·  C 놓기\n잡고 때려 바를 비우면 기절해요. 그때 E 머리 내려찍기, 우클릭 꾹 돌려 던져 나무에 박기, 올라탄 채면 E 두 주먹 마무리\n꼬리를 쥐면 Q로 버티며 마우스를 좌우로 크게 당겨 넘어뜨리고, 우클릭을 누르고 있다가 떼면 돌려 던져요\nE 덮치기, 꾹 누르면 높이. 공중에서 좌클릭 두 주먹, 우클릭 두 발 차기, R 붙잡기. 바위 위에서 뛰면 더 세요  ·  Q 막기  ·  F 먹기  ·  1 내려찍기  ·  2 3 스킬  ·  Tab 성장 노드\n질량이 곧 체력이에요. 맞으면 작아지고, 먹거나 살점을 흡수하면 다시 커져요. 훨씬 작은 상대는 밟고 지나가요."+stage.words.tips,15,Color("#cfd6c4")))
 	var eras:=HBoxContainer.new()
 	eras.add_theme_constant_override("separation",10)
 	rows.add_child(eras)

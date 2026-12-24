@@ -210,7 +210,11 @@ func _climbing() -> void:
 		drive(foe,1.5,func(_i): return me.state=="climb")
 		zones.append(me.climb_zone() if me.state=="climb" else me.state)
 	ok(zones[0] in ["ankle","leg"] and zones[1] in ["waist","back"] and zones[2] in ["back","neck","head"] and zones[1]!=zones[2],"the cursor picks where to cling: %s" % [zones])
-	foe=pair("rex",4700.,.05,1.,.45)
+	# On open ground: a tree in the way would scrape the giant off.
+	for k in 40:
+		foe=pair("rex",4700.,.05,1.,.45)
+		var way:Vector2=foe.at()+foe.facing*3.5*foe.h
+		if not s.world.near(way,4.5*foe.h).any(func(t): return not t.soft and absf(t.at.y-way.y)<t.r+1.1*foe.h): break
 	me=s.hero
 	grab_at(foe,"foot_r")
 	drive(foe,1.5,func(_i): return me.state=="climb")

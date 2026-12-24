@@ -91,6 +91,7 @@ func _draw_hud() -> void:
 	_skills(view)
 	map.draw(canvas,bold,Vector2(28.+MiniMap.SIZE,view.y-108.-MiniMap.SIZE),hero,map_marks())
 	_energy()
+	_grapple()
 	if hint_text!="":
 		var size:=18
 		var len_:=bold.get_string_size(hint_text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
@@ -141,6 +142,44 @@ func _energy() -> void:
 	canvas.draw_line(Vector2(x,p.y-2),Vector2(x,p.y+10),CREAM,2.)
 	if hero.charged: _text(p+Vector2(-45,28),"어깨치기!",17,Color("#ffb070"),HORIZONTAL_ALIGNMENT_CENTER,200)
 
+# Over the head of whoever is held or sat on: how near it is to getting loose. Blows
+# push it back, and once it is empty the body hangs there out cold.
+func _grapple() -> void:
+	var foe=null
+	var free_:=0.
+	var text:="풀려나는 힘"
+	if hero.state in ["hold","finish"] and hero.carry!=null and is_instance_valid(hero.carry) and hero.carry.has_method("take_blow") and not hero.light_load():
+		foe=hero.carry
+		free_=1.-hero.grip
+	elif hero.state=="mount" and hero.spent and hero.pinning!=null and is_instance_valid(hero.pinning):
+		foe=hero.pinning
+		free_=clampf(foe.pin_escape*.6+.4*(1.-foe.pummel),0.,1.)
+	elif hero.state=="held" and hero.holder!=null and is_instance_valid(hero.holder):
+		foe=hero
+		free_=1.-hero.holder.grip
+		text="빠져나오기"
+	if foe==null or not foe.alive(): return
+	var at:Vector3=foe.head_point()+Vector3.UP*foe.h*.16
+	if camera.is_position_behind(at): return
+	var view:=canvas.size
+	var p:=camera.unproject_position(at).clamp(Vector2(110,150),view-Vector2(110,130))
+	if foe.limp>0.:
+		for i in 5:
+			var a:=TAU*i/5.+Time.get_ticks_msec()*.005
+			_star(p+Vector2(cos(a)*46.,sin(a)*12.-4.),9.+2.*sin(a),HIT)
+		_bar(Rect2(p+Vector2(-50,18),Vector2(100,7)),foe.limp/foe.DAZE,0.,HIT)
+		_text(p+Vector2(-100,-22),"기절!",24,HIT,HORIZONTAL_ALIGNMENT_CENTER,200)
+		return
+	var mine:bool=foe==hero
+	var color:=(GOOD if mine else (BAD if free_>.7 else Color("#e8c25a")))
+	_bar(Rect2(p+Vector2(-80,0),Vector2(160,13)),free_,0.,color)
+	_text(p+Vector2(-100,-8),text,16,CREAM,HORIZONTAL_ALIGNMENT_CENTER,200)
+
+func _star(at:Vector2,r:float,color:Color) -> void:
+	var pts:=PackedVector2Array()
+	for i in 10: pts.append(at+Vector2.from_angle(TAU*i/10.-PI*.5)*(r if i%2==0 else r*.45))
+	canvas.draw_colored_polygon(pts,color)
+
 func _height(f) -> String:
 	return "%.1f m" % f.h
 
@@ -187,7 +226,7 @@ func _build_menu() -> void:
 	_choices(rows,"내 몸","upper",[[.36,"하체형 · 안 넘어짐"],[.5,"균형형"],[.64,"상체형 · 힘이 셈"]])
 	_choices(rows,skill_keys[0]+" 스킬","skill0",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
 	_choices(rows,skill_keys[1]+" 스킬","skill1",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
-	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹 3연타, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 한 번 더 다리 걸기, 달리는 중엔 태클\nR 잡기: 상대, 물건, 쓰러진 상대에게는 올라타기, 큰 거인은 커서로 가리킨 부위로 뛰어 매달리기  ·  잡은 채로 좌클릭 때리기, 우클릭 무릎차기, 누르면 돌려 던지기\nE 덮치기  ·  Q 막기, 뛰어드는 상대 밑에서 떼면 받아치기  ·  F 먹기  ·  C 내려놓기  ·  1 내려찍기  ·  2 3 스킬\n질량이 곧 체력이에요. 맞으면 작아지고, 떨어진 살점을 흡수하면 다시 커져요. 작을수록 빠르고 높이 뛰어요.",15,Color("#cfd6c4"))
+	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹 3연타, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 한 번 더 다리 걸기, 달리는 중엔 태클\nR 잡기: 상대, 물건, 쓰러진 상대에게는 올라타기, 큰 거인은 커서로 가리킨 부위로 뛰어 매달리기  ·  잡은 채로 좌클릭 때리기, 우클릭 무릎차기, 누르면 돌려 던지기\n잡은 상대를 때려 바를 비우면 기절해요. 그때 E로 머리 내려찍기, 올라탄 채면 두 주먹으로 마무리\nE 덮치기, 꾹 누르면 높이. 공중에서 좌클릭 두 주먹, 우클릭 두 발 차기, R 붙잡기  ·  Q 막기, 뛰어드는 상대 밑에서 떼면 받아치기  ·  F 먹기  ·  C 내려놓기  ·  1 내려찍기  ·  2 3 스킬\n질량이 곧 체력이에요. 맞으면 작아지고, 떨어진 살점을 흡수하면 다시 커져요. 작을수록 빠르고 높이 뛰어요.",15,Color("#cfd6c4"))
 	rows.add_child(keys)
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)

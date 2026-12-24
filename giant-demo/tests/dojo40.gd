@@ -139,6 +139,8 @@ func inputs() -> void:
 	key(KEY_E,true)
 	frame(4)
 	key(KEY_E,false)
+	ok(me.state=="coil","E crouches for a leap (%s)" % me.state)
+	frame(4)
 	ok(me.state=="dive","E dives (%s)" % me.state)
 	begin("colossus")
 	me.position=foe.position+Vector3(0,0,foe.h*.30)

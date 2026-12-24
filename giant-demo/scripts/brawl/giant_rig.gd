@@ -11,8 +11,8 @@ const POINTS := {"head":"Head","neck":"neck_01","chest":"spine_03","hips":"pelvi
 # Measured from the planted foot, so the ground does not slip under it.
 const STRIDE := {"walk":.70,"jog":3.17,"crouch_walk":.80}
 const ANKLE := .0475            # height of the ankle joint above the sole
-const STANCED := ["punch","kick","grab","push","hurt","teeter","lock","slam","stomp","shake","pluck","hammer","uplift","tug"]
-const PLANTED := ["move","brace","hurt","teeter","punch","push","grab","hold","kick","lock","cast","eat","slam","pluck","shake","stomp","win","arm","hammer","uplift","tug"]
+const STANCED := ["punch","kick","grab","push","hurt","teeter","lock","slam","stomp","shake","pluck","hammer","uplift","tug","coil"]
+const PLANTED := ["move","brace","hurt","teeter","punch","push","grab","hold","kick","lock","cast","eat","slam","pluck","shake","stomp","win","arm","hammer","uplift","tug","coil"]
 
 static var clips:AnimationLibrary
 static var body_scene:PackedScene
@@ -250,6 +250,12 @@ func limb(name:String) -> Array:
 		"foot_l","foot_r":
 			var ankle:=point(name)
 			return [point("knee"+name.right(2)).lerp(ankle,.5),ankle.lerp(point("ball"+name.right(2)),.6),.045*who_h]
+		"fists":
+			var both:=point("hand_l").lerp(point("hand_r"),.5)
+			return [point("chest").lerp(both,.5),both,.085*who_h]
+		"feet":
+			var soles:=point("foot_l").lerp(point("foot_r"),.5)
+			return [point("hips").lerp(soles,.6),soles,.085*who_h]
 		"legs": return [point("hips"),point("foot_r"),.12*who_h]     # both shins, spread to hook
 	return [point("chest"),point("head"),.075*who_h]
 
@@ -366,6 +372,9 @@ func sync(f,dt:float) -> void:
 			_base("jab","rise",0.,.3)
 		"dive":
 			_base("jump","dive",.3,.08)
+		"ride": _base("jump","dive",.3,.10)
+		"roll": _base("sit","roll",.2,.08)
+		"finish": _base("jab","stance",0.,.10)
 		"slide":
 			_base("sit","slide",.2,.08)
 		"win":
@@ -510,7 +519,7 @@ func _place(f,size:float,dt:float) -> void:
 	var spot:=_footing(f,size,turn)
 	var at:Vector3=spot.origin
 	var b:=spot.basis
-	var kind:String={"fall":"stand","down":"lie","ko":"lie","rise":"lie","climb":"climb","held":"held","thrown":"fly","dive":"dive","slide":"slide"}.get(f.state,"stand")
+	var kind:String={"fall":"stand","down":"lie","ko":"lie","rise":"lie","climb":"climb","held":"held","thrown":"fly","dive":"dive","ride":"dive","roll":"roll","slide":"slide"}.get(f.state,"stand")
 	if f.state=="held" and f.holder!=null and f.holder.spin>0.: kind="swung"
 	# Falling keeps the standing pivot and ends exactly where lying begins.
 	if ready_pose and kind!=ground_kind and dt>0. and shown.origin.distance_to(at)<1.3*f.h and kind!="climb":
@@ -549,6 +558,12 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		return Transform3D(b,at)
 	if f.state=="held" and f.holder!=null:
 		var by=f.holder
+		if by.state=="finish":
+			# Tipped over backwards, head going down first.
+			var k:float=smoothstep(.02,.40,by.t) if not by.spent else 1.
+			b=Basis(turn.x,-2.5*k)*turn
+			at+=Vector3.UP*(.50+.30*k)*f.h-b.y*.50*f.h
+			return Transform3D(b,at)
 		if by.spin>0.:
 			# Swung by the feet: the body points away from the spinner, head low at first.
 			var high:float=clampf((f.position.y-by.position.y)/f.h-.09,0.,.6)
@@ -569,7 +584,8 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		return Transform3D(b,at-b.y*.52*f.h*k)
 	if f.state=="mount":
 		var k:=smoothstep(0.,1.,clampf(f.t/f.leap_time,0.,1.)) if not f.spent else 1.
-		b=Basis(turn.x,.30*k+.12*_pound_down(f))*turn
+		var both:float=0. if not f.ending else -.45*smoothstep(0.,.22,f.t)*(1.-smoothstep(.26,.38,f.t))+.55*smoothstep(.26,.38,f.t)*(1.-smoothstep(.55,.80,f.t))
+		b=Basis(turn.x,.30*k+.12*_pound_down(f)+both)*turn
 		return Transform3D(b,at+Vector3.DOWN*.27*f.h*k)
 	var amount:float=f.lying_amount()
 	if amount>0.:
@@ -585,6 +601,18 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		var k:=smoothstep(0.,.09,f.t)
 		b=Basis(turn.x,-.95*k)*turn
 		at+=Vector3(f.facing.x,0,f.facing.y)*.35*f.h*k+Vector3.DOWN*.12*f.h*k
+	elif f.state=="dive" and f.move_name=="smash":
+		# Upright, arched back over the raised fists, then folding down with them.
+		b=Basis(turn.x,lerpf(-.35,.65,smoothstep(.10,.26,f.t)))*turn
+	elif f.state=="dive" and f.move_name=="dropkick":
+		var k:=smoothstep(0.,.13,f.t)
+		b=Basis(turn.x,-1.25*k)*turn
+		at+=Vector3.UP*.30*f.h*k+Vector3(f.facing.x,0,f.facing.y)*.42*f.h*k
+	elif f.state=="roll":
+		# One turn over the shoulder, curled up.
+		var k:=clampf(f.t/.42,0.,1.)
+		b=Basis(turn.x,lerpf(1.2,TAU,smoothstep(0.,1.,k)))*turn
+		at+=Vector3.UP*lerpf(.26,.50,k*k)*f.h-b.y*.50*f.h*lerpf(.75,1.,k)
 	elif f.prone>0.:
 		var k:=smoothstep(0.,1.,f.prone)
 		b=Basis(turn.x,1.22*k)*turn
@@ -607,6 +635,16 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 			var k:=.8 if f.braced_tug() else .3
 			low+=.10*k
 			b=Basis(b.x,-.22*k)*b
+		if f.state=="coil":
+			var k:float=smoothstep(0.,.08,f.t)*(1.+.35*f.dive_charge)
+			low+=.15*k
+			b=Basis(b.x,.42*k)*b
+		if f.state=="finish":
+			var k:float=smoothstep(0.,.12,f.t) if not f.spent else 1.-smoothstep(1.12,1.42,f.t)
+			if f.spent:
+				low+=.20*k
+				b=Basis(b.x,.60*k)*b
+			else: b=Basis(b.x,-.28*k)*b
 		if f.state=="brace" and f.full(): low+=.10*smoothstep(0.,.10,f.t)
 		if f.state=="hammer":
 			var k:=smoothstep(.10,.24,f.t)*(1.-smoothstep(.34,.52,f.t))
@@ -974,8 +1012,38 @@ func _hands(f,_size:float) -> void:
 					_arm(s[0],_local(f,s[1]*(.16+.04*sin(clock*9.)),1.16,.05*sin(clock*7.+s[1])),smoothstep(.05,.5,f.holder.spin))
 			elif f.holder!=null and f.holder.spin<=0. and not f.holder.light_load():
 				for s in [["_l",-.12],["_r",.12]]: _arm(s[0],_local(f,s[1]+.03*sin(clock*13.),.74,.20),.7)
+		"coil":
+			# Arms back, ready to throw the body forward.
+			var k:=smoothstep(0.,.08,t)
+			for s in [["_l",-.22],["_r",.22]]: _arm(s[0],_local(f,s[1],.58,-.26),k)
+		"ride":
+			for s in [["_l",-1.],["_r",1.]]:
+				var on:Vector3=_local(f,s[1]*.16,1.02,.16)
+				if f.ride_on!=null and is_instance_valid(f.ride_on): on=f.ride_on.chest_point()-global_transform.basis.x.normalized()*s[1]*minf(.18*f.h,f.ride_on.radius())
+				_arm(s[0],on,1.)
+		"finish":
+			if not f.spent:
+				for s in [["_l",-.13],["_r",.13]]: _arm(s[0],_local(f,s[1],lerpf(.80,1.02,smoothstep(0.,.25,t)),.24),1.)
+			else:
+				for s in [["_l",-.12],["_r",.12]]: _arm(s[0],_local(f,s[1],.50,.36),1.-smoothstep(1.1,1.4,t))
+		"roll":
+			for s in [["_l",-1.],["_r",1.]]:
+				_leg(s[0],_local(f,s[1]*.08,.26,.16),1.-smoothstep(.30,.42,t))
+				_arm(s[0],_local(f,s[1]*.10,.48,.24),1.-smoothstep(.30,.42,t))
+		"dive" when f.move_name=="smash":
+			# Fists locked over the head and down on whoever is below.
+			var up_:=smoothstep(0.,.10,t)
+			var down_:=smoothstep(.12,.26,t)
+			for s in [["_l",-.035],["_r",.035]]: _arm(s[0],_local(f,s[1],1.18,-.02).lerp(_local(f,s[1],.70,.42),down_),up_)
+			for s in [["_l",-.10],["_r",.10]]: _leg(s[0],_local(f,s[1],.16,-.10),.8)
+		"dive" when f.move_name=="dropkick":
+			var out:=smoothstep(.05,.15,t)
+			for s in [["_l",-.07],["_r",.07]]: _leg(s[0],_local(f,s[1],lerpf(.30,.0,out),lerpf(.20,.02,out)),smoothstep(0.,.05,t))
+			for s in [["_l",-.30],["_r",.30]]: _arm(s[0],_local(f,s[1],.95,-.06),smoothstep(0.,.10,t))
 		"dive":
-			for s in [["_l",-.09],["_r",.09]]: _arm(s[0],_local(f,s[1],1.12,.10),smoothstep(0.,.12,t))
+			# Arms wide open, closing once there is somebody to close them on.
+			var wide:=lerpf(.10,.34,smoothstep(0.,.14,t))
+			for s in [["_l",-wide],["_r",wide]]: _arm(s[0],_local(f,s[1],1.06,.17),smoothstep(0.,.10,t))
 		"slide":
 			_leg("_r",_local(f,.05,.02,.16),1.)
 			_arm("_l",_local(f,-.30,.45,-.20),.8)
@@ -1084,6 +1152,11 @@ func _straddle(f) -> void:
 		for s in [["_l",-.12],["_r",.12]]: _arm(s[0],_local(f,s[1],1.0,.18),k)
 		return
 	var head:Vector3=prey.rig.point("head")+Vector3.UP*.05*f.h
+	if f.ending:
+		var lift_:=smoothstep(0.,.22,f.t)*(1.-smoothstep(.26,.38,f.t))
+		var fall_:=smoothstep(.26,.38,f.t)*(1.-smoothstep(.62,.80,f.t))
+		for s in [["_l",-.035],["_r",.035]]: _arm(s[0],_local(f,s[1]*2.,.82,.16).lerp(_local(f,s[1],1.20,-.06),lift_).lerp(head-right*-s[1]*f.h,fall_),1.)
+		return
 	var down_:=_pound_down(f)
 	var wind:=smoothstep(0.,.05,f.t)*(1.-smoothstep(.05,.12,f.t)) if f.t<.27 else 0.
 	for s in [["_l",-1.],["_r",1.]]:

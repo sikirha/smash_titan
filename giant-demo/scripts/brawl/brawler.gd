@@ -26,11 +26,15 @@ const FALL := 1.0
 const GRAVITY := 7.2
 const BUFFER := .20             # a press this early still counts
 const FREE := ["move","brace"]
-const RUSHING := ["move","arm","slide"]
+const RUSHING := ["move","arm","slide","coil"]
 const OFF_FEET := ["fall","down","rise","held","thrown","climb","ko"]
 const TUG_REST := .40            # arm's length to a held tail, in own heights
 const SWING_LIMIT := 2.3        # heaviest body, in own weights, that can be swung by its tail
-const NO_TEETER := ["leap","mount","fall","down","rise","held","thrown","climb","ko","dive","slide"]
+const NO_TEETER := ["leap","mount","fall","down","rise","held","thrown","climb","ko","dive","slide","ride","coil","finish"]
+const HELD_AT := .62            # how firm a fresh hold on a living body is
+const DAZE := 4.5               # own seconds out cold once a hold has been beaten full
+const COIL := .07               # shortest crouch before a leap
+const COIL_MAX := .38
 
 var arena                       # BrawlMatch
 var rig                         # drawn body, supplies joint positions
@@ -164,6 +168,29 @@ var pluck_target = null
 var stomp_at := Vector3.ZERO
 var beam_end := Vector3.ZERO
 var beam_on := false
+
+# --- whom a series of blows is for
+var mark_foe = null
+var flung := 0.                 # knocked off its feet's own way: whatever it runs into suffers
+var flung_by = null
+var hop_harm := 1.              # share of the usual harm when a throw ends on the ground
+var ground_at := 0.             # floor under the feet: the ground, or the rock stood on
+
+# --- beaten senseless in someone's hands
+var limp := 0.
+var dazes := 0
+var pummel := 0.                # fists taken while lying under someone, 1 = out
+var wrecked := false            # thrown while out cold: whatever it hits does far more
+var ending := false             # the last blow of a mount is on its way
+
+# --- the leap
+var dive_power := 1.
+var dive_charge := 0.
+var dive_run := 0.              # pace and energy of the run it started from
+var dive_rush := 0.
+var dive_high := 0.             # started this far above the ground, in own heights
+var ride_on = null
+var perching := false           # on the way onto a rock: that one is not hit
 
 func setup(new_mass:float,world_ref:float) -> void:
 	ref_height=world_ref
@@ -344,6 +371,11 @@ func head_point() -> Vector3:
 func chest_point() -> Vector3:
 	return rig.point("chest") if rig!=null else position+Vector3.UP*h*.72
 
+# Let go somewhere in the air: from here on it falls.
+func _aloft(least:float) -> void:
+	ground_at=arena.floor_under(self)
+	lift=maxf(least,position.y-ground_at)
+
 func grounded() -> bool:
 	return lift<=.001*h and lift_vel<=0.
 
@@ -376,6 +408,7 @@ func say(word:String,tone:="plain") -> void:
 func enter(next:String,name:="") -> void:
 	if state in ["stomp","mount"] and next!=state: _unpin()
 	if state=="tug" and next!="tug": _let_tail()
+	if next!="mount": ending=false
 	state=next
 	move_name=name
 	t=0.
@@ -412,10 +445,14 @@ func tick(dt:float) -> void:
 	harden=maxf(0.,harden-dt)
 	fresh=maxf(0.,fresh-dt)
 	flash=maxf(0.,flash-dt*6.)
+	flung=maxf(0.,flung-dt*tempo)
+	limp=maxf(0.,limp-dt*tempo)
+	pummel=maxf(0.,pummel-.05*dt*tempo)
 	leg_wear=maxf(0.,leg_wear-.035*dt)
 	chain_left=maxf(0.,chain_left-dt*tempo)
 	kick_left=maxf(0.,kick_left-dt*tempo)
-	prone=move_toward(prone,1. if state=="dive" else 0.,dt*tempo*(7. if state=="dive" else 3.4))
+	var flat:float=(1. if move_name!="smash" and move_name!="dropkick" else 0.) if state=="dive" else (.75 if state=="ride" else 0.)
+	prone=move_toward(prone,flat,dt*tempo*(7. if state=="dive" else 3.4))
 	sway=sway.move_toward(Vector2.ZERO,.25*dt)
 	if state!="climb": stamina=minf(100.,stamina+16.*dt)
 	if full(): weigh()
@@ -440,7 +477,11 @@ func tick(dt:float) -> void:
 		"hold": _hold(dt,own)
 		"held": _held(dt,own)
 		"lock": _lock(dt,own)
+		"coil": _coil(dt,own)
 		"dive": _dive(dt,own)
+		"ride": _ride(dt,own)
+		"roll": _roll(dt,own)
+		"finish": _finish(dt,own)
 		"slide": _slide(dt,own)
 		"stomp": _stomp(dt,own)
 		"slam": _slam(dt,own)
@@ -469,7 +510,12 @@ func _own_state(_dt:float,_own:float) -> void:
 	pass
 
 func _integrate(dt:float,own:float) -> void:
-	if state in ["held","climb","leap","mount"]: return
+	if state in ["held","climb","leap","mount","ride"]: return
+	if arena!=null:
+		# Off the edge of a rock the feet are in the air; onto one they are not.
+		var below:=ground_at
+		ground_at=arena.floor_under(self)
+		if ground_at!=below and arena.perches(self): lift=maxf(0.,lift+below-ground_at)
 	if lift>0. or lift_vel>0.:
 		lift_vel-=GRAVITY*h*tempo*own
 		lift+=lift_vel*dt
@@ -478,7 +524,7 @@ func _integrate(dt:float,own:float) -> void:
 			lift_vel=0.
 	position.x+=vel.x*dt
 	position.z+=vel.y*dt
-	position.y=arena.ground(position)+lift if arena!=null else lift
+	position.y=(ground_at if arena!=null else 0.)+lift
 
 func steer(speed:float,own:float,grip_:=1.) -> void:
 	var want:=intent.move.limit_length(1.)
@@ -501,7 +547,7 @@ func aim_dir() -> Vector2:
 # --- balance ---------------------------------------------------------------------
 
 func _balance(own:float) -> void:
-	if state in ["fall","down","ko","held","thrown","climb","leap","mount"]:
+	if state in ["fall","down","ko","held","thrown","climb","leap","mount","ride"]:
 		tilt=tilt.move_toward(Vector2.ZERO,2.5*own) if state in ["held","climb"] else tilt
 		tilt_vel=Vector2.ZERO
 		return
@@ -536,7 +582,7 @@ func _balance(own:float) -> void:
 
 # A push on the balance: `kick` is planar, already weighted by mass.
 func unbalance(kick:Vector2) -> void:
-	if state in ["fall","down","ko","held","thrown","climb","leap"] or grace>0.: return
+	if state in ["fall","down","ko","held","thrown","climb","leap","ride","finish"] or grace>0.: return
 	if harden>0.: kick*=.22
 	if fresh>0.: kick*=.35
 	tilt_vel+=kick*(1.+1.1*leg_wear)
@@ -563,7 +609,7 @@ func _falling(_dt:float,own:float) -> void:
 	vel=vel.move_toward(fall_dir*.35*h*tempo,4.*h*tempo*own)
 	if t>=fall_time():
 		tilt=Vector2.ZERO
-		down_left={"lost":1.35,"thrown":1.2,"flop":1.7}.get(fall_kind,1.2)
+		down_left={"lost":1.35,"thrown":1.2,"flop":1.7,"tackled":1.6}.get(fall_kind,1.2)
 		vel*=.25
 		var ko:=hp<=0.
 		enter("ko" if ko else "down")
@@ -571,7 +617,7 @@ func _falling(_dt:float,own:float) -> void:
 		arena.body_landed(self)
 
 func fall_time() -> float:
-	return .34 if fall_kind=="thrown" else .62
+	return .34 if fall_kind=="thrown" else (.42 if fall_kind=="tackled" else .62)
 
 # 0 upright .. 1 flat on the ground, for the drawn body and for contacts.
 func lying_amount() -> float:
@@ -598,6 +644,7 @@ func lie_down(dir:Vector2,time:float) -> void:
 
 func _down(_dt:float,own:float) -> void:
 	vel=vel.move_toward(Vector2.ZERO,3.2*h*tempo*own)
+	if limp>0.: return
 	var shook:=_wiggle()
 	if pinned_by!=null:
 		var share:float=pinned_by.mass/mass
@@ -672,7 +719,7 @@ func _brace(_dt:float,own:float) -> void:
 func _hurt(_dt:float,own:float) -> void:
 	# Pushed off balance the feet follow the lean instead of standing nailed down.
 	vel=vel.move_toward(tilt*1.5*h*tempo,3.4*h*tempo*own)
-	if t>=stun: enter("move")
+	if t>=stun and limp<=0.: enter("move")
 
 func _act() -> bool:
 	if not grounded(): return false
@@ -725,8 +772,9 @@ func start_slide() -> void:
 	# Feet go for the nearest leg, not for the gap between two.
 	var foe=arena.aimed_at(self,facing,2.4)
 	if foe!=null and not foe.lying():
-		var leg:Vector2=arena.nearest_skin(self,foe).planar-at()
-		if absf(facing.angle_to(leg))<.5: facing=leg.normalized()
+		var skin:Dictionary=arena.nearest_skin(self,foe)
+		var leg:Vector2=skin.planar-at()
+		if absf(facing.angle_to(leg))<(1.05 if skin.gap<.9*h else .5): facing=leg.normalized()
 	look=facing
 	enter("slide","slide")
 	# The run goes on in the slide: its speed and its energy.
@@ -742,15 +790,16 @@ func _act_full() -> bool:
 		enter("shake")
 		return true
 	if press("kick"):
-		var prey=arena.downed_near(self)
+		var prey=_meant(arena.downed_near(self))
 		if prey!=null: start_stomp(prey)
-		elif running() and state=="move" and arena.small_target(self)==null: start_slide()
+		elif running() and state=="move" and _meant(arena.small_target(self))==null: start_slide()
 		else: start_kick()
 		return true
 	if press("punch"):
-		var prey=arena.downed_near(self,.95)
+		var prey=_meant(arena.downed_near(self,.95))
+		var small=_meant(arena.small_target(self))
 		if prey!=null: start_hammer(prey)
-		elif arena.small_target(self)!=null: start_trample(arena.small_target(self))
+		elif small!=null: start_trample(small)
 		elif state=="move" and intent.held("punch") and intent.move.length()>.6 and running(): arm_wait=0.
 		else: start_punch()
 		return true
@@ -765,6 +814,12 @@ func _act_full() -> bool:
 		else: start_dive()
 		return true
 	return _act_skill()
+
+# Somebody lying or tiny next to the feet, unless the cursor is on someone standing.
+func _meant(prey):
+	if prey==null: return null
+	var foe=arena.pick_target(self,aim_dir(),1.2)
+	return prey if foe==null or foe==prey or foe.lying() or foe.h*2.2<h else null
 
 # R: only when something is there to take. Giants are jumped at where the cursor
 # points, the fallen are sat on, everyone and everything else goes into the hands.
@@ -804,7 +859,7 @@ func _leap(_dt:float,own:float) -> void:
 	var goal:Vector3=big.rig.climb_point(leap_part.leg,leap_part.s,leap_part.phi).pos
 	position=leap_from.lerp(goal,k)+Vector3.UP*sin(PI*k)*.22*h
 	vel=Vector2(goal.x-leap_from.x,goal.z-leap_from.z)/maxf(leap_time,.1)*tempo
-	lift=maxf(0.,position.y-arena.ground(position))
+	_aloft(0.)
 	if k<1.: return
 	if leap_guarded:
 		leap_big=null
@@ -814,7 +869,8 @@ func _leap(_dt:float,own:float) -> void:
 func _fall_short() -> void:
 	leap_big=null
 	enter("dive","dive")
-	lift=maxf(.01*h,position.y-arena.ground(position))
+	_plain_leap()
+	lift=maxf(.01*h,position.y-ground_at)
 	lift_vel=0.
 
 # --- on top of a fallen body ---------------------------------------------------------
@@ -822,7 +878,12 @@ func _fall_short() -> void:
 func mount_spot(prey) -> Vector2:
 	return prey.seat().at
 
+var mount_force := 1.
+var mount_hop := .38
+
 func start_mount(prey) -> void:
+	mount_force=dive_power if state in ["dive","ride"] else 1.
+	mount_hop=.06 if state=="ride" else .38
 	enter("mount","pound")
 	pinning=prey
 	leap_from=position
@@ -840,19 +901,32 @@ func _mount(dt:float,_own:float) -> void:
 	var k:=clampf(t/leap_time,0.,1.) if not spent else 1.
 	var flat:=Vector2(leap_from.x,leap_from.z).lerp(spot,k)
 	position=Vector3(flat.x,0.,flat.y)
-	position.y=arena.ground(position)+sin(PI*k)*.38*h+place.high*k
+	position.y=arena.ground(position)+sin(PI*k)*mount_hop*h+place.high*k
 	facing=facing.slerp(place.dir,1.-exp(-14.*dt)).normalized() if facing.dot(place.dir)>-.95 else facing.rotated(.2)
 	look=facing
 	lift=0.
 	vel=Vector2.ZERO
+	ground_at=arena.ground(position)
 	if not spent:
 		if k<1.: return
 		spent=true
 		prey.pinned_by=self
 		prey.pin_escape=0.
 		t=1.
-		arena.pound(self,prey,.6)
+		arena.pound(self,prey,.6*maxf(1.,mount_force))
+		mount_force=1.
 		say("올라탔다!","good")
+		return
+	if ending:
+		# Both fists, from as high as they go.
+		if t>=.38 and not struck.has("end"):
+			struck["end"]=true
+			prey.limp=0.
+			arena.finish(self,prey,prey.seat().mark)
+		if t>=.80:
+			ending=false
+			vel=-facing*1.1*h*tempo
+			enter("move")
 		return
 	# Fists come down one after the other for as long as the button is worked.
 	var d:=data()
@@ -866,6 +940,12 @@ func _mount(dt:float,_own:float) -> void:
 		struck.clear()
 		arena.note("swing",self)
 	off_left=off_left+dt if intent.move.length()>.6 else 0.
+	if prey.limp>0. and press("jump"):
+		ending=true
+		t=0.
+		struck.clear()
+		arena.note("swing",self,1.8)
+		return
 	if press("jump") or press("kick") or press("grab") or off_left>.5:
 		vel=(intent.move if intent.move.length()>.3 else -facing).normalized()*1.2*h*tempo
 		buffer.erase("punch")
@@ -922,13 +1002,26 @@ func _arm_run(_dt:float,own:float) -> void:
 	if press("jump"): start_dive()
 	elif press("kick"): start_slide()
 
-# Turn onto the enemy closest to the aim so a swing goes where it was meant to.
+# Turn onto the enemy the blow is for, whichever way the body stood. Within a series
+# the same one is kept until the cursor clearly points at somebody else.
 func _lock_on(reach:float) -> void:
 	var aim:=aim_dir()
-	var foe=arena.aimed_at(self,aim,reach)
+	var foe=arena.pick_target(self,aim,reach)
+	if foe!=mark_foe and (state in ["punch","kick"] or chain_left>0. or kick_left>0.) and _marked(reach):
+		var off:=absf(aim.angle_to(arena.nearest_skin(self,mark_foe).planar-at()))
+		if foe==null or off<.35+absf(aim.angle_to(arena.nearest_skin(self,foe).planar-at())): foe=mark_foe
+	mark_foe=foe
 	if foe!=null: aim=(arena.nearest_skin(self,foe).planar-at()).normalized()
 	if aim.length()>.1: facing=aim
 	look=facing
+
+func _marked(reach:float) -> bool:
+	var f=mark_foe
+	return f!=null and is_instance_valid(f) and f.alive() and not (f.state in ["ko","held","thrown","climb"]) and arena.nearest_skin(self,f).gap<reach*h
+
+# The one a swing under way is meant for.
+func swing_at(reach:float):
+	return mark_foe if _marked(reach) and not has_method("guards") else arena.aimed_at(self,facing,reach)
 
 # --- strikes --------------------------------------------------------------------------
 
@@ -968,7 +1061,7 @@ func _punch(_dt:float,own:float) -> void:
 
 # The step that carries a blow to its mark: just as far as needed, or not at all.
 func _approach(d:Dictionary,own:float) -> void:
-	var foe=arena.aimed_at(self,facing,1.)
+	var foe=swing_at(1.)
 	var pace_:=0.
 	if foe!=null and (t<d.hit or t<d.until and struck.is_empty()):
 		var skin:Dictionary=arena.nearest_skin(self,foe)
@@ -997,12 +1090,16 @@ func _cancel() -> bool:
 # a boot, tiny ones are punted across the field.
 func start_kick() -> void:
 	var next:="trip" if state=="kick" and move_name=="kick" or kick_left>0. else "kick"
-	if arena.small_target(self)!=null:
+	var small=_meant(arena.small_target(self))
+	var prey=_meant(arena.downed_near(self))
+	if small!=null:
 		next="punt"
-		facing=(arena.small_target(self).at()-at()).normalized()
-	elif arena.downed_near(self)!=null:
+		mark_foe=small
+		facing=(small.at()-at()).normalized()
+	elif prey!=null:
 		next="boot"
-		facing=(arena.nearest_skin(self,arena.downed_near(self)).planar-at()).normalized()
+		mark_foe=prey
+		facing=(arena.nearest_skin(self,prey).planar-at()).normalized()
 	else: _lock_on(1.7)
 	look=facing
 	kick_left=0.
@@ -1026,7 +1123,7 @@ func _push(_dt:float,own:float) -> void:
 	var d:=data()
 	steer(.75 if t>d.hit else .3,own)
 	if intent.move.length()<.2: vel=vel.move_toward(facing*.55*h*tempo,5.*h*tempo*own)
-	turn_to(aim_dir(),2.6,own)
+	turn_to((arena.nearest_skin(self,mark_foe).planar-at()).normalized() if _marked(.6) else aim_dir(),2.6 if not _marked(.6) else 7.,own)
 	look=facing
 	aim_spot=arena.aim_spot(self,d)
 	if t>=d.hit and t<=d.until: arena.shove(self,d,own)
@@ -1034,30 +1131,225 @@ func _push(_dt:float,own:float) -> void:
 		enter("hurt")
 		stun=.20
 
+# --- the leap -----------------------------------------------------------------------------
+# A short crouch, then off the ground with open arms. A tap goes low and fast, holding
+# the button gathers for a high jump that comes down on somebody. The run, the crouch
+# and the height it starts from all go into the blow.
+
 func start_dive() -> void:
-	var dir:=intent.move.normalized() if intent.move.length()>.3 else aim_dir()
-	var foe=arena.aimed_at(self,dir,2.6)
-	if foe!=null: dir=(foe.at()-at()).normalized()
+	dive_rush=rush
+	dive_high=_height_up()
+	_aim_dive()
+	dive_run=maxf(0.,vel.dot(facing)/(h*tempo))
+	dive_charge=0.
+	enter("coil","coil")
+	arena.note("swing",self,.6)
+
+# How far the feet are above the open ground, in own heights.
+func _height_up() -> float:
+	return maxf(0.,position.y-arena.ground(position))/h
+
+# The stick says where to, the cursor when there is none. Somebody close by is
+# leapt at from any side, unless the stick points away from them.
+func _aim_dive() -> void:
+	var led:=intent.move.length()>.3
+	var dir:=intent.move.normalized() if led else aim_dir()
+	var foe=arena.pick_target(self,dir,2.6)
+	mark_foe=null
+	if foe!=null and not (led and absf(dir.angle_to(foe.at()-at()))>1.75):
+		mark_foe=foe
+		dir=(foe.at()-at()).normalized()
 	facing=dir
 	look=dir
-	enter("dive","dive")
-	vel=dir*maxf(2.7*clampf(swift(),.75,1.3),vel.dot(dir)/(h*tempo))*h*tempo
-	lift_vel=1.95*h*tempo*spring()
-	arena.note("whoosh",self)
 
-func _dive(_dt:float,_own:float) -> void:
+func _coil(_dt:float,own:float) -> void:
+	vel=vel.move_toward(facing*.75*dive_run*h*tempo,8.*h*tempo*own)
+	if t<COIL: return
+	dive_charge=clampf((t-.14)/(COIL_MAX-.14),0.,1.)
+	if intent.held("jump") and t<COIL_MAX: return
+	_leap_off()
+
+func _leap_off() -> void:
+	_aim_dive()
+	var charge:=dive_charge
+	enter("dive","dive")
+	dive_charge=charge
+	dive_power=(1.+.55*dive_rush)*(1.+.5*charge)*(1.+.8*clampf(dive_high,0.,1.))
+	var ahead:=maxf(3.*clampf(swift(),.75,1.3),dive_run)
+	lift_vel=lerpf(1.75,3.1,charge)*h*tempo*spring()
+	if charge>.2 and mark_foe!=null:
+		# As far as it takes to come down on them.
+		var air:=2.*lift_vel/(GRAVITY*h*tempo)
+		ahead=lerpf(ahead,clampf((mark_foe.at().distance_to(at())/h-.10)/maxf(air,.1),.5,3.6),smoothstep(.2,.5,charge))
+	perching=false
+	if mark_foe==null and arena.perches(self):
+		# A rock under the cursor: onto its top.
+		var rock:Dictionary=arena.world.ledge_at(self,Vector2(intent.aim.x,intent.aim.z))
+		if not rock.is_empty():
+			perching=true
+			var to:Vector2=rock.at-at()
+			var g:=GRAVITY*h*tempo
+			var rise_:float=maxf(0.,rock.h-ground_at)
+			lift_vel=maxf(lift_vel,sqrt(2.*g*tempo*(rise_+.10*h)))
+			var air:=(lift_vel+sqrt(maxf(0.,lift_vel*lift_vel-2.*g*tempo*rise_)))/(g*tempo)
+			facing=to.normalized()
+			look=facing
+			ahead=clampf(to.length()/(maxf(air,.05)*h*tempo),.3,3.6)
+	vel=facing*ahead*h*tempo
+	spend_rush()
+	arena.note("whoosh",self,1.+charge)
+
+# A leap that was not gathered: off a body, or a jump at one that fell away.
+func _plain_leap() -> void:
+	dive_charge=0.
+	dive_run=0.
+	dive_rush=0.
+	dive_high=_height_up()
+	dive_power=1.+.8*clampf(dive_high*.7,0.,1.)
+	mark_foe=null
+	perching=false
+
+func _dive(_dt:float,own:float) -> void:
 	var d:=data()
-	if (press("grab") or intent.held("grab")) and arena.try_climb(self,2.6,.50): return
-	if t>=d.hit: arena.sweep(self,d)
+	if full() and not has_method("guards"):
+		if intent.move.length()>.3 and vel.length()>.2*h*tempo:
+			# A little say in where it goes.
+			var turn_:=clampf(vel.angle_to(intent.move),-1.1*own,1.1*own)
+			vel=vel.rotated(turn_)
+			facing=facing.rotated(turn_).normalized()
+			look=facing
+		if move_name=="dive":
+			if (press("grab") or intent.held("grab")) and (arena.try_climb(self,2.6,.50) or arena.air_grab(self)): return
+			if press("punch"):
+				_change_leap("smash")
+				lift_vel=minf(lift_vel,-.6*h*tempo)
+				return
+			if press("kick"):
+				_change_leap("dropkick")
+				vel=facing*maxf(vel.length(),3.2*h*tempo)
+				lift_vel=maxf(lift_vel,.5*h*tempo)
+				return
+		if lift_vel<0. and lift<.40*h:
+			# Coming down on somebody who lies there.
+			var prey=arena.downed_near(self,.30)
+			if prey!=null and prey.state=="down" and prey.pinned_by==null and prey.h*2.2>h and (prey.lying_spot()-at()).dot(facing)>-.35*h and move_name!="dropkick":
+				start_mount(prey)
+				return
+	elif (press("grab") or intent.held("grab")) and arena.try_climb(self,2.6,.50): return
+	if t>=d.hit and not perching: arena.sweep(self,d)
 	if state!="dive": return
-	if t>.12 and grounded():
-		if struck.is_empty():
-			lie_down(facing,.62)
-			arena.note("thud",self)
-		else:
-			enter("hurt")
-			stun=.26
-			vel*=.3
+	if t>.12 and grounded(): _come_down()
+
+func _change_leap(name:String) -> void:
+	var foe=arena.pick_target(self,aim_dir(),1.2)
+	enter("dive",name)
+	perching=false
+	if foe!=null:
+		facing=(foe.at()-at()).normalized()
+		vel=facing*vel.length()
+	look=facing
+	mark_foe=foe
+	arena.note("swing",self,1.4)
+
+func _come_down() -> void:
+	if move_name=="dropkick":
+		lie_down(-facing,.30)
+		arena.note("thud",self)
+	elif move_name=="smash":
+		if struck.is_empty(): arena.note("land",self,.5*clampf(dive_power,.6,1.4))
+		enter("hurt")
+		stun=.34 if struck.is_empty() else .20
+		vel*=.2
+	elif not struck.is_empty():
+		enter("hurt")
+		stun=.26
+		vel*=.3
+	elif ground_at>arena.ground(position)+.05*h:
+		enter("move")
+		vel*=.25
+	elif full() and intent.move.length()>.5:
+		facing=intent.move.normalized()
+		look=facing
+		vel=facing*maxf(1.5*h*tempo,.8*vel.length())
+		enter("roll")
+	else:
+		lie_down(facing,.62)
+		arena.note("thud",self)
+
+# Over the shoulder and onto the feet again.
+func _roll(_dt:float,own:float) -> void:
+	vel=vel.move_toward(facing*start_pace()*h*tempo,6.*h*tempo*own)
+	if t>=.42: enter("move")
+
+# Arms round the body that is going over, down with it and on top of it.
+func start_ride(foe) -> void:
+	var from:=position
+	enter("ride","ride")
+	ride_on=foe
+	leap_from=from
+	vel=Vector2.ZERO
+	lift=0.
+	lift_vel=0.
+	arena.note("grip",self)
+
+func _ride(_dt:float,_own:float) -> void:
+	var foe=ride_on
+	if foe==null or not is_instance_valid(foe) or not (foe.state in ["fall","down"]):
+		ride_on=null
+		ground_at=arena.floor_under(self)
+		lift=maxf(0.,position.y-ground_at)
+		enter("hurt")
+		stun=.15
+		return
+	if foe.state=="down":
+		ride_on=null
+		start_mount(foe)
+		return
+	var k:=smoothstep(0.,1.,foe.lying_amount())
+	var seat_:Dictionary=foe.seat()
+	var flat:Vector2=(foe.core(at())-facing*(foe.radius()+.42*h)).lerp(seat_.at,k)
+	var high:float=lerpf(maxf(leap_from.y,foe.position.y+.06*h),foe.position.y+seat_.high+.05*h,k)
+	position=leap_from.lerp(Vector3(flat.x,high,flat.y),smoothstep(0.,.14,t))
+
+# --- what ends it ---------------------------------------------------------------------------
+
+# Out cold: no more struggling until it wears off. Heroes only ever bend.
+func start_daze(time:=DAZE) -> void:
+	if team==0 or limp>0. or not alive(): return
+	limp=time/(1.+.25*dazes)
+	dazes+=1
+	pummel=0.
+	say("기절!","good")
+	arena.note("daze",self,1.,head_point())
+
+# Up with the limp body in the arms, and its head into the ground.
+func start_finish() -> void:
+	enter("finish","spike")
+	lift_vel=2.5*h*tempo*clampf(1.15-.15*carry_mass()/mass,.75,1.)
+	vel=facing*.5*h*tempo
+	arena.note("whoosh",self,1.6)
+
+func _finish(_dt:float,own:float) -> void:
+	if not spent:
+		if carry==null or not is_instance_valid(carry):
+			enter("move")
+			return
+		if t>.1 and grounded():
+			spent=true
+			t=1.
+			var prey=carry
+			carry=null
+			prey.holder=null
+			prey.lift=0.
+			prey.limp=0.
+			prey.position=position+dir3(facing)*.42*h
+			prey.position.y=arena.ground(prey.position)
+			prey.vel=Vector2.ZERO
+			prey.lie_down(facing,1.8)
+			arena.finish(self,prey,prey.position+Vector3.UP*.08*prey.h)
+		return
+	vel=vel.move_toward(Vector2.ZERO,6.*h*tempo*own)
+	if t>=1.42: enter("move")
 
 func _slide(_dt:float,own:float) -> void:
 	var d:=data()
@@ -1177,7 +1469,7 @@ func _grab(_dt:float,own:float) -> void:
 func take(thing) -> void:
 	carry=thing
 	enter("hold")
-	grip=1.
+	grip=HELD_AT if full() and thing.has_method("take_blow") and not has_method("guards") else 1.
 	spin=0.
 	hack=0.
 	spin_release=false
@@ -1198,6 +1490,13 @@ func become_held(by) -> void:
 	lift=0.
 	lift_vel=0.
 	enter("held")
+
+# Blows into a held body: the bar over its head runs out, and then it hangs there.
+func squeeze(amount:float) -> void:
+	var prey=carry
+	if prey==null or not prey.has_method("take_blow"): return
+	grip=minf(1.,grip+amount/(1.+.35*prey.dazes))
+	if grip>=1.: prey.start_daze()
 
 func carry_mass() -> float:
 	return carry.mass if carry!=null else 0.
@@ -1271,14 +1570,19 @@ func _hold(dt:float,own:float) -> void:
 # Everything a full pair of hands can do with the keys of the first duel.
 func _hold_full(dt:float,own:float,body:bool) -> void:
 	var light:=light_load()
-	steer((.85*start_pace() if light else .7*swift()),own)
+	# A body in the arms is felt: the heavier, the slower the feet and the turn.
+	var load_:=carry_mass()/mass
+	var free_:=clampf(1.25-.45*load_,.30,1.)
+	steer((.85*start_pace() if light else .7*swift()*free_),own)
+	if body and not light and carry.limp<=0.: vel+=carry.intent.move*1.4*minf(load_,1.6)*h*tempo*own
 	var before:=facing
 	var aim:=aim_dir()
-	turn_to(aim,12. if light else (2.4 if hold_kind=="back" else 4.),own)
+	turn_to(aim,12. if light else (2.4 if hold_kind=="back" else 4.)*free_,own)
 	look=facing
 	swing_rate=lerpf(swing_rate,before.angle_to(facing)/maxf(own,.0001),.3)
-	if body:
-		grip-=own*(.13 if light else (.13 if hold_kind=="back" else .20))*(1.3-.3*limb_share("upper"))
+	if body and carry.limp<=0.:
+		if grip>=1.: grip=.75 if carry.team==0 else HELD_AT      # it has come to again
+		grip-=own*(.10 if light else (.11 if hold_kind=="back" else .15))*(1.3-.3*limb_share("upper"))
 		if grip<=0.:
 			var foe=carry
 			_drop()
@@ -1316,7 +1620,9 @@ func _hold_full(dt:float,own:float,body:bool) -> void:
 				t=0.
 				spent=false
 				struck={}
-				if not body: arena.note("swing",self,1.5)
+				if not body:
+					mark_foe=arena.pick_target(self,aim,1.2)
+					arena.note("swing",self,1.5)
 				return
 	if not intent.held("grab"): grab_held=false
 	# The foot button: a tap is a knee, holding it winds up for the spinning throw.
@@ -1341,6 +1647,11 @@ func _hold_full(dt:float,own:float,body:bool) -> void:
 				t=0.
 				spent=false
 			return
+	if body and press("jump"):
+		if carry.limp>0. and not light:
+			start_finish()
+			return
+		if not light: say("아직 버틴다! 더 때려서 기절시키자","plain")
 	if press("eat") and arena.eat_carried(self): return
 	if press("drop"): _drop()
 	elif not grab_held and press("grab"): _toss(aim)
@@ -1563,21 +1874,28 @@ func _drop() -> void:
 
 func become_free() -> void:
 	holder=null
-	lift=maxf(0.,position.y-arena.ground(position))
+	_aloft(0.)
 	lift_vel=0.
 	if state=="held":
 		fresh=.3
+		if limp>0.:
+			enter("move")
+			start_fall(facing)
+			return
 		enter("move")
 
 func become_thrown(by,speed:Vector2,up:float,charge:float) -> void:
 	holder=null
-	lift=maxf(.05*h,position.y-arena.ground(position))
+	_aloft(.05*h)
 	vel=speed
 	lift_vel=up
 	fall_dir=speed.normalized()
 	facing=-fall_dir
 	enter("thrown","body")
 	grip=charge
+	hop_harm=1.
+	wrecked=limp>0.
+	limp=0.
 	struck={by.get_instance_id():true}
 	pinned_by=null
 	wiggle_dir=Vector2.ZERO
@@ -1587,8 +1905,8 @@ func _held(_dt:float,_own:float) -> void:
 	if holder==null or not is_instance_valid(holder) or holder.carry!=self:
 		become_free()
 		return
-	if _wiggle() and holder.spin<=0.:
-		holder.grip-=.10*clampf(pow(mass/holder.mass,.5),.25,1.5)
+	if limp<=0. and _wiggle() and holder.spin<=0. and holder.state!="finish":
+		holder.grip-=(.10 if team==0 or not holder.full() or holder.has_method("guards") else .035)*clampf(pow(mass/holder.mass,.5),.25,1.5)
 	place_in_hands()
 
 # Where the hands keep the caught body. The spinner holds it by the feet.
@@ -1600,6 +1918,11 @@ func place_in_hands() -> void:
 		# Dangling from an animal's jaws, not held in hands.
 		position=by.jaw_spot()-Vector3.UP*.52*h
 		facing=by.facing.orthogonal()
+		look=facing
+		return
+	if by.state=="finish":
+		position=by.position+fwd*(.24*by.h+.10*h)+Vector3.UP*.10*by.h
+		facing=-by.facing
 		look=facing
 		return
 	if by.light_load():
@@ -1616,7 +1939,8 @@ func _thrown(_dt:float,_own:float) -> void:
 	arena.thrown_sweep(self)
 	if state!="thrown": return
 	if grounded() and t>.05:
-		hurt_by(null,6.+9.*grip,Vector2.ZERO)
+		hurt_by(null,(6.+9.*grip)*hop_harm,Vector2.ZERO)
+		wrecked=false
 		if state=="ko" or state=="fall": return
 		down_left=1.05+.5*grip
 		tilt=Vector2.ZERO
@@ -1792,10 +2116,12 @@ func hop_off() -> void:
 	var big=climb_on
 	_let_go()
 	enter("dive","dive")
+	_plain_leap()
 	facing=dir.normalized()
 	look=facing
 	vel=facing*2.*h*tempo
-	lift=maxf(0.,position.y-arena.ground(position))
+	ground_at=arena.floor_under(self)
+	lift=maxf(0.,position.y-ground_at)
 	lift_vel=1.5*h*tempo
 	if big!=null: struck[big.get_instance_id()]=true
 	arena.note("whoosh",self)
@@ -1804,7 +2130,7 @@ func fling(big,force:float) -> void:
 	var out:Vector2=(at()-big.at()).normalized()
 	if out.length()<.1: out=-big.facing
 	_let_go()
-	lift=maxf(.02*h,position.y-arena.ground(position))
+	_aloft(.02*h)
 	vel=out*(1.2+1.4*force)*h*tempo
 	lift_vel=(.4+1.0*force)*h*tempo
 	fall_dir=out
@@ -1819,7 +2145,7 @@ func _let_go() -> void:
 	clinging=false
 	climb_pull=Vector2.ZERO
 	if state=="climb":
-		lift=maxf(0.,position.y-arena.ground(position))
+		_aloft(0.)
 		enter("move")
 
 # --- what the big one can do about it ------------------------------------------------------

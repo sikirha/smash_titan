@@ -437,7 +437,7 @@ func collide(f,_force:float) -> Vector2:
 		if f.h>t.tough*(2.1 if mine else 1.9) or f.h>7.:
 			if not (f.h>7. and t.has("tree") and t.h>8.): fell(t,f.vel.normalized() if f.vel.length()>.01 else f.facing,f)
 			continue
-		if f.lift>t.h*.9: continue
+		if f.lift>t.h*.9 or mine and f.position.y>.85*t.h and _flat_top(t,f): continue
 		var run:float=f.rush if f.charged and f.vel.normalized().dot(-off.normalized())>.6 else 0.
 		if f.state in ["thrown","charge"] or f.state=="hurt" and f.vel.length()>1.2*f.h or run>0.:
 			if run>0.: f.spend_rush(.5)
@@ -450,6 +450,28 @@ func collide(f,_force:float) -> Vector2:
 		f.position.z-=n.y*gap
 		push=n
 	return push
+
+# A rock, mound or log that a giant can stand on: wide enough and not too high.
+func _flat_top(t:Dictionary,f) -> bool:
+	return not t.soft and not t.has("tree") and t.r>.18*f.h and t.h>.12*f.h and t.h<1.7*f.h
+
+var ledges := true
+
+# The rock the cursor is on, when a gathered leap can reach its top.
+func ledge_at(f,cursor:Vector2) -> Dictionary:
+	if f.dive_charge<.2: return {}
+	for t in near(cursor,2.6):
+		if t.down or t.fall>=0. or not _flat_top(t,f) or t.h>.85*f.h or t.at.distance_to(f.at())>2.4*f.h: continue
+		if offset(t,cursor).length()<t.r+.18*f.h: return t
+	return {}
+
+func perch(f) -> float:
+	var top:=0.
+	if f.position.y<=.1*f.h: return top
+	for t in near(f.at(),2.6):
+		if t.down or t.fall>=0. or not _flat_top(t,f) or f.position.y<.85*t.h: continue
+		if offset(t,f.at()).length()<t.r+.03*f.h: top=maxf(top,.94*t.h)
+	return top
 
 func smash(at:Vector3,r:float,power:float,dir:Vector2,who) -> bool:
 	var flat:=Vector2(at.x,at.z)
