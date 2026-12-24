@@ -8,7 +8,7 @@ CORES=$(nproc 2>/dev/null || echo 2)
 JOBS="${JOBS:-$((CORES < 4 ? CORES : 4))}"
 TESTS=("$@")
 if [ ${#TESTS[@]} -eq 0 ]; then
-  TESTS=(village39 jurassic41 dojo40 growth27 tether35 arena_throw21 tutorial38 city33 story37 prologue28 weapon_hits24 pointer_grip24 grip_input26 crawl26 heel_assist26 dino_play25 duel_rounds25 rex_throw21 arena_rock22 balance29 natural_fall30 scale31 thrash32 mode_switch34 kick36)
+  TESTS=(village39 iceage42 jurassic41 dojo40 growth27 tether35 arena_throw21 tutorial38 city33 story37 prologue28 weapon_hits24 pointer_grip24 grip_input26 crawl26 heel_assist26 dino_play25 duel_rounds25 rex_throw21 arena_rock22 balance29 natural_fall30 scale31 thrash32 mode_switch34 kick36)
 fi
 mkdir -p .godot/test-logs
 "$GODOT" --headless --path . --import >/dev/null 2>&1 || true
