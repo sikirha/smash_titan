@@ -286,6 +286,6 @@ func _saving() -> void:
 	DirAccess.remove_absolute(SAVE)
 	s.save_path=""
 	var before=load("res://iceage.tscn").instantiate()
-	ok(before.words.next_scene=="res://medieval.tscn","the Ice Age leads here")
+	ok(before.words.next_scene=="res://egypt.tscn","the Ice Age leads to Egypt, which leads here")
 	ok(before.ERAS.any(func(e): return e.values().has("res://medieval.tscn")),"and the menu lists this era")
 	before.free()

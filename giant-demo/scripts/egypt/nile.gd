@@ -29,7 +29,7 @@ const LIGHT := [
 	{"sun":Color("#ffe0a8"),"power":0.88,"top":Color("#5e90b4"),"low":Color("#efd09a"),"fog":Color("#d3b283"),"thick":.0012,"tilt":Vector3(-.80,.30,0)},
 	{"sun":Color("#ffb972"),"power":0.88,"top":Color("#5a6c98"),"low":Color("#f09e5c"),"fog":Color("#c98f64"),"thick":.0012,"tilt":Vector3(-.55,.55,0)},
 	{"sun":Color("#9fb6ff"),"power":.70,"top":Color("#141c40"),"low":Color("#3d4a78"),"fog":Color("#39436a"),"thick":.0014,"tilt":Vector3(-.85,-.45,0)},
-	{"sun":Color("#ff9a78"),"power":0.84,"top":Color("#2a1430"),"low":Color("#b8432e"),"fog":Color("#7c3a34"),"thick":.0011,"tilt":Vector3(-.60,.35,0)},
+	{"sun":Color("#ffb79c"),"power":0.80,"top":Color("#2a1430"),"low":Color("#b8432e"),"fog":Color("#7c3a34"),"thick":.0011,"tilt":Vector3(-.60,.35,0)},
 ]
 
 const SAND_CODE := """
@@ -195,7 +195,7 @@ func _pyramid() -> void:
 				if ring>0 and k<COURSES-1: continue
 				var g:=Vector3i(k,x+k,z+k)
 				var at:=PYRAMID+Vector2(g.y-(BASE-1)*.5,g.z-(BASE-1)*.5)*BLOCK.x
-				var t:=place("block",at,(rng.randi()%4)*PI*.5,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":BLOCK.y*(k+1),"base":BLOCK.y*k,"tough":3.5,"hp":1.7,"style":"drop","feed":.065,"counts":true,"stone":true,"grid":g}))
+				var t:=place("block",at,(rng.randi()%4)*PI*.5,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":BLOCK.y*(k+1),"base":BLOCK.y*k,"tough":2.6,"hp":2.3,"style":"drop","feed":.065,"counts":true,"stone":true,"grid":g}))
 				t.xf.origin.y=BLOCK.y*k
 				stores.block.xf[t.i]=t.xf
 				buildings+=1
@@ -209,9 +209,9 @@ func _site() -> void:
 	# What the slave can reach on the chain, within nine metres.
 	for b in [Vector2(-4.4,-3.6),Vector2(4.8,-2.6),Vector2(2.8,5.4),Vector2(-5.4,3.2)]: _basket(b)
 	place("sled",Vector2(-1.6,-7.4),2.6,STONE_BITS.merged({"half":Vector2(1.,1.9),"h":2.,"tough":2.2,"hp":2.,"feed":.09}))
-	place("block",Vector2(9.6,1.4),.2,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":3.,"tough":3.5,"hp":1.7,"feed":.10,"stone":true}))
+	place("block",Vector2(9.6,1.4),.2,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":3.,"tough":2.6,"hp":2.3,"feed":.10,"stone":true}))
 	for at in [Vector2(-13.,-9.),Vector2(-17.,3.),Vector2(14.,-13.),Vector2(18.,12.),Vector2(-24.,-20.),Vector2(27.,-22.),Vector2(-36.,-36.),Vector2(40.,-44.),Vector2(-40.,-60.),Vector2(41.,-84.)]:
-		place("block",at,rng.randf()*TAU,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":3.,"tough":3.5,"hp":1.7,"feed":.10,"stone":true}))
+		place("block",at,rng.randf()*TAU,STONE_BITS.merged({"half":Vector2(1.97,1.97),"h":3.,"tough":2.6,"hp":2.3,"feed":.10,"stone":true}))
 	for at in [Vector2(-14.,-25.),Vector2(16.,-25.)]: place("crane",at,PI,{"half":Vector2(2.1,2.1),"h":7.4,"tough":3.,"hp":1.7,"feed":.13,"tint":Color("#8d6a42")})
 	for i in 2:
 		var t:=place("sled",Vector2(-60.+i*24.,14.+i*9.),PI*.5,STONE_BITS.merged({"half":Vector2(1.,1.9),"h":2.,"tough":2.2,"hp":2.,"feed":.11}))

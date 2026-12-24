@@ -204,6 +204,6 @@ func merge() -> void:
 	merged=true
 	gem=GEM*1.15
 	hp=maxf(hp,max_hp*.62)
-	prime*=1.45
+	prime*=1.8
 	mass=prime
 	weigh()

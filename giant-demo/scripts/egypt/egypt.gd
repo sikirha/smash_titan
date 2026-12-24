@@ -34,7 +34,7 @@ const SAND_CHAPTERS := [
 	{"id":"guards","name":"감독관","goal":"감독관과 병사 쓰러뜨리기","kind":"guard","floor":1500.,"ready":2500.,"count":3,
 		"line":"채찍 든 감독관이 병사를 불렀다. 돌 썰매와 바구니를 부수고 먹어서 몸집을 키우자.","go":"이제 저들이 나를 올려다본다. 받은 만큼 돌려주자! R로 집어 던지자.","won":"감독관이 모래에 얼굴을 묻었다. 노예들이 흩어져 달아난다."},
 	{"id":"chariots","name":"전차 부대","goal":"전차 부수기","kind":"chariot","floor":2400.,"ready":5600.,"count":3,
-		"line":"파라오의 전차가 오고 있다. 그 전에 일꾼들의 집과 도시를 삼켜 커지자.","go":"먼지구름! 전차가 달려온다. 옆으로 비키고, 지나친 뒤를 덮치자.","won":"바퀴가 굴러간다. 이제 피라미드의 돌도 뽑아 들 수 있다. 돌 앞에서 R!"},
+		"line":"파라오의 전차가 오고 있다. 그 전에 일꾼들의 집과 도시를 삼켜 커지자.","go":"먼지구름! 전차가 달려온다. 옆으로 비키고, 지나친 뒤를 덮치자.","won":"바퀴가 굴러간다. 3.4 m만 넘으면 피라미드의 돌도 뽑아 들 수 있다. 돌 앞에서 R!"},
 	{"id":"scorpion","name":"거대 전갈","goal":"거대 전갈 쓰러뜨리기","kind":"scorpion","floor":5200.,"ready":11500.,"count":1,
 		"line":"모래 폭풍이 분다. 남쪽 바위 사이에서 무언가 땅을 긁는다. 피라미드를 허물어 배를 채우자.","go":"전갈이다! 붉은 원을 비키면 독침이 모래에 박힌다. 그때 꼬리를 잡자.","won":"껍데기가 갈라졌다. 폭풍이 잦아든다."},
 	{"id":"cobra","name":"코브라 아포피스","goal":"아포피스 쓰러뜨리기","kind":"cobra","floor":10500.,"ready":20500.,"count":1,
@@ -56,8 +56,8 @@ const SAND_BEASTS := [
 	{"kind":"chariot","mass":5900.,"at":Vector2(210.,9.),"role":"chariots","title":"전차대장","ignore":0.},
 	{"kind":"scorpion","mass":14000.,"at":Vector2(-22,118),"role":"scorpion","title":"거대 전갈","ignore":.05},
 	{"kind":"cobra","mass":26000.,"at":Vector2(-66,-158),"role":"cobra","title":"코브라 아포피스","ignore":.05},
-	{"kind":"anubis","mass":88000.,"at":Vector2(76,-128),"role":"gods","title":"아누비스","ignore":0.},
-	{"kind":"horus","mass":94000.,"at":Vector2(114,-128),"role":"gods","title":"호루스","ignore":0.},
+	{"kind":"anubis","mass":80000.,"at":Vector2(76,-128),"role":"gods","title":"아누비스","ignore":0.},
+	{"kind":"horus","mass":85000.,"at":Vector2(114,-128),"role":"gods","title":"호루스","ignore":0.},
 	{"kind":"sphinx","mass":255000.,"at":Vector2(0,-236),"role":"boss","title":"스핑크스","ignore":0.},
 	# Others that live in the sand and are worth eating.
 	{"kind":"scorpion","mass":900.,"at":Vector2(-38,46),"role":"","title":"사막 전갈","ignore":.5},
@@ -572,9 +572,11 @@ func _god(kind:String):
 
 func _scene(name:String) -> void:
 	if name=="awake":
+		hud.clear_lines()
 		super._scene(name)
 		hud.line("모래가 쏟아진다. 스핑크스가 일어선다.",3.4)
 		return
+	hud.clear_lines()
 	scene=name
 	scene_t=0.
 	locked=true
@@ -712,7 +714,7 @@ func _play_scene(step:float,dt:float) -> void:
 			s.stun=99.
 			var out:Vector3=s.dir3(s.facing)
 			var side:Vector3=s.dir3(s.facing.orthogonal())
-			_film(s.position+out*1.35*s.h+side*.7*s.h+Vector3.UP*.75*s.h,s.position+Vector3.UP*.62*s.h,52.,dt,2.4)
+			_film(s.position+out*1.75*s.h+side*.8*s.h+Vector3.UP*.55*s.h,s.position+Vector3.UP*.72*s.h,54.,dt,2.4)
 			var head:Vector3=s.rig.point("head")
 			if pharaoh!=null:
 				var k:=smoothstep(.6,2.2,scene_t)
