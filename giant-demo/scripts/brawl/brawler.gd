@@ -15,6 +15,7 @@ const START := [3.0,1.9]
 const TOP := [5.5,3.2]
 const SURGE := 1.5              # seconds to top speed at 10 cm
 const TALL := 33.               # 3.3 m over 10 cm
+const HUGE := 5.
 const PLAIN := .857
 const PLAIN_SURGE := 2.5
 const CHARGE_ON := .44          # energy at 75 % of top speed: the shoulder drops
@@ -226,7 +227,11 @@ func _size_step() -> float:
 	return clampf(log(h/.1)/log(TALL),0.,1.) if not law.is_empty() else PLAIN
 
 func _own_pace(range_:Array) -> float:
-	return lerpf(range_[0],range_[1],_size_step())/(tempo if not law.is_empty() else 1.)*swift()
+	return lerpf(range_[0],range_[1],_size_step())/(tempo if not law.is_empty() else 1.)*swift()*_stride_of_giants()
+
+# Past HUGE metres a stride grows slower than the body: 47 m/s at 30 m, not 96.
+func _stride_of_giants() -> float:
+	return pow(HUGE/h,.4) if not law.is_empty() and h>HUGE else 1.
 
 # Pace (see pace()) of the first steps, at full speed, and right now.
 func start_pace() -> float:

@@ -88,6 +88,7 @@ const WORDS := {
 const ERAS := [
 	{"id":"jurassic","name":"쥬라기 시대","scene":"res://jurassic.tscn"},
 	{"id":"iceage","name":"선사 시대","scene":"res://iceage.tscn"},
+	{"id":"medieval","name":"중세 시대","scene":"res://medieval.tscn"},
 ]
 
 # --- what makes an era
@@ -132,12 +133,13 @@ var tries := 0                  # defeats in this chapter: each one makes the ne
 var brace_t := 0.
 var free_roam := false
 var far_tick := 0
+var edge := Forest.EDGE         # how far from the middle the world goes
 
 func _ready() -> void:
 	world=make_world()
 	world.stage=self
 	add_child(world)
-	game=Match.new()
+	game=make_match()
 	game.full=true
 	add_child(game)
 	game.world=world
@@ -201,6 +203,9 @@ func _ready() -> void:
 func make_world():
 	return Forest.new()
 
+func make_match():
+	return Match.new()
+
 func make_beast(_kind:String):
 	return Beast.new()
 
@@ -224,6 +229,14 @@ func start_weight() -> float:
 func _open_era(c:Dictionary) -> void:
 	if c.get("skip",false): _begin_lessons()
 	else: _scene("fall")
+
+# Goals on the ruler that are not animals: role -> height in metres.
+func landmarks() -> Dictionary:
+	return {}
+
+# One more line under the goal, or nothing.
+func status_text() -> String:
+	return ""
 
 # Called with a new run laid out, before the first tick.
 func _laid_out() -> void:
@@ -648,6 +661,7 @@ func _draw_in(dt:float) -> void:
 	for p in game.props:
 		if p.gone or p.held_by!=null: continue
 		p.food=1. if 2.*p.r<h and not p.lost else 0.
+		if p.has_method("stays") and p.stays(hero): continue
 		if p.pulled>0. or p.lost or 2.*p.r>.38*h or p.thrower!=null: continue
 		if p.bit and p.age<p.wait: continue
 		var gap:float=Vector2(p.position.x,p.position.z).distance_to(here)-p.r-hero.radius()
@@ -774,7 +788,7 @@ func _show_reach() -> void:
 	reach_mark.hide()
 	if not hero.free_to_act() or scene!="" or lesson>=0 or rivals.is_empty(): return
 	var what:Dictionary=game.grab_choice(hero)
-	if what.is_empty() or not what.who.has_method("guards"): return
+	if what.is_empty() or not what.who is Node or not what.who.has_method("guards"): return
 	var b=what.who
 	if what.kind=="mount":
 		reach_part="R 올라타기   좌클릭 내려치기   우클릭 밟기   F 뜯어 먹기"
@@ -825,7 +839,7 @@ func _revive() -> void:
 	var foes_:=beasts.filter(func(b): return b.at().distance_to(hero.at())<14.*maxf(b.h,hero.h))
 	for b in foes_: spot+=(hero.at()-b.at()).normalized()*7.*maxf(minf(b.h,2.5*hero.h),hero.h)
 	if foes_.is_empty(): spot+=Vector2(4.*hero.h,0)
-	if spot.length()>Forest.EDGE*.9: spot=spot.normalized()*Forest.EDGE*.7
+	if spot.length()>edge*.9: spot=spot.normalized()*edge*.7
 	if hero.climb_on!=null: hero._let_go()
 	for b in beasts:
 		if b.carry==hero:

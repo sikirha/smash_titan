@@ -61,7 +61,8 @@ func _height(f) -> String:
 	return tall(f.h)
 
 func _weight(f) -> String:
-	return "  ·  "+weight(f.mass)
+	# People are light only next to the size law of giants; their weight says nothing.
+	return "" if f.has_method("person") and f.person() and stage.era=="medieval" else "  ·  "+weight(f.mass)
 
 static func tall(h:float) -> String:
 	return "%d cm" % roundi(h*100.) if h<1. else "%.1f m" % h
@@ -167,6 +168,11 @@ func _goal(view:Vector2) -> void:
 		var full:=w+chips+36.
 		canvas.draw_rect(Rect2((view.x-full)*.5,y+38,full,5),Color(INK,.8))
 		canvas.draw_rect(Rect2((view.x-full)*.5,y+38,full*share,5),HIT)
+	var more:String=stage.status_text()
+	if more!="":
+		var wide:=bold.get_string_size(more,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+24.
+		canvas.draw_rect(Rect2((view.x-wide)*.5,y+48,wide,25),Color(INK,.55))
+		_text(Vector2(0,y+66),more,16,CREAM,HORIZONTAL_ALIGNMENT_CENTER,view.x)
 
 func _chip_width(k:String) -> float:
 	return maxf(28.,bold.get_string_size(k,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+18.)
@@ -185,6 +191,7 @@ func _ruler(view:Vector2) -> void:
 	var tallest:={}
 	for a in stage.animals:
 		if a.role!="": tallest[a.role]=maxf(tallest.get(a.role,0.),stage.stature(a.kind)*.1*pow(a.mass,.4))
+	tallest.merge(stage.landmarks())
 	for role in tallest:
 		var f:float=tallest[role]
 		var y:=_ruler_y(f,top,bottom)

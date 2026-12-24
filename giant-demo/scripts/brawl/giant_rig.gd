@@ -1127,6 +1127,9 @@ func _carry_hands(f) -> void:
 			else: _arm(s[0],hold_at,1.)
 	elif f.hold_kind=="head" and not f.light_load():
 		for s in [["_l",-.06],["_r",.06]]: _arm(s[0],load_.head_point()-global_transform.basis.x.normalized()*s[1]*f.h,1.)
+	elif "raised" in load_ and load_.raised>.05:
+		# A house rests on both palms over the head.
+		for s in [["_l",-.15],["_r",.15]]: _arm(s[0],_local(f,s[1],.74,.24).lerp(_local(f,s[1],1.10,.08),load_.raised),1.)
 	elif f.light_load():
 		if "food" in load_:
 			for s in [["_l",-.09],["_r",.09]]: _arm(s[0],_local(f,s[1],.64,.24),1.)
