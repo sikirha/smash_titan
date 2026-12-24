@@ -29,7 +29,12 @@ func _lesson(dt:float) -> void:
 					near=d
 					best=p
 			if best!=null:
-				i.move=(Vector2(best.position.x,best.position.z)-me.at()).normalized()
+				var to:Vector2=Vector2(best.position.x,best.position.z)-me.at()
+				i.aim=best.position
+				if to.length()>best.r+.3*me.h: i.move=to.normalized()
+				if to.length()<best.r+.45*me.h and tapped<=0.:
+					i.tap("eat")
+					tapped=.3
 				_unstick(dt)
 		"grab": _take_person(dt)
 		"throw":

@@ -5,6 +5,7 @@ extends "res://scripts/brawl/brawl_prop.gd"
 var worth := .01                # kilograms it adds
 var material := "wood"          # growth material it counts as
 var special := 0.               # special ore inside
+var rock := false               # a stone: to throw or to break open, not to eat
 var hull := 1.                  # blows of an equal-sized giant it takes
 var bit := false                # loose crumb that flies to the giant
 var age := 0.
@@ -26,15 +27,31 @@ func hit_by(who,move:Dictionary) -> bool:
 	if bit or who!=stage.hero: return false
 	var power:float=move.get("power",1.)*clampf(who.h/(r*2.2),.15,3.)
 	hull-=power*.42
-	stage.world.chips(position,r*.35,tint,4,who.facing)
+	if hull>0.: stage.world.chips(position,r*.35,tint,4,who.facing)
 	arena.note("crack",self,.5,position)
 	if hull<=0.:
-		gone=true
-		hide()
-		stage.world.spill(position,r,worth,material,special,tint)
+		_burst(who)
 		stage.cracked()
 	else: kick(who.facing*.35*who.h*who.tempo,.5*who.h*who.tempo)
 	return true
+
+# A body far bigger than this ran into it or stepped on it.
+func crush(who) -> void:
+	if stays(stage.hero) and not rock or "who" in self or "wide" in self: return
+	arena.note("crack",self,.7,position)
+	_burst(who)
+
+func _burst(who) -> void:
+	gone=true
+	hide()
+	stage.world.chips(position,r*.35,tint,8,who.facing)
+	stage.world.spill(position,r,worth,material,special,tint)
+
+# Left alone by the giant's pull: things on somebody's stall are stolen with F, and
+# stones that fill a hand are for throwing.
+func stays(hero) -> bool:
+	if has_meta("good"): return hero.h<5.
+	return rock and 2.*r>=.38*hero.h
 
 func taste() -> String:
 	return "냠!"
@@ -42,6 +59,7 @@ func taste() -> String:
 func feed(who) -> void:
 	gone=true
 	hide()
+	stage.taken(self)
 	if who==stage.hero: stage.absorb(worth,material,special,true)
 
 func tick(dt:float) -> void:

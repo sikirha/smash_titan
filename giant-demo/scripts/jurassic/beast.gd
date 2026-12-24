@@ -149,15 +149,34 @@ func place_in_hands() -> void:
 		facing=-by.facing
 		look=facing
 		return
-	if by==null or by.hold_kind!="tail" or by.rig==null or by.state=="finish":
+	if by==null or by.rig==null or by.state=="finish" or by.has_method("jaw_spot") or by.spin<=0. and by.hold_kind!="tail" and not by.light_load():
 		super.place_in_hands()
 		return
+	# The part that was taken stays in the hands, the rest of the body swings around it.
+	var part:=held_part()
 	var hands:Vector3=by.rig.point("hand_r")
-	if by.spin>0.: hands=by.position+dir3(by.facing)*.30*by.h+Vector3.UP*lerpf(.30,.60,smoothstep(0.,.5,by.spin))*by.h
-	position=hands-rig.tail_off.rotated(Vector3.UP,atan2(by.facing.x,by.facing.y))*h
-	if by.spin>0.: position.y=maxf(position.y,by.position.y)
-	facing=by.facing
+	if by.spin>0.:
+		var out:float=.30*by.h if part!="body" else .16*by.h+1.1*girth_up()
+		hands=by.position+dir3(by.facing)*out+Vector3.UP*lerpf(.30,.60,smoothstep(0.,.5,by.spin))*by.h
+	match part:
+		"tail": facing=by.facing
+		"head": facing=-by.facing
+		_: facing=by.facing.orthogonal()
 	look=facing
+	position=hands-rig.hold_off[part].rotated(Vector3.UP,atan2(facing.x,facing.y))*h
+	# Feet above the ground; the hands follow the body up.
+	if by.spin>0.: position.y=maxf(position.y,by.position.y+{"tail":.03,"head":.07,"body":.12}[part]*h)
+
+# What the holder has in its hands: "tail", "head" (or neck), or "body".
+func held_part() -> String:
+	if holder.hold_kind in ["tail","head"]: return holder.hold_kind
+	return "head" if holder.hold_kind=="front" and holder.light_load() else "body"
+
+# It leaves the hands lying the way it was swung.
+func become_thrown(by,speed:Vector2,up:float,charge:float) -> void:
+	var before:=facing
+	super.become_thrown(by,speed,up,charge)
+	facing=before
 
 func jaw_spot() -> Vector3:
 	return rig.point("jaw")

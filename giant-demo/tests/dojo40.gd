@@ -393,7 +393,7 @@ func striking() -> void:
 	var off:=[0.]
 	var met:=func(_kind,_who,at,_force):
 		var b:Dictionary=dojo.game.last_blow
-		if b.is_empty() or b.by!=me: return
+		if b.is_empty() or b.by!=me or not b.move.has("touch"): return
 		parts[me.move_name]=b.part
 		var limb:Array=me.rig.limb(b.move.touch)
 		off[0]=maxf(off[0],Geometry3D.get_closest_point_to_segment(at,limb[0],limb[1]).distance_to(at)/me.h)

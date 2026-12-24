@@ -112,7 +112,9 @@ func _slave() -> void:
 		for p in s.game.props:
 			if p.has_meta("good") and not p.gone and Vector2(p.position.x,p.position.z).length()<s.LEASH and (best==null or p.position.distance_to(me.position)<best.position.distance_to(me.position)): best=p
 		if best!=null: me.position=Vector3(best.position.x,0,best.position.z+.4)
-		run(.8)
+		run(.2)
+		me.intent.tap("eat")
+		run(.6)
 	ok(s.lesson==1 and me.prime>before,"stolen bread makes it %.0f kg heavier" % (me.prime-before))
 	run(6.,func():
 		if int(s.stats.time*60.)%8==0: me.intent.tap("punch")

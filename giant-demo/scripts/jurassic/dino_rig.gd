@@ -39,7 +39,8 @@ var neck_flinch := Vector2.ZERO
 var neck_v := Vector2.ZERO
 var tail_flinch := 0.
 var tail_v := 0.
-var tail_off:=Vector3(0,.32,-.62)   # from the feet to where a tail is held, in heights, facing +z
+# From the feet to the part that is held, in heights, facing +z. Measured on the drawn pose.
+var hold_off:={"tail":Vector3(0,.32,-.62),"head":Vector3(0,.8,.5),"body":Vector3(0,.5,0)}
 var tail_aim := 0.              # held tail pointing at the hands that hold it
 var stance_yaw := 0.
 var outline:ShaderMaterial
@@ -198,8 +199,31 @@ func sync(f,dt:float) -> void:
 	_feel(f,dt)
 	_place(f)
 	_pose(f,own,pace)
+	if f.state=="held": _settle(f)
 	_flatten(f)
 	_look(f,dt)
+
+# The pose moved the held part: bring it back into the hands within the same frame.
+func _settle(f) -> void:
+	var before:=hold_off.duplicate()
+	_measure(f)
+	var by=f.holder
+	if by==null or by.state!="hold" or not f.has_method("held_part") or by.spin<=0. and by.hold_kind!="tail" and not by.light_load(): return
+	var part:String=f.held_part()
+	var off:Vector3=(hold_off[part]-before[part]).rotated(Vector3.UP,atan2(f.facing.x,f.facing.y))*f.h
+	if off.length()<.02*f.h: return
+	f.position-=off
+	f.position.y=maxf(f.position.y,by.position.y-.6*f.h)
+	global_position=f.position
+
+func _measure(f) -> void:
+	var back:=-atan2(f.facing.x,f.facing.y)
+	var spots:={"tail":point("tail_grip"),"head":point("head"),"body":point("chest").lerp(point("hips"),.5)}
+	for part in spots: hold_off[part]=(spots[part]-global_position).rotated(Vector3.UP,back)/f.h
+
+# Swung round in the giant's hands by this part, or "".
+func _swung(f) -> String:
+	return f.held_part() if f.state=="held" and f.holder!=null and f.holder.spin>0. else ""
 
 # Springs that answer each blow at the part it struck, as on the giants.
 func _feel(f,dt:float) -> void:
@@ -243,10 +267,20 @@ func _place(f) -> void:
 	var at:Vector3=f.position
 	if f.state=="held" and f.holder!=null and f.holder.spin>0.:
 		var out:=Vector3(f.holder.facing.x,0,f.holder.facing.y)
-		if f.holder.hold_kind=="tail": b=Basis(Vector3.UP,atan2(out.x,out.z))
-		else: b=Basis(Vector3.UP,atan2(-out.x,-out.z))*Basis(Vector3.RIGHT,-.25)
+		var fast:=smoothstep(0.,.7,f.holder.spin)
+		match f.held_part():
+			"tail": b=Basis(Vector3.UP,atan2(out.x,out.z))
+			"head": b=Basis(Vector3.UP,atan2(-out.x,-out.z))*Basis(Vector3.RIGHT,-.08)
+			_:
+				# Clasped round the middle, back to the chest: legs and tail fly outward.
+				var ahead_:=Vector3(f.facing.x,0,f.facing.y)
+				var up:=(Vector3.UP*lerpf(1.,.45,fast)-out*fast).normalized()
+				b=Basis(up.cross(ahead_).normalized(),up,ahead_)
 	elif f.state=="held" and f.holder!=null and f.holder.hold_kind=="tail":
-		b=b*Basis(Vector3.RIGHT,1.35+.12*sin(clock*11.))
+		# Hangs nose down only as steeply as its length leaves room for under the hand.
+		var room:float=f.holder.rig.point("hand_r").y-f.arena.ground(f.holder.position)-.12*f.h if f.holder.rig!=null else 0.
+		var long_:float=maxf(.1,(hold_off.head-hold_off.tail).length()*f.h)
+		b=b*Basis(Vector3.RIGHT,minf(1.35,asin(clampf(room/long_,.03,.97)))+(.05*sin(clock*11.) if f.limp<=0. else 0.))
 	elif f.state=="held" and f.holder!=null and f.holder.state=="finish":
 		# Up in the arms and over, nose going down first.
 		var k:=smoothstep(.02,.40,f.holder.t)
@@ -254,6 +288,9 @@ func _place(f) -> void:
 		at+=Vector3.UP*(.35*f.holder.h*k+.35*f.h*k)
 	elif f.state=="held" and f.holder!=null and f.holder.hold_kind=="head":
 		b=b*Basis(Vector3.RIGHT,.10+(.07*sin(clock*13.) if f.limp<=0. else .10))*Basis(Vector3.UP,.10*sin(clock*9.) if f.limp<=0. else 0.)
+	elif f.state=="held" and f.holder!=null and f.holder.light_load() and f.has_method("held_part"):
+		# Dangling from one hand: by the neck it hangs straight down, by the back it lies level.
+		b=b*Basis(Vector3.RIGHT,(-1.05 if f.held_part()=="head" else -.12)+(.12*sin(clock*13.) if f.limp<=0. else 0.))
 	elif f.state=="held": b=b*Basis(Vector3.RIGHT,-.35+(.12*sin(clock*13.) if f.limp<=0. else .30))
 	elif f.state=="thrown":
 		var out:=Vector3(f.fall_dir.x,0,f.fall_dir.y)
@@ -310,7 +347,10 @@ func _pose(f,own:float,pace:float) -> void:
 			jaw+=.55*(1.-smoothstep(.2,.5,f.t))
 		"hold": jaw+=.18
 		"hurt": neck_up=-.2*(1.-smoothstep(0.,.35,f.t))
-		"held","thrown": jaw+=.35+.1*sin(clock*17.)
+		"held","thrown":
+			jaw+=.35+.1*sin(clock*17.)
+			# Hauled along by the head the neck comes out straight.
+			if _swung(f)=="head": neck_up=.70*smoothstep(0.,.15,f.holder.spin)
 		"teeter": jaw+=.3
 	if f.state=="punch":
 		if f.move_name=="tail":
@@ -347,7 +387,6 @@ func _pose(f,own:float,pace:float) -> void:
 		v.wrists[i].rotation.x=-.12+maxf(0.,bite)*.3
 		_leg(i,s,f,pace)
 	v.gait_valid=true
-	if f.state=="held": tail_off=(point("tail_grip")-global_position).rotated(Vector3.UP,-atan2(f.facing.x,f.facing.y))/f.h
 
 # The last of the way the jaws take themselves: shoulders forward, neck round and down.
 func _aim_jaws(f,out:float) -> void:
@@ -373,6 +412,10 @@ func _leg(i:int,s:float,f,pace:float) -> void:
 	if f.state=="dive" or f.lift>.02*f.h: local+=Vector3(0,.35,.42)
 	var standing:bool=f.state=="held" and f.holder!=null and f.holder.hold_kind=="head" and f.holder.spin<=0. and f.holder.state=="hold" and not f.holder.light_load()
 	if standing and f.limp<=0.: local+=Vector3(0,.10*maxf(0.,sin(clock*11.+s*1.6)),.10*sin(clock*7.+s*1.6))
+	elif _swung(f)!="":
+		# The legs trail away from the hands.
+		var kick:=Vector3(0,.10*sin(clock*14.+s*1.7),.10*cos(clock*14.+s*1.7)) if f.limp<=0. else Vector3.ZERO
+		local+=kick+{"tail":Vector3(0,.30,.55),"head":Vector3(0,.25,-.65),"body":Vector3(0,-.05,-.20)}[_swung(f)]
 	elif f.state in ["held","thrown"] and not standing: local+=Vector3(0,.35+.2*sin(clock*14.+s*1.7),.2*cos(clock*14.+s*1.7))
 	if down>.1 and f.state!="ko": local+=Vector3(0,.0,.2*sin(clock*11.+s))*down
 	if f.state=="windup" and f.planned=="charge" and i==1: local.z-=.35*maxf(0.,sin(f.t*11.))

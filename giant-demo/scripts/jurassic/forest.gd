@@ -305,6 +305,8 @@ func _grow_rings() -> void:
 				elif k<.62: plant("boulder",at,h*.6,{"r":.34*h,"worth":.07*m,"material":"mineral","tint":Color("#9b978a"),"tough":h*.85})
 				elif k<.80: plant("log",at,h*.28,{"r":.26*h,"worth":.08*m,"tint":Color("#8a6c46"),"tough":h*.7,"long":1.9*.28*h})
 				else: plant("nest",at,.34*h,{"r":.42*h,"worth":.11*m,"material":"protein","tint":Color("#efe3c4"),"tough":h*.55})
+		# Something for the hands: stones to throw.
+		for i in 3: _lay("stone",ring_point(inner,outer),s*rng.randf_range(.20,.27),.03*m,"mineral",0.)
 		if s>.12 and rng.randf()<.55:
 			var at:=ring_point(inner,outer)
 			_amber(at,s,m)
@@ -431,10 +433,12 @@ func collide(f,_force:float) -> Vector2:
 		var off:=offset(t,f.at())
 		var gap:float=off.length()-t.r-r
 		if t.soft:
-			if mine and f.h>t.h*1.6 and gap<0.: fell(t,f.facing,f)
+			if (mine or stage!=null) and f.h>t.h*1.6 and gap<0.: fell(t,f.facing,f)
 			continue
 		if gap>=0.: continue
-		if f.h>t.tough*(2.1 if mine else 1.9) or f.h>7.:
+		# Walking bodies push over what is half their height, charging and falling ones more.
+		var hard:bool=f.state in ["thrown","charge"] or f.flung>0.
+		if f.h>t.tough*(2.1 if mine and not hard else (1.9 if not hard else 1.05)) or f.h>7.:
 			if not (f.h>7. and t.has("tree") and t.h>8.): fell(t,f.vel.normalized() if f.vel.length()>.01 else f.facing,f)
 			continue
 		if f.lift>t.h*.9 or mine and f.position.y>.85*t.h and _flat_top(t,f): continue
@@ -515,9 +519,9 @@ func fell(t:Dictionary,dir:Vector2,who) -> void:
 	chips(at,.10*t.tough,t.tint,10,t.dir)
 	dust(at,.35*t.tough,Color("#d2c096"))
 	arena.note("crumble" if t.tough>.8*stage.hero.h else "crack",house_mark({"h":t.tough,"at":t.at}),.8,at)
-	if mine:
-		stage.cracked()
-		spill(at,minf(t.r+.1*t.h,.35*who.h),t.worth,t.material,t.special,t.tint)
+	if mine: stage.cracked()
+	# What the big ones break near the giant is there for the giant.
+	if mine or who!=null and t.at.distance_to(stage.hero.at())<14.*stage.hero.h: spill(at,minf(t.r+.1*t.h,.35*who.h),t.worth,t.material,t.special,t.tint)
 
 func step(dt:float) -> void:
 	_step_chunks(dt)
@@ -639,6 +643,7 @@ func spawn_morsel(kind:String,at:Vector3,r:float,worth:float,material:=""):
 	p.mass=.16*mass_at(r*4.)
 	p.heft=mass_at(r*4.)
 	p.hull=1.
+	p.rock=kind in ["stone","pebble"]
 	p.material=material if material!="" else ("protein" if kind=="egg" else "wood")
 	p.tint=_tint(kind,p.material)
 	p.position=Vector3(at.x,maxf(at.y,r),at.z)
@@ -661,6 +666,7 @@ func _tint(kind:String,material:String) -> Color:
 		"cone": return Color("#9a6b3f")
 		"shard": return Color("#7fd6c2")
 		"amber": return Color("#ffb02e")
+		"stone": return Color("#8f8c82")
 		"meat": return Color("#d4604e")
 	return {"wood":Color("#f2c14e"),"mineral":Color("#b9d2dc"),"protein":Color("#ff8f6b")}.get(material,Color("#f2c14e"))
 
@@ -686,6 +692,7 @@ func _food_mesh(kind:String,material:String) -> Mesh:
 		"amber":
 			g.bulb(Vector3.ZERO,Vector3(.8,1.,.7),c,6,4)
 			g.bulb(Vector3(.4,-.3,.2),Vector3(.45,.6,.4),c.lightened(.2),6,4)
+		"stone": g.bulb(Vector3.ZERO,Vector3(1.,.84,.92),c,8,5,.35)
 		"meat":
 			g.bulb(Vector3.ZERO,Vector3(1.,.75,.8),c,8,5)
 			g.tube(Vector3(.7,0,0),Vector3(1.6,.1,0),.16,.16,Color("efe3c8"),6)

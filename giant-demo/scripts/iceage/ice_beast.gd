@@ -183,7 +183,7 @@ func place_in_hands() -> void:
 	if by==null: return
 	var hand:Vector3=by.rig.point("hand_r") if by.rig!=null else by.chest_point()
 	position=hand-Vector3.UP*.55*h
-	if by.spin>0.: position=by.position+dir3(by.facing)*.55*by.h+Vector3.UP*.55*by.h
+	if by.spin>0.: position=by.position+dir3(by.facing)*.30*by.h+Vector3.UP*(lerpf(.30,.60,smoothstep(0.,.5,by.spin))*by.h-.5*h)
 	facing=-by.facing
 	look=facing
 

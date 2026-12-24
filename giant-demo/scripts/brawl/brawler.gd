@@ -173,6 +173,10 @@ var beam_on := false
 var mark_foe = null
 var flung := 0.                 # knocked off its feet's own way: whatever it runs into suffers
 var flung_by = null
+var hit_by = null               # who last knocked it about, and when: they land on it if it goes down
+var hit_at := -9.
+var keen := false               # goes straight onto whoever it brings down
+var squash := 0.                # pressed flat by a foot, springs back
 var hop_harm := 1.              # share of the usual harm when a throw ends on the ground
 var ground_at := 0.             # floor under the feet: the ground, or the rock stood on
 
@@ -448,6 +452,7 @@ func tick(dt:float) -> void:
 	flung=maxf(0.,flung-dt*tempo)
 	limp=maxf(0.,limp-dt*tempo)
 	pummel=maxf(0.,pummel-.05*dt*tempo)
+	squash=maxf(0.,squash-dt*1.6)
 	leg_wear=maxf(0.,leg_wear-.035*dt)
 	chain_left=maxf(0.,chain_left-dt*tempo)
 	kick_left=maxf(0.,kick_left-dt*tempo)
@@ -1674,6 +1679,7 @@ func _haul(aim:Vector2,own:float) -> bool:
 	var foe=carry
 	_drop()
 	foe.hurt_by(self,8.,Vector2.ZERO)
+	foe.mark_blow(self)
 	foe.start_fall(side)
 	enter("hurt")
 	stun=.22
@@ -1806,6 +1812,7 @@ func _topple(big,dir:Vector2,word_:String) -> void:
 	big.trip_load=0.
 	big.trips+=1
 	big.hurt_by(self,7.,Vector2.ZERO)
+	big.mark_blow(self)
 	big.start_fall(dir)
 	say(word_,"good")
 	arena.note("heavy",big,1.)
@@ -1925,9 +1932,12 @@ func place_in_hands() -> void:
 		facing=-by.facing
 		look=facing
 		return
-	if by.light_load():
+	if by.light_load() and by.spin<=0.:
 		position=by.rig.point("hand_r")-Vector3.UP*h*.55 if by.rig!=null else by.position+fwd*.5*by.h+Vector3.UP*.6*by.h
-		if by.spin>0.: position=by.position+fwd*(.55*by.h)+Vector3.UP*.62*by.h
+	elif by.spin>0. and by.hold_kind=="head":
+		# By the head: the feet fly outward.
+		var rise_:=smoothstep(0.,.5,by.spin)
+		position=by.position+fwd*(.29*by.h+.90*h)+Vector3.UP*lerpf(.02,.60,rise_)*by.h
 	elif by.spin>0.:
 		var rise_:=smoothstep(0.,.5,by.spin)
 		position=by.position+fwd*(.24*by.h+lerpf(.14,.05,rise_)*h)+Vector3.UP*lerpf(.02,.60,rise_)*by.h
@@ -2190,6 +2200,10 @@ func flop() -> void:
 	for c in climbers: c.say("깔린다! 뛰어내려!","bad")
 
 # Remembered for the drawing: where the blow landed and which way it went.
+func mark_blow(by) -> void:
+	hit_by=by
+	hit_at=arena.clock
+
 func take_blow(part:String,dir:Vector2,force:float,point:Vector3) -> void:
 	blow={"part":part,"dir":dir,"force":force,"point":point}
 	blow_id+=1

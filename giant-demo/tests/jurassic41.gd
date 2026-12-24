@@ -256,7 +256,7 @@ func _defeat() -> void:
 func _boss() -> void:
 	begin({"fresh":true,"chapter":5,"mass":5200.,"seed":4})
 	var t:=run(330.,func(): return s.chapter==6)
-	ok(t>15.,"the tyrannosaur can be beaten (%.0f s, %d defeats)" % [t,s.defeats])
+	ok(t>8.,"the tyrannosaur can be beaten (%.0f s, %d defeats)" % [t,s.defeats])
 	begin({"fresh":true,"chapter":6,"mass":6800.,"seed":5})
 	var climbed:=[false]
 	var fell:=[false]

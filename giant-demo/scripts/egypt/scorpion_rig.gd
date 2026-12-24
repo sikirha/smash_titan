@@ -177,7 +177,6 @@ func _pose(f,own:float,_pace:float) -> void:
 		c.finger.rotation.y=-e*open
 	_tail(f,rear,tip)
 	for i in 8: _walk_leg(i,f,own,over)
-	if f.state=="held": tail_off=(point("tail_grip")-global_position).rotated(Vector3.UP,-atan2(f.facing.x,f.facing.y))/f.h
 	skull.position=Vector3(0,.25,.33)
 
 func _tail(f,rear:float,tip:Vector2) -> void:

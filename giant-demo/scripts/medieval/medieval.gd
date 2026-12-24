@@ -54,7 +54,7 @@ const TOWN_BEASTS := [
 ]
 
 const TOWN_LESSONS := [
-	{"id":"eat","line":"배가 고프다. 저 노점의 과일이면…","goal":"노점에 다가가 과일 훔쳐 먹기","keys":["W","A","S","D"],"need":4},
+	{"id":"eat","line":"배가 고프다. 저 노점의 과일이면…","goal":"노점에 다가가 F로 과일 훔쳐 먹기","keys":["W","A","S","D","F"],"need":4},
 	{"id":"grab","line":"들켰다! 사람들은 이제 겨우 나만 하다. 한 손으로 들리겠다.","goal":"사람에게 다가가 집어 들기","keys":["R"],"need":1},
 	{"id":"throw","line":"던지면 맞은 사람도 함께 나뒹군다.","goal":"든 채로 누르고 있다가 떼어 던지기","keys":["우클릭 꾹"],"need":1},
 ]
@@ -289,10 +289,14 @@ func status_text() -> String:
 func _draw_in(dt:float) -> void:
 	super._draw_in(dt)
 	for p in game.props:
-		if not p.has_meta("good") or p.gone or p.pulled<=0. and p.held_by==null: continue
-		p.remove_meta("good")
-		stolen+=1
-		_stole(p)
+		if p.has_meta("good") and not p.gone and (p.pulled>0. or p.held_by!=null): taken(p)
+
+# Off a stall with F, or carried away: either is theft.
+func taken(p) -> void:
+	if not p.has_meta("good"): return
+	p.remove_meta("good")
+	stolen+=1
+	_stole(p)
 
 func _stole(p) -> void:
 	if chapter==0 and stolen<3: return

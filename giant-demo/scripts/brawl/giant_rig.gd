@@ -536,7 +536,9 @@ func _place(f,size:float,dt:float) -> void:
 		b=Basis(Quaternion.IDENTITY.slerp(ease_turn,k))*b
 	shown=Transform3D(b,at)
 	if f.freeze>0. and jar>0.: at+=shown.basis.x*sin(clock*105.)*.011*f.h*jar
-	global_transform=Transform3D(b.scaled(Vector3.ONE*size),at)
+	# Trodden on: pressed into the ground, and slowly round again.
+	var press:=Basis.from_scale(Vector3(1.,1.-.40*smoothstep(0.,1.,f.squash),1.))
+	global_transform=Transform3D(press*b.scaled(Vector3.ONE*size),at)
 
 func _footing(f,size:float,turn:Basis) -> Transform3D:
 	var at:Vector3=f.position
@@ -568,6 +570,7 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 			# Swung by the feet: the body points away from the spinner, head low at first.
 			var high:float=clampf((f.position.y-by.position.y)/f.h-.09,0.,.6)
 			var out:=Vector3(by.facing.x,-high*(1.-smoothstep(.25,.9,by.spin)),by.facing.y).normalized()
+			if by.hold_kind=="head": out=-out
 			var side:=out.cross(Vector3.UP).normalized()
 			b=Basis(side,out,side.cross(out))
 		return Transform3D(b,at)
@@ -1004,7 +1007,7 @@ func _hands(f,_size:float) -> void:
 				_leg("_r",rest_at.lerp(raised,absf(k)),1.)
 		"rise": _get_up(f)
 		"held":
-			if f.holder!=null and f.holder.spin>0. and not f.holder.light_load() and f.holder.rig!=null:
+			if f.holder!=null and f.holder.spin>0. and f.holder.hold_kind!="head" and f.holder.rig!=null:
 				# Ankles in the spinner's grip, arms trailing outward.
 				var grip_at:Vector3=f.holder.position+Vector3(f.holder.facing.x,0,f.holder.facing.y)*.29*f.holder.h+Vector3.UP*lerpf(.06,.60,smoothstep(0.,.5,f.holder.spin))*f.holder.h
 				for s in [["_l",-1.],["_r",1.]]:
@@ -1184,8 +1187,20 @@ func _carry_hands(f) -> void:
 	if f.spin>0.:
 		var out:=Vector3(f.facing.x,0,f.facing.y)
 		var mid:Vector3=f.position+out*.30*f.h+Vector3.UP*lerpf(.30,.60,smoothstep(0.,.5,f.spin))*f.h
-		if f.hold_kind=="tail" and load_.has_method("guards"): mid=load_.rig.point("tail_grip")
-		for s in [["_l",-.05],["_r",.05]]: _arm(s[0],mid-global_transform.basis.x.normalized()*s[1]*f.h,1.)
+		if load_.has_method("held_part") and load_.rig!=null and load_.rig.has_method("shapes"):
+			match load_.held_part():
+				"tail": mid=load_.rig.point("tail_grip")
+				"head": mid=load_.head_point()
+				_:
+					# Arms round the middle: one hand behind the shoulders, one at the hips.
+					var there:Vector3=load_.rig.point("chest")
+					var here:Vector3=load_.rig.point("hips")
+					for s in [["_l",-1.],["_r",1.]]:
+						var on:=there if (there-here).dot(-global_transform.basis.x*s[1])>0. else here
+						_arm(s[0],_onto(load_,on.lerp((there+here)*.5,.35)-out*.1*f.h+Vector3.DOWN*.04*f.h),1.)
+					return
+		elif f.hold_kind=="head" and load_.has_method("take_blow"): mid=load_.head_point()
+		for s in [["_l",-.03],["_r",.03]]: _arm(s[0],mid-global_transform.basis.x.normalized()*s[1]*f.h,1.)
 	elif f.move_name=="club":
 		var back_:=smoothstep(0.,.14,f.t)*(1.-smoothstep(.17,.27,f.t))
 		var out_:=smoothstep(.17,.27,f.t)*(1.-smoothstep(.40,.60,f.t))
@@ -1211,7 +1226,21 @@ func _carry_hands(f) -> void:
 		if "food" in load_:
 			for s in [["_l",-.14],["_r",.14]]: _arm(s[0],_local(f,s[1],1.02,.10),1.)
 		else:
-			for s in [["_l",-.11],["_r",.11]]: _arm(s[0],_local(f,s[1],.78,.27),1.)
+			for s in [["_l",-.11],["_r",.11]]: _arm(s[0],_onto(load_,_local(f,s[1],.78,.27)),1.)
+
+# The nearest place on the skin of a body, so that hands lie on it and not beside it.
+func _onto(load_,from:Vector3) -> Vector3:
+	if load_.rig==null or not load_.rig.has_method("shapes"): return from
+	var best:=from
+	var gap:=INF
+	for s in load_.rig.shapes():
+		if s[0].begins_with("leg") or s[0]=="tail": continue
+		var p:=Geometry3D.get_closest_point_to_segment(from,s[1],s[2])
+		var d:float=p.distance_to(from)-s[3]
+		if d<gap:
+			gap=d
+			best=p+(from-p).normalized()*s[3]*.85
+	return best
 
 func _climb_limbs(f) -> void:
 	if f.climb_on==null: return

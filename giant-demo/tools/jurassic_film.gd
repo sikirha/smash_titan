@@ -50,7 +50,7 @@ func _initialize() -> void:
 		call(scene,n)
 		stage.game.step(DT)
 		if n%every==0:
-			var mid:Vector3=(me.position+foe.position)*.5 if scene!="leaproll" else me.position
+			var mid:Vector3=(me.position+foe.position)*.5 if not scene in ["leaproll","trodden"] else me.position
 			cam.position=Vector3(mid.x,cam.size*.36,mid.z+me.h*2.5)
 			cam.rotation=Vector3(-.10,0,0)
 			await process_frame
@@ -216,3 +216,31 @@ func lastblow(n:int) -> void:
 		me.start_mount(foe)
 	if n==26: foe.start_daze()
 	if n==34: tap("jump")
+
+# Taken by "head", "tail" or the middle ("back") and swung round.
+func _swing_by(kind:String,n:int) -> void:
+	if n<0:
+		place(me.at(),1.*me.h,-1.)
+	if n==0:
+		me.take(foe)
+		me.hold_kind=kind
+	if n==(1 if kind=="tail" else 14):
+		me.intent.press("kick")
+		me._start_spin()
+
+func swinghead(n:int) -> void: _swing_by("head",n)
+
+func swingtail(n:int) -> void: _swing_by("tail",n)
+
+func swingback(n:int) -> void: _swing_by("back",n)
+
+# A giant half its height in the way of its feet.
+func trodden(n:int) -> void:
+	if n<0:
+		stage._set_weight(MASS[foe.kind]*pow(.4,2.5))
+		me.mass=me.prime
+		me.h=me.height_for(me.mass)
+		place(me.at(),-1.5*foe.h,1.)
+		foe.position.z+=.15*foe.h
+	foe.hunting=true
+	foe.intent.move=Vector2(1,0)

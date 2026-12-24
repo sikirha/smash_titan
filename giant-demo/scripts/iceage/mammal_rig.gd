@@ -525,7 +525,6 @@ func _pose(f,own:float,pace:float) -> void:
 		tail[i].rotation=Vector3(-droop*(1.-fly)*(1.-down*.7)-rear*.1,.09*sin(clock*1.9-i*.7)+.08*sin(phase-i*.5)*walk-tail_flinch*.3-tail_aim*(.5 if i==0 else .22)+tip_side*.3*k+shake_*.4+twist*.4,0)
 	_swing_nose(f,curl)
 	for i in 4: _step_leg(i,f,pace,rear,scrape,lift_paw,reach_paw)
-	if f.state=="held": tail_off=(point("tail_grip")-global_position).rotated(Vector3.UP,-atan2(f.facing.x,f.facing.y))/f.h
 
 func _aim_jaws(f,out:float) -> void:
 	for pass_ in 2:

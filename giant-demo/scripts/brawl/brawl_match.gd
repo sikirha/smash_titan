@@ -45,12 +45,21 @@ func step(dt:float) -> void:
 	# Big bodies first: a climber sits on the pose its giant has this very tick.
 	var order:=fighters.duplicate()
 	order.sort_custom(func(a,b): return a.h>b.h)
+	# A swung body is placed by the turn alone, and the hands then close on it.
+	order=order.filter(_swung)+order.filter(func(f): return not _swung(f))
 	for f in order:
 		if f.climb_on!=null: f.stick_to_body()
 		if f.holder!=null: f.place_in_hands()
 		if f.rig!=null: f.rig.sync(f,dt)
 	_touches()
+	if full:
+		_limbs(dt)
+		_crush()
+		_pounce_on_fallen()
 	for p in props: p.follow()
+
+func _swung(f) -> bool:
+	return f.holder!=null and f.holder.spin>0.
 
 # Flesh knocked off a body lies about for anyone to take in.
 func _shed_flesh() -> void:
@@ -385,6 +394,7 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 		tackled=share>=1.
 		if not tackled and b.h>a.h*1.15: kick=kick.normalized()*maxf(kick.length(),3.5*clampf(1.5*share,0.,1.))
 	b.unbalance(kick)
+	b.mark_blow(a)
 	var hard:bool=full and HEAVY.has(a.move_name if d!=Moves.TABLE.shoulder else "shoulder") and not a.has_method("guards")
 	b.vel+=dir*knock*(1.35 if hard and not b.bracing() else 1.)*b.h*b.tempo
 	# Light bodies bounce off heavy ones.
@@ -470,6 +480,7 @@ func sweep(who,d:Dictionary) -> void:
 				p.kick(who.facing*d.knock*2.*who.h*who.tempo*clampf(sqrt(who.mass/p.mass)*.4,.1,2.),.6*who.h*who.tempo)
 	if world!=null and not who.struck.has("wall"):
 		var at:Vector3=who.position+Vector3(who.facing.x,0,who.facing.y)*(who.radius()+d.reach*.7*who.h)
+		if d.get("behind",false) and who.rig!=null and who.rig.has_method("limb"): at=who.rig.limb("tail")[1]
 		if world.smash(at,.1*who.h,.30*d.power*pow(who.h/who.ref_height,2.),who.facing,who): who.struck["wall"]=true
 
 # --- limbs that really meet bodies ----------------------------------------------------------------
@@ -926,35 +937,30 @@ func knee(who,prey) -> void:
 	prey.hurt_by(who,d.damage*power,who.facing)
 	if prey.state!="held" and who.carry==prey: who.carry=null
 
-# E with empty hands: food within arm's length, else a bite out of someone lying there.
+# F with empty hands: food within arm's length.
 func eat_near(who) -> bool:
 	for p in props:
 		if p.held_by!=null or p.food<=0. or p.gone or p.loose(): continue
 		if Vector2(p.position.x,p.position.z).distance_to(who.at())<.6*who.h+p.r:
 			who.carry=p
 			return eat_carried(who)
-	var prey=downed_near(who)
-	if prey==null or prey.hp<=0.: return false
-	who.facing=(nearest_skin(who,prey).planar-who.at()).normalized()
-	who.enter("eat")
-	prey.hurt_by(who,5.,Vector2.ZERO)
-	who.hp=minf(who.hp_cap(),who.hp+4.)
-	who.grow(.05)
-	who.say("뜯어 먹었다! 커졌다","good")
-	note("bite",who)
-	return true
+	return false
 
 func eat_carried(who) -> bool:
 	var thing=who.carry
 	if thing==null: return false
 	if thing is Brawler:
-		if thing.mass<who.mass*Moves.CARRY_RATIO and thing.hp<=thing.max_hp*.4:
-			thing.hurt_by(who,999.,who.facing)
+		if thing.mass<who.mass*Moves.CARRY_RATIO and (full or thing.hp<=thing.max_hp*.4):
+			thing.grace=0.
+			thing.hurt_by(who,9999.,who.facing)
 			who.carry=null
 			who.hp=minf(who.hp_cap(),who.hp+25.)
 			who.grow(.10)
 			who.say("꿀꺽!","good")
 			thing.visible=false
+		elif full:
+			who.say("삼키기엔 너무 크다","plain")
+			return false
 		elif who.hack<=0.:
 			who.hack=.7
 			thing.hurt_by(who,8.,who.facing)
@@ -1049,6 +1055,8 @@ func body_landed(who) -> void:
 			c.say("깔렸다!","bad")
 	for f in others(who):
 		if f.state in ["held","climb","ko","ride","mount"] or f.lift>.5*f.h: continue
+		# Whoever cut its legs away has rolled clear.
+		if full and who.hit_by==f and clock-who.hit_at<1.6 and who.fall_kind!="flop": continue
 		var p:=Geometry2D.get_closest_point_to_segment(f.at(),a.lerp(b,.2),b)
 		if p.distance_to(f.at())>.13*who.h+f.radius()*.6: continue
 		if who.fall_kind!="lost" and f.h>who.h*1.5: continue
@@ -1170,6 +1178,211 @@ func roar(who) -> void:
 			f.enter("hurt")
 			f.stun=.45
 
+# --- moving limbs are solid -------------------------------------------------------------------------
+
+const LEG_SHARE := .12          # part of the body's weight behind a swinging leg, or a tail
+const TAIL_SHARE := .10
+var limb_at := {}               # fighter id -> where its legs and tail were a tick ago
+var brushed := {}               # [who, whom] -> when they last collided
+
+# Legs and tails of walking bodies meet whoever stands in their way. No attack is
+# needed: the speed of the limb and the weight behind it decide between a nudge, a
+# stumble and a flight. A foot that comes down on somebody small treads on them.
+func _limbs(dt:float) -> void:
+	if dt<=0.: return
+	for a in fighters:
+		var prey:=[]
+		if a.rig!=null and a.rig.has_method("shapes") and a.on_feet() and a.lift<=0. and a.freeze<=0. and not a.state in ["ride","mount"]:
+			for f in fighters:
+				if f!=a and _in_reach(a,f): prey.append(f)
+		if prey.is_empty():
+			limb_at.erase(a.get_instance_id())
+			continue
+		var now:=_moving_parts(a)
+		var before:Array=limb_at.get(a.get_instance_id(),now)
+		limb_at[a.get_instance_id()]=now
+		if before.size()!=now.size(): continue
+		for f in prey: _brush(a,f,before,now,dt)
+
+func _in_reach(a,f) -> bool:
+	if f.team==a.team or not f.alive() or a.mass<1.3*f.mass or a.at().distance_to(f.at())>1.5*a.h+f.h: return false
+	if f.climb_on!=null or f.holder!=null or a.carry==f or f.tail_of==a or a.tail_of==f or a.lock_with==f or a.pinning==f or f.pinning==a: return false
+	return not f.state in ["held","climb","thrown","leap","mount","ride","ko","dive","slide"]
+
+# [part, near end, far end, radius, is it the one with the foot]
+func _moving_parts(a) -> Array:
+	var out:=[]
+	for s in a.rig.shapes():
+		var leg:bool=s[0].begins_with("leg")
+		if not leg and s[0]!="tail": continue
+		if s[0]=="tail" and a.state=="punch" and a.move_name=="tail": continue       # that is a blow of its own
+		out.append([s[0],s[1],s[2],s[3],leg and s[2].y<s[1].y and s[2].y-a.position.y<.30*a.h])
+	return out
+
+# The line through a body that things run into, and its thickness.
+func _trunk_line(f) -> Array:
+	if f.lying() or f.state=="fall" and f.t>.4 or f.state=="rise" and f.t<.3:
+		var line:Array=f.lying_line()
+		var up:Vector3=Vector3.UP*(ground(f.position)+.08*f.h)
+		return [Vector3(line[0].x,0,line[0].y)+up,Vector3(line[1].x,0,line[1].y)+up,.09*f.h]
+	if f.has_method("guards") and f.rig!=null: return [f.rig.point("hips"),f.rig.point("chest"),f.radius()*.9]
+	return [f.position+Vector3.UP*.10*f.h,f.position+Vector3.UP*.88*f.h,.085*f.h]
+
+func _brush(a,f,before:Array,now:Array,dt:float) -> void:
+	var body:=_trunk_line(f)
+	var own:Vector3=f.dir3(f.vel)
+	var worst:={}
+	var under:=false
+	for i in now.size():
+		var s:Array=now[i]
+		var old:Array=before[i]
+		# Set down somewhere else since the last tick: that was no kick.
+		if old[2].distance_to(s[2])>.25*a.h: continue
+		if s[4] and _treads(a,f,s,old,body,dt): under=true
+		var c:=Geometry3D.get_closest_points_between_segments(s[1],s[2],body[0],body[1])
+		var gap:float=c[0].distance_to(c[1])-s[3]-body[2]
+		if gap>=0.: continue
+		var long:float=s[1].distance_to(s[2])
+		var k:float=clampf(c[0].distance_to(s[1])/long,0.,1.) if long>.0001 else 0.
+		var speed:Vector3=(c[0]-old[1].lerp(old[2],k))/dt-own
+		var out:=Vector2(c[1].x-c[0].x,c[1].z-c[0].z)
+		if out.length()<.001*f.h: out=Vector2(speed.x,speed.z)
+		if out.length()<.0001: out=a.facing
+		out=out.normalized()
+		var into:=maxf(Vector2(speed.x,speed.z).dot(out),.55*Vector2(speed.x,speed.z).length())
+		if worst.is_empty() or into>worst.into: worst={"into":into,"out":out,"gap":gap,"part":s[0],"at":c[1],"way":Vector2(speed.x,speed.z)}
+	if under:
+		_trodden(a,f)
+		return
+	if worst.is_empty(): return
+	# Solid: out of the way at least, whatever else happens.
+	if not f.lying(): _shift(f,worst.out*minf(-worst.gap,.25*f.h))
+	var key:=[a.get_instance_id(),f.get_instance_id()]
+	if clock-float(brushed.get(key,-9.))<.55/a.tempo or f.grace>0. or a.struck.has(f.get_instance_id()): return
+	var limb:float=a.mass*(TAIL_SHARE if worst.part=="tail" else LEG_SHARE)
+	var gain_:float=1.35*limb/(limb+f.mass)*worst.into/(f.h*f.tempo)     # own heights a second it is sent off with
+	if gain_<.30: return
+	brushed[key]=clock
+	if a.state in STRIKING: a.struck[f.get_instance_id()]=true
+	var dir:Vector2=(worst.out+worst.way.normalized()*.8).normalized()
+	var held_firm:bool=f.bracing() or f.harden>0.
+	if held_firm: gain_*=.35
+	var harm:float=clampf(5.5*gain_,1.5,16.)*f.max_hp/100.
+	f.mark_blow(a)
+	f.take_blow("leg_l" if f.has_method("guards") else ("belly" if worst.at.y-f.position.y<.6*f.h else "chest"),dir,clampf(.55*gain_,.3,1.6),worst.at)
+	note("heavy" if gain_>1.1 else "hit",f,clampf(.6*gain_,.3,1.4),worst.at)
+	f.hurt_by(a,harm,dir)
+	if not f.alive() or f.lying(): return
+	f.unbalance(dir*3.2*gain_)
+	if gain_>1.1 and not held_firm and (f.on_feet() or f.state in ["fall","rise"]):
+		f._drop()
+		f.become_thrown(a,dir*minf(1.25*gain_,3.4)*f.h*f.tempo,clampf(.75*gain_,.7,1.9)*f.h*f.tempo,.05)
+		f.hop_harm=.35
+		f.say("꼬리에 치였다!" if worst.part=="tail" else "발에 차였다!","bad" if f.team==0 else "hit")
+		return
+	f.vel+=dir*gain_*f.h*f.tempo
+	if f.on_feet() and not held_firm and f.state in ["move","punch","kick","push","grab","hurt","windup","arm","eat","coil"]:
+		f.enter("hurt")
+		f.stun=.22+.18*gain_
+
+# Is this foot on its way down with somebody beneath it?
+func _treads(a,f,s:Array,old:Array,body:Array,dt:float) -> bool:
+	if a.mass<3.*f.mass or f.h>.62*a.h or a.pace()<.05: return false
+	var foot:Vector3=s[2]
+	var high:float=foot.y-a.position.y
+	if high>maxf(.06*a.h,.75*f.h) or (old[2].y-foot.y)/dt<.04*a.h*a.tempo: return false
+	var p:=Geometry3D.get_closest_point_to_segment(foot,body[0],body[1])
+	return Vector2(p.x-foot.x,p.z-foot.z).length()<.055*a.h+body[2]
+
+func _trodden(a,f) -> void:
+	var key:=[f.get_instance_id(),"under"]
+	if clock-float(brushed.get(key,-9.))<1.5/a.tempo or f.grace>0.: return
+	brushed[key]=clock
+	brushed[[a.get_instance_id(),f.get_instance_id()]]=clock+.5
+	var weight:=clampf(pow(a.mass/f.mass/8.,.25),.75,1.08)
+	if f.bracing(): weight*=.45
+	f._drop()
+	f.mark_blow(a)
+	f.take_blow("chest",a.facing,1.5,f.chest_point())
+	f.hurt_by(a,.34*f.max_hp*weight,a.facing)
+	note("stomp",f,1.2,f.position)
+	if f.alive():
+		f.say("밟혔다!","bad" if f.team==0 else "hit")
+		if f.state!="down": f.lie_down(a.facing if a.facing.length()>.1 else f.facing,1.1)
+	f.squash=1.
+	# It trod on something that was not flat.
+	a.unbalance(-a.facing.orthogonal()*2.6*clampf(4.*f.mass/a.mass,.15,1.))
+
+# --- things underfoot ---------------------------------------------------------------------------------
+
+var crush_turn := 0
+
+# Food, stones and the like break under bodies much bigger than they are. Walking
+# feet and tails manage half the body's height, a charge or a fall all of it.
+func _crush() -> void:
+	if fighters.is_empty(): return
+	crush_turn=(crush_turn+1)%3
+	for i in range(crush_turn,fighters.size(),3):
+		var f=fighters[i]
+		if f.rig==null or not f.alive() or f.state in ["held","climb","mount","ride","leap"]: continue
+		var fast:bool=f.state in ["thrown","charge","fall","slide"] or f.charged or f.flung>0.
+		if not fast and (f.team==0 or f.pace()<.12 and absf(f.get("turn_rate") if "turn_rate" in f else 0.)<.5): continue
+		var most:float=f.h*(1. if fast else .5)
+		var parts:=[]
+		for p in _nearby(f):
+			if not is_instance_valid(p) or p.gone or 2.*p.r>most or p.held_by!=null or p.loose() or p.thrower==f: continue
+			if Vector2(p.position.x,p.position.z).distance_to(f.at())>1.2*f.h+p.r: continue
+			if parts.is_empty(): parts=_crushers(f,fast)
+			for s in parts:
+				if Geometry3D.get_closest_point_to_segment(p.position,s[0],s[1]).distance_to(p.position)>s[2]+p.r: continue
+				p.crush(f)
+				break
+
+# Things that could come underfoot in the next third of a second; looked up that often.
+var nearby := {}                # fighter id -> [when, things]
+
+func _nearby(f) -> Array:
+	var id:int=f.get_instance_id()
+	var known:Array=nearby.get(id,[-9.,[]])
+	if clock-known[0]<.33: return known[1]
+	var out:=[]
+	var reach:float=1.6*f.h+.4*f.vel.length()
+	var here:Vector3=f.position
+	for p in props:
+		if p.r<f.h and here.distance_squared_to(p.position)<(reach+p.r)*(reach+p.r) and p.has_method("crush"): out.append(p)
+	nearby[id]=[clock,out]
+	return out
+
+func _crushers(f,fast:bool) -> Array:
+	var out:=[]
+	if f.rig.has_method("shapes"):
+		for s in f.rig.shapes():
+			if not fast and not s[0].begins_with("leg") and s[0]!="tail": continue
+			out.append([s[1],s[2],s[3]+(.05*f.h if s[0].begins_with("leg") else 0.)])
+	else: out.append([f.position,f.chest_point(),f.radius()])
+	return out
+
+# --- straight onto whoever went down --------------------------------------------------------------------
+
+# The giant that brought somebody down is on top of them a moment later, unless it
+# walks away, has its hands full or somebody hangs on it.
+func _pounce_on_fallen() -> void:
+	for who in fighters:
+		if not who.keen or not who.alive() or not who.state in ["move","brace"] or who.carry!=null or not who.climbers.is_empty() or who.lift>0.: continue
+		if who.intent.held("kick") or who.intent.held("brace"): continue
+		for f in foes(who):
+			if f.state!="down" or f.hit_by!=who or clock-f.hit_at>3.2 or f.pinned_by!=null or not f.alive() or f.down_left<.25: continue
+			if f.h>who.h*Moves.CLIMB_RATIO or f.h*2.<who.h: continue
+			if nearest_skin(who,f).gap>1.2*who.h: continue
+			var to:Vector2=f.lying_spot()-who.at()
+			f.hit_by=null
+			if who.intent.move.length()>.3 and who.intent.move.dot(to.normalized())<-.25: continue
+			who.start_mount(f)
+			# The stick is still down from the run: that is no wish to get off.
+			who.off_left=-1.2
+			note("whoosh",who)
+			break
+
 # --- bodies do not overlap ----------------------------------------------------------------------------------
 
 func _separate() -> void:
@@ -1198,7 +1411,7 @@ func _separate() -> void:
 						var push:Vector2=off.normalized() if off.length()>.01 else a.facing
 						_shift(b,push*(need-off.length()))
 						if full: _shoulder(b,a,-push)
-						if a.pace()>.5 and clock-float(a.struck.get(b,-9.))>1.:
+						if not full and a.pace()>.5 and clock-float(a.struck.get(b,-9.))>1.:
 							a.struck[b]=clock
 							strike(a,b,Moves.TABLE.trample,push,.4)
 				continue

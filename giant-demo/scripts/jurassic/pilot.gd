@@ -186,8 +186,8 @@ func _go_eat(p,dt:float) -> void:
 	var to:Vector2=Vector2(p.position.x,p.position.z)-me.at()
 	me.intent.aim=p.position
 	me.intent.move=to.normalized()
-	if 2.*p.r>.38*me.h and to.length()<p.r+.4*me.h and tapped<=0.:
-		me.intent.tap("eat" if rng.randf()<.5 else "punch")
+	if (2.*p.r>=me.h or p.stays(me)) and to.length()<p.r+.4*me.h and tapped<=0.:
+		me.intent.tap("eat" if not p.rock and 2.*p.r<me.h else "punch")
 		tapped=.35
 	_unstick(dt)
 
@@ -223,13 +223,13 @@ func _lesson(dt:float) -> void:
 		"move": i.move=Vector2(0,-1)
 		"eat":
 			if me.state=="hold": _forage(dt)
-			else: _go(.0,.38,"",dt)
-		"hit": _go(.38,1.,"punch",dt)
-		"grab": _go(.38,1.,"grab",dt)
+			else: _go(.0,.98,"",dt)
+		"hit": _go(1.,1.6,"punch",dt)
+		"grab": _go(.38,1.,"grab",dt,true)
 		"throw":
 			if me.state=="hold":
 				if me.t>.3 and not bot.hold.has("kick"): _hold("kick",.9)
-			else: _go(.38,1.,"grab",dt)
+			else: _go(.38,1.,"grab",dt,true)
 		"kick":
 			if tapped<=0. and me.state=="move":
 				i.tap("kick")
@@ -245,13 +245,13 @@ func _lesson(dt:float) -> void:
 				i.tap("slam")
 				tapped=1.
 
-func _go(low:float,high:float,button:String,_dt:float) -> void:
+func _go(low:float,high:float,button:String,_dt:float,rocks:=false) -> void:
 	var me=stage.hero
 	if not me.state in ["move","brace"]: return
 	var best=null
 	var d_best:=INF
 	for p in stage.game.props:
-		if p.gone or p.lost or p.bit or p.held_by!=null or 2.*p.r<low*me.h or 2.*p.r>high*me.h: continue
+		if p.gone or p.lost or p.bit or p.held_by!=null or p.rock!=rocks or 2.*p.r<low*me.h or 2.*p.r>high*me.h: continue
 		var d:float=Vector2(p.position.x,p.position.z).distance_to(me.at())
 		if d<d_best:
 			d_best=d

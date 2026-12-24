@@ -62,9 +62,9 @@ const ANIMALS := [
 const LESSONS := [
 	{"id":"move","line":"몸이 부서졌다. 손바닥만 해졌다. 일단 걸어 보자.","goal":"WASD로 걷기","keys":["W","A","S","D"],"need":1},
 	{"id":"eat","line":"저 열매, 먹으면 몸이 돌아올 것 같다.","goal":"작은 열매 위로 지나가 먹기","keys":["W","A","S","D"],"need":3},
-	{"id":"hit","line":"큰 건 쪼개면 된다.","goal":"큰 열매에 다가가 때려 쪼개기","keys":["좌클릭"],"need":1},
+	{"id":"hit","line":"나보다 큰 건 쪼개면 된다.","goal":"나만 한 열매에 다가가 때려 쪼개기","keys":["좌클릭"],"need":1},
 	{"id":"kick","line":"발도 쓸 수 있다.","goal":"발차기","keys":["우클릭"],"need":1},
-	{"id":"grab","line":"손에 쥘 수도 있다.","goal":"열매에 다가가 집기","keys":["R"],"need":1},
+	{"id":"grab","line":"손에 쥘 수도 있다.","goal":"돌에 다가가 집기","keys":["R"],"need":1},
 	{"id":"throw","line":"무거운 건 돌려서 던진다.","goal":"든 채로 누르고 있다가 떼어 돌려 던지기","keys":["우클릭 꾹"],"need":1},
 	{"id":"dive","line":"몸을 날려 덮칠 수도 있다.","goal":"겨눈 쪽으로 덮치기 (꾹 누르면 높이)","keys":["E"],"need":1},
 	{"id":"brace","line":"아까는 버티지 못해서 날아갔다. 발에 힘을 주자.","goal":"제자리에서 잠깐 막기","keys":["Q 꾹"],"need":1},
@@ -316,6 +316,7 @@ func _hero(weight:float,at:Vector2) -> void:
 	f.setup(weight,reference(.1*pow(weight,.4)))
 	f.title="나"
 	f.team=0
+	f.keen=true
 	f.position=Vector3(at.x,0,at.y)
 	f.facing=Vector2(0,-1)
 	f.look=f.facing
@@ -583,11 +584,11 @@ func _next_lesson(i:int) -> void:
 		"eat":
 			for k in 6: _treat("berry",.07,(.9+.35*k),k*.9-2.)
 		"hit":
-			_treat("gourd",.24,1.6,.5)
-			_treat("fruit",.22,1.9,-.6)
+			_treat("gourd",.56,2.2,.5)
+			_treat("fruit",.54,2.5,-.7)
 		"grab","throw":
-			_treat("fruit",.21,1.4,.4)
-			_treat("fruit",.22,1.7,-.5)
+			_treat("stone",.21,1.4,.4)
+			_treat("stone",.22,1.7,-.5)
 
 func _treat(kind:String,size:float,ahead:float,turn:float) -> void:
 	var at:Vector2=hero.at()+Vector2(0,-1).rotated(turn)*ahead*hero.h
@@ -611,17 +612,18 @@ func _teach(dt:float) -> void:
 	food_timer-=dt
 	if food_timer<=0. and did<int(l.need):
 		food_timer=2.
-		if l.id in ["hit","grab","throw"] and _near_food(3.5,.40,.7)==0 and hero.carry==null: _treat("fruit",.22,1.5,.3)
+		if l.id=="hit" and _near_food(4.,1.,1.4)==0: _treat("fruit",.55,2.,.3)
+		if l.id in ["grab","throw"] and _near_food(3.5,.38,.7,true)==0 and hero.carry==null: _treat("stone",.22,1.5,.3)
 		if l.id=="eat" and _near_food(3.,.0,.38)<2:
 			for k in 3: _treat("berry",.07,1.+.3*k,k-1.)
 	if did>=int(l.need):
 		sound.play("chime",hero.position,1.4,.5)
 		_next_lesson(lesson+1)
 
-func _near_food(reach:float,low:float,high:float) -> int:
+func _near_food(reach:float,low:float,high:float,rocks:=false) -> int:
 	var n:=0
 	for p in game.props:
-		if p.gone or p.bit or p.lost: continue
+		if p.gone or p.bit or p.lost or p.rock!=rocks: continue
 		var size:float=2.*p.r/hero.h
 		if size>=low and size<=high and Vector2(p.position.x,p.position.z).distance_to(hero.at())<reach*hero.h: n+=1
 	return n
@@ -655,16 +657,20 @@ func absorb(worth:float,material:String,special:float,by_hand:bool,own:=false) -
 	if lesson>=0 and lessons[lesson].id=="eat": did+=1
 	sound.play("bite" if by_hand else "pop",hero.position,1.,.5)
 
-# Small things within a step of the giant fly to it.
+# Told when something is eaten by hand; eras with owners mind.
+func taken(_p) -> void:
+	pass
+
+# Everything smaller than the giant flies to it from a step away.
 func _draw_in(dt:float) -> void:
 	if not hero.alive(): return
 	var here:Vector2=hero.at()
 	var h:float=hero.h
 	for p in game.props:
 		if p.gone or p.held_by!=null: continue
-		p.food=1. if 2.*p.r<h and not p.lost else 0.
+		p.food=1. if 2.*p.r<h and not p.lost and not p.rock else 0.
 		if p.has_method("stays") and p.stays(hero): continue
-		if p.pulled>0. or p.lost or 2.*p.r>.38*h or p.thrower!=null: continue
+		if p.pulled>0. or p.lost or 2.*p.r>=h or p.thrower!=null: continue
 		if p.bit and p.age<p.wait: continue
 		var gap:float=Vector2(p.position.x,p.position.z).distance_to(here)-p.r-hero.radius()
 		if gap<(.60 if p.own else (.95 if p.bit else .20))*h*hero.arm: p.pulled=.001
@@ -798,7 +804,7 @@ func _show_reach() -> void:
 	if what.is_empty() or not what.who is Node or not what.who.has_method("guards"): return
 	var b=what.who
 	if what.kind=="mount":
-		reach_part="R 올라타기   좌클릭 내려치기   우클릭 밟기   F 뜯어 먹기"
+		reach_part="R 올라타기   좌클릭 내려치기   우클릭 밟기"
 		return
 	var name:="body"
 	var at:Vector3=b.chest_point()

@@ -88,7 +88,9 @@ func _theft() -> void:
 			if p.has_meta("good") and not p.gone and (best==null or p.position.distance_to(me.position)<best.position.distance_to(me.position)): best=p
 		if best==null: break
 		me.position=Vector3(best.position.x,0,best.position.z)+(me.position-best.position).slide(Vector3.UP).normalized()*.4
-		run(.8)
+		run(.3)
+		me.intent.tap("eat")
+		run(.6)
 	ok(s.lesson==1 and me.prime>before,"stolen fruit ends the first lesson, %.0f kg heavier" % (me.prime-before))
 	ok(s.people.heat>0.,"and the theft is noticed")
 	begin({"fresh":true,"chapter":1,"mass":1500.})
