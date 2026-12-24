@@ -13,6 +13,7 @@ const GOOD := Color("#9be8b4")
 const BAD := Color("#ff9d84")
 const HIT := Color("#ffd46b")
 const Moves := preload("res://scripts/brawl/brawl_moves.gd")
+const MiniMap := preload("res://scripts/brawl/mini_map.gd")
 
 var canvas:Control
 var hero
@@ -29,6 +30,8 @@ var pick := {"mode":"equal","level":.5,"upper":.5,"skills":["inhale","laser"]}
 var groups := {}
 var bold:Font
 var shown_hp := {}
+var map := MiniMap.new()
+var stage_world                 # houses and such for the map
 var slam_key := "1"
 var skill_keys := ["2","3"]
 var by_weight := true           # weight is life: the bar shows what is left of the body
@@ -86,6 +89,8 @@ func _draw_hud() -> void:
 		_text(Vector2(view.x-28-w,y),"%s  ·  %s%s" % [r.title,_height(r),_weight(r)],19,CREAM,HORIZONTAL_ALIGNMENT_RIGHT,w)
 		_bar(Rect2(view.x-28-w,y+10,w,17),r.hp/r.max_hp,shown_hp.get(r.get_instance_id(),r.hp)/r.max_hp,Color("#d4644c"))
 	_skills(view)
+	map.draw(canvas,bold,Vector2(28.+MiniMap.SIZE,view.y-108.-MiniMap.SIZE),hero,map_marks())
+	_energy()
 	if hint_text!="":
 		var size:=18
 		var len_:=bold.get_string_size(hint_text,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
@@ -105,6 +110,36 @@ func _draw_hud() -> void:
 	if banner!="":
 		_text(Vector2(0,view.y*.30),banner,54,CREAM,HORIZONTAL_ALIGNMENT_CENTER,view.x)
 		_text(Vector2(0,view.y*.30+42),banner_sub,20,HIT,HORIZONTAL_ALIGNMENT_CENTER,view.x)
+
+# What the map shows; a journey adds where to go next.
+func map_marks() -> Array:
+	var out:=[]
+	if hero.arena==null: return out
+	if stage_world!=null:
+		for house in stage_world.houses:
+			if not house.down: out.append({"kind":"house","at":house.at})
+	var reach:float=MiniMap.REACH*hero.h
+	for p in hero.arena.props:
+		if p.gone or p.held_by!=null or not edible(p): continue
+		var at:=Vector2(p.position.x,p.position.z)
+		if at.distance_to(hero.at())<reach: out.append({"kind":"food","at":at})
+	for f in hero.arena.foes(hero):
+		out.append({"kind":"foe","at":f.at(),"band":hero.arena.threat_band(hero,f),"size":f.h/hero.h})
+	return out
+
+func edible(p) -> bool:
+	return p.food>0. or p.flesh>0.
+
+# The energy of the run, right under the runner's feet.
+func _energy() -> void:
+	if hero.rush<.04 or hero.state not in ["move","arm","slide"] or camera.is_position_behind(hero.position): return
+	var p:=camera.unproject_position(hero.position)+Vector2(-55,16)
+	var hot:bool=hero.charged or hero.state=="slide"
+	_bar(Rect2(p,Vector2(110,8)),hero.rush,0.,Color("#ff8a3d") if hot else Color("#e8c25a"))
+	# Where the shoulder drops.
+	var x:float=p.x+110.*hero.CHARGE_ON
+	canvas.draw_line(Vector2(x,p.y-2),Vector2(x,p.y+10),CREAM,2.)
+	if hero.charged: _text(p+Vector2(-45,28),"어깨치기!",17,Color("#ffb070"),HORIZONTAL_ALIGNMENT_CENTER,200)
 
 func _height(f) -> String:
 	return "%.1f m" % f.h

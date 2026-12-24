@@ -223,14 +223,14 @@ func _equal(dt:float) -> void:
 			elif me.state=="punch" and me.t>.18 and rng.randf()<dt*(5.+8.*skill): _tap("punch")
 		"slide":
 			i.move=dir
-			if d<1.5 and d>.7 and me.pace()>1.55*me.swift() and rest<=0.:
+			if d<.5+.45*me.pace() and d>.7 and me.running() and me.rush>.12 and rest<=0.:
 				_tap("kick" if me.full() else "brace")
 				plan_left=0.
 				rest=1.2
 			elif d<.6: plan="punch"
 		"arm":
 			i.move=dir
-			if d<2.6 and me.pace()>1.2*me.swift() and me.state=="move": _hold("punch",1.1)
+			if d<2.6 and me.running() and me.state=="move": _hold("punch",1.1)
 			if d<.35: plan_left=0.
 		"dive":
 			i.move=dir

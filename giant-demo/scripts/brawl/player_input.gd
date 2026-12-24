@@ -27,8 +27,22 @@ func poll(intent,camera,hero,screen:Vector2) -> void:
 	if Input.is_physical_key_pressed(KEY_A): s.x-=1.
 	if Input.is_physical_key_pressed(KEY_W): s.y+=1.
 	if Input.is_physical_key_pressed(KEY_S): s.y-=1.
-	steer(intent,camera,s)
+	steer(intent,camera,round_body(hero,s))
 	aim(intent,camera,hero,screen)
+
+# The view never turns, so on the far side of a big body left and right swap for the
+# climber. The swap is kept while a key is held: going round the edge just goes on.
+var side_key := 0.
+var mirrored := false
+
+func round_body(hero,s:Vector2) -> Vector2:
+	if hero==null or hero.state!="climb" or hero.climb_on==null:
+		side_key=0.
+		return s
+	if s.x!=side_key:
+		side_key=s.x
+		mirrored=hero.climb_spot().normal.z<0.
+	return Vector2(-s.x if mirrored else s.x,s.y)
 
 func steer(intent,camera,s:Vector2) -> void:
 	intent.stick=s

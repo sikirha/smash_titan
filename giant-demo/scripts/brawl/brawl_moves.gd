@@ -21,7 +21,7 @@ const TABLE := {
 	"push":     {"hit":.12,"until":1.25,"end":1.50,"reach":.36,"power":1.70,"knock":.95,"damage":1.5,"stun":.0,"limb":"upper","at":.72,"breaks":true},
 	"headbutt": {"hit":.14,"until":.22,"end":.46,"reach":.5,"power":1.2,"knock":.0,"damage":6.,"stun":.0,"limb":"upper","at":.9,"breaks":true},
 	"dive":     {"hit":.08,"until":.62,"end":.80,"reach":.16,"power":5.6,"knock":1.9,"damage":9.,"stun":.4,"limb":"all","at":.70,"blockable":true,"touch":"head"},
-	"slide":    {"hit":.05,"until":.50,"end":.66,"reach":.20,"power":5.0,"knock":.35,"damage":6.,"stun":.35,"limb":"lower","at":.12,"blockable":true,"touch":"legs","parts":["leg_l","leg_r"]},
+	"slide":    {"hit":.05,"until":.62,"end":.78,"reach":.20,"power":5.0,"knock":.35,"damage":6.,"stun":.35,"limb":"lower","at":.12,"blockable":true,"touch":"legs","parts":["leg_l","leg_r"]},
 	"stomp":    {"hit":.24,"until":.32,"end":.52,"reach":.40,"power":2.6,"knock":.9,"damage":9.,"stun":.4,"limb":"lower","at":.1,"breaks":true},
 	"slam":     {"hit":.44,"until":.50,"end":.86,"reach":2.1,"power":4.2,"knock":1.3,"damage":6.,"stun":.35,"limb":"all","at":.1,"cooldown":9.},
 	"body":     {"power":5.2,"knock":1.7,"damage":12.,"stun":.4,"limb":"all","at":.6,"breaks":true},
@@ -29,7 +29,7 @@ const TABLE := {
 	"crush":    {"power":5.0,"knock":.9,"damage":13.,"stun":.4,"limb":"all","at":.5,"breaks":true},
 	# --- carried over from the first duel
 	"arm":      {"hit":.10,"until":99.,"end":99.,"reach":.3,"power":3.0,"knock":.9,"damage":8.,"stun":.45,"limb":"all","at":.84,"touch":"arm_r","side":-.35},
-	"shoulder": {"power":2.7,"knock":1.3,"damage":7.,"stun":.4,"limb":"all","at":.70},
+	"shoulder": {"power":3.0,"knock":1.4,"damage":12.,"stun":.4,"limb":"all","at":.70},
 	"pound":    {"hit":.12,"end":.27,"power":1.,"knock":.0,"damage":5.5,"stun":.0,"limb":"upper","at":.9},
 	"hammer":   {"hit":.24,"end":.52,"power":1.,"knock":.0,"damage":7.,"stun":.0,"limb":"upper","at":.1},
 	"face":     {"hit":.10,"until":.14,"end":.23,"reach":.5,"power":1.,"knock":.0,"damage":4.2,"stun":.0,"limb":"upper","at":.9},
@@ -45,6 +45,10 @@ const TABLE := {
 }
 
 const PUSH_HOLD := .20          # real seconds the left button stays down before a punch turns into a push
+const RUN_IN := [.5,1.5]        # shoulder charge: share of its blow just as the shoulder drops, and at full energy
+# Leg tackle: how many times taller than the slider a body may be and still go down,
+# at no, half and full energy of the run.
+const TACKLE := [.7,1.05,2.05]
 const CHAIN := .30              # time after a punch or kick in which the next one still continues the series
 const FLESH_FLOOR := .35         # share of the starting weight at which a giant drops (BrawlMatch.full)
 const GRAB := {"hit":.09,"until":.32,"end":.58,"reach":.34}

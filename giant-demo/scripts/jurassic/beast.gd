@@ -7,12 +7,12 @@ extends "res://scripts/brawl/brawler.gd"
 # stature: drawn height against the shared size law. long: [behind, ahead] of the
 # middle, girth: half width, all in body heights. speed: [stroll, chase].
 const KINDS := {
-	"repenomamus":   {"stature":1.,"long":[.55,.75],"girth":.27,"speed":[.55,1.75],"turn":9.,"hp":62.,"upper":.52,"frail":2.6,"moves":["nip","charge"]},
-	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"turn":12.,"hp":34.,"upper":.52,"frail":5.,"moves":["nip"]},
-	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
-	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
-	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"turn":4.6,"hp":200.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
-	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"moves":["tail"]},
+	"repenomamus":   {"stature":1.,"long":[.55,.75],"girth":.27,"speed":[.55,1.75],"keen":0.85,"turn":9.,"hp":62.,"upper":.52,"frail":2.6,"moves":["nip","charge"]},
+	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"keen":0.92,"turn":12.,"hp":34.,"upper":.52,"frail":5.,"moves":["nip"]},
+	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"keen":0.95,"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
+	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"keen":0.82,"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
+	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"keen":0.85,"turn":4.6,"hp":200.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
+	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"keen":0.8,"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"moves":["tail"]},
 }
 const WINDUP := {"charge":.62,"pounce":.42,"spit":.5,"tail":.0}
 
@@ -22,6 +22,8 @@ var bite_low := 0.              # how far down the jaws have to go, for the draw
 var hunting := false            # runs instead of strolling
 var planned := ""               # move after the windup
 var fed := false                # carcass already given up its meat
+const HASTE := 2.0
+var prey_speed := 0.
 var spat := 0.
 var chew := 0.
 var bite_at := Vector3.ZERO     # where the jaws are going
@@ -95,7 +97,18 @@ func _escape_burst(_amount:float) -> void:
 
 # How fast it goes, as a share of its chase.
 func stride_share() -> float:
-	return vel.length()/(h*tempo*body.speed[1])
+	return vel.length()/(h*tempo*chase_pace())
+
+# At full chase it is a little slower than its prey at full run (`prey_speed`, m/s):
+# whoever keeps running gets away, whoever starts late is caught.
+func chase_pace() -> float:
+	var natural:float=body.speed[1]
+	var fast:=natural*HASTE
+	if prey_speed>0.: fast=clampf(float(body.keen)*prey_speed/(h*tempo),.5*natural,fast)
+	return fast
+
+func zeal() -> float:
+	return minf(1.3,pace()/maxf(.1,swift()*RUN))
 
 func tangle(amount:float) -> void:
 	trip_load+=amount/(1.+.5*trips)
@@ -171,7 +184,7 @@ func _aim_low() -> void:
 
 func _move(_dt:float,own:float) -> void:
 	var want:=intent.move.limit_length(1.)
-	var top:float=body.speed[1] if hunting else body.speed[0]
+	var top:float=chase_pace() if hunting else body.speed[0]
 	var goal:=Vector2.ZERO
 	if want.length()>.05:
 		turn_to(want.normalized(),body.turn*(1.4 if vel.length()<.3*h*tempo else 1.),own)

@@ -45,6 +45,7 @@ func _all() -> void:
 	await process_frame
 	s.set_physics_process(false)
 	_bodies()
+	_speeds()
 	_opening()
 	_eating()
 	_tails()
@@ -64,6 +65,24 @@ func _bodies() -> void:
 		b.rig.sync(b,DT)
 		var law:float=.1*pow(b.mass,.4)*(1.47 if b.kind=="brachiosaurus" else 1.)
 		ok(absf(b.h/law-1.)<.01 and b.rig.point("head").y>.62*b.h and b.rig.point("head").y<1.05*b.h,"%s stands %.2f m tall and its head is drawn at %.2f" % [b.kind,b.h,b.rig.point("head").y])
+
+func _speeds() -> void:
+	var shown:=[]
+	for kilos in [1.,56.,1789.,6256.]:
+		begin({"fresh":true,"chapter":1,"mass":kilos},false)
+		var me=s.hero
+		shown.append([snappedf(me.h,.01),snappedf(me.start_pace()*me.tempo,.01),snappedf(me.top_pace()*me.tempo,.01),snappedf(me.surge_time(),.1)])
+	var good:bool=true
+	for i in 3: good=good and shown[i][1]>shown[i+1][1] and shown[i][2]>shown[i+1][2] and shown[i][3]<shown[i+1][3]
+	ok(good and absf(shown[0][2]-5.5)<.1 and absf(shown[3][2]-3.2)<.1,"bigger is slower and heavier to start [height, start, top, seconds]: %s" % [shown])
+	for c in [["raptor",75.],["rex",4600.],["compsognathus",9.5],["repenomamus",3.]]:
+		begin({"fresh":true,"chapter":1,"mass":c[1]},false)
+		for b in s.beasts:
+			if b.kind!=c[0] or b.get_meta("role")=="": continue
+			b.prey_speed=s.hero.top_speed()
+			var share:float=b.chase_pace()*b.h*b.tempo/s.hero.top_speed()
+			ok(share<1. and share>.35,"a hunting %s keeps %.0f%% of the giant's top speed" % [c[0],share*100.])
+			break
 
 func _opening() -> void:
 	begin({"fresh":true,"seed":5})

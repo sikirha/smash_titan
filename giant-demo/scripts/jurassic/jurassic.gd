@@ -86,7 +86,6 @@ var gain_shown := 0.
 var last_slow := -9.
 var ready_told := false
 var food_timer := 0.
-var camera_rival = null
 var meteor:Node3D
 var trail:CPUParticles3D
 var reach_mark:MeshInstance3D
@@ -112,7 +111,6 @@ func _ready() -> void:
 	world.arena=game
 	world.build()
 	camera=Cam.new()
-	camera.roam=1.45
 	add_child(camera)
 	camera.current=true
 	sound=Sound.new()
@@ -192,7 +190,6 @@ func start(c:Dictionary) -> void:
 	slow=0.
 	rate=1.
 	free_roam=false
-	camera_rival=null
 	var old:Dictionary={} if c.get("fresh",false) else saved()
 	stats={"time":float(old.get("time",0.))}
 	kills=int(old.get("kills",0))
@@ -214,8 +211,6 @@ func start(c:Dictionary) -> void:
 	tries=0
 	_apply_growth()
 	camera.hero=hero
-	camera.rival=null
-	camera.yaw=0.
 	camera.started=false
 	lesson=-1
 	ready_told=false
@@ -334,6 +329,7 @@ func _physics_process(dt:float) -> void:
 	else: pad.poll(hero.intent,camera,hero,get_viewport().get_mouse_position())
 	if locked: hero.intent.clear()
 	_keep_reference()
+	for b in beasts: b.prey_speed=hero.top_speed()
 	for m in minds: m.step(step)
 	_far_away()
 	game.step(step)
@@ -347,7 +343,6 @@ func _physics_process(dt:float) -> void:
 	_engaged()
 	if scene!="": _play_scene(step,dt)
 	else:
-		camera.rival=_focus()
 		camera.follow(dt)
 		_chapter_step(step)
 	camera.clear_view(game.fighters,dt)
@@ -612,8 +607,6 @@ func _remove(b) -> void:
 	for m in minds: m.pack=m.pack.filter(func(o): return o.me!=b)
 	game.fighters.erase(b)
 	rivals.erase(b)
-	if camera_rival==b: camera_rival=null
-	camera.rival=null
 	for r in rings.duplicate():
 		if r[1]==b:
 			r[0].queue_free()
@@ -658,20 +651,6 @@ func _engaged() -> void:
 		if on: near.append([d,b])
 	near.sort_custom(func(a,b): return a[0]<b[0])
 	for n in near.slice(0,3): rivals.append(n[1])
-
-func _focus():
-	if hero.climb_on!=null: return hero.climb_on
-	if hero.tail_of!=null: return hero.tail_of
-	var best=null
-	var d_best:=INF
-	for r in rivals:
-		var d:float=r.at().distance_to(hero.at())-r.h*.2
-		if r==camera_rival: d*=.7
-		if d<d_best and d<(6. if r.h>hero.h*1.7 else 7.)*maxf(hero.h,.6*r.h):
-			d_best=d
-			best=r
-	camera_rival=best
-	return best
 
 func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	var before:=slow
@@ -855,9 +834,7 @@ func _unhandled_input(e:InputEvent) -> void:
 			if not playing and hud.menu.visible and code!=KEY_SPACE:
 				hud.begin()
 				return
-	if e is InputEventMouseButton and e.pressed and playing:
-		if e.button_index==MOUSE_BUTTON_WHEEL_UP: camera.zoom=maxf(.65,camera.zoom*.92)
-		if e.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera.zoom=minf(1.9,camera.zoom*1.08)
+	if e is InputEventMouseButton and e.pressed and playing: _wheel(e)
 	if playing and not auto_play and hero!=null and scene=="": pad.event(e,hero.intent)
 
 func resume() -> void:

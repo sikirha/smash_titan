@@ -37,7 +37,7 @@ void fragment() {
 	float t = dot(w - c, line) / dot(line, line);
 	if (!IN_SHADOW_PASS && t > 0.0 && t < 0.97) {
 		float off = distance(w, c + line * t);
-		float hole = body * mix(1.15, 0.75, t);
+		float hole = body * mix(2.6, 0.75, t);
 		if (bayer(FRAGCOORD.xy) > smoothstep(hole * 0.65, hole * 1.1, off)) discard;
 	}
 	vec3 tint = pow(COLOR.rgb, vec3(2.2));
@@ -438,8 +438,11 @@ func collide(f,_force:float) -> Vector2:
 			if not (f.h>7. and t.has("tree") and t.h>8.): fell(t,f.vel.normalized() if f.vel.length()>.01 else f.facing,f)
 			continue
 		if f.lift>t.h*.9: continue
-		if f.state in ["thrown","charge"] or f.state=="hurt" and f.vel.length()>1.2*f.h:
-			if hurt(t,1.1*pow(f.h/t.tough,2.),f.vel.normalized(),f): continue
+		var run:float=f.rush if f.charged and f.vel.normalized().dot(-off.normalized())>.6 else 0.
+		if f.state in ["thrown","charge"] or f.state=="hurt" and f.vel.length()>1.2*f.h or run>0.:
+			if run>0.: f.spend_rush(.5)
+			if hurt(t,(1.1 if run==0. else .8+.8*run)*pow(f.h/t.tough,2.),f.vel.normalized(),f): continue
+			if run>0.: f.spend_rush()
 		var n:=off.normalized() if off.length()>.0001 else Vector2.RIGHT
 		f.position.x-=n.x*gap
 		f.position.z-=n.y*gap

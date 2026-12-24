@@ -58,6 +58,7 @@ var twist_v:=0.
 var sink:=0.                    # knees giving way
 var sink_v:=0.
 var jar:=0.                     # shudder while the blow stands still
+var drop := 0.                  # how far the shoulder is down for a charge
 # Changes of footing (standing, lying, diving, hanging) melt into each other.
 var ground_kind:=""
 var ease_left:=0.
@@ -249,7 +250,7 @@ func limb(name:String) -> Array:
 		"foot_l","foot_r":
 			var ankle:=point(name)
 			return [point("knee"+name.right(2)).lerp(ankle,.5),ankle.lerp(point("ball"+name.right(2)),.6),.045*who_h]
-		"legs": return [point("hips"),point("foot_r"),.07*who_h]
+		"legs": return [point("hips"),point("foot_r"),.12*who_h]     # both shins, spread to hook
 	return [point("chest"),point("head"),.075*who_h]
 
 # Route from a foot (0) over the knee (.22) and hip (.45), up the trunk to the crown (1).
@@ -315,6 +316,7 @@ func sync(f,dt:float) -> void:
 	var size:float=f.h/MODEL_HEIGHT
 	mix_left=maxf(0.,mix_left-dt)
 	_feel(f,dt)
+	drop=move_toward(drop,1. if f.charged and f.state=="move" else 0.,dt*f.tempo*6.)
 	var moving:float=f.pace()
 	# Clip layer ----------------------------------------------------------------------
 	gaiting=false
@@ -596,6 +598,7 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 			b=Basis(Vector3(d.y,0,-d.x),f.lean_angle(minf(m,1.1)))*turn
 			at+=Vector3(d.x,0,d.y)*.03*f.h*m
 		var run:=clampf(f.pace()/2.2,0.,1.)*(.16 if f.vel.dot(f.facing)>0. else -.08)
+		run+=.10*f.rush+.10*drop
 		if f.state in ["hurt","teeter"]: run=0.
 		if run!=0.: b=Basis(b.x,run)*b
 		var low:=.09*sink+.05*maxf(0.,fold)
@@ -737,6 +740,12 @@ func _bend(f) -> void:
 	if f.state=="brace" and f.full():
 		_twist("spine_01",side,.40)
 		_twist("Head",side,.20)
+	if drop>.01:
+		# Shoulder down and forward, head tucked behind it, eyes still on the way.
+		_twist("spine_01",up,-.55*drop)
+		_twist("spine_02",side,.40*drop)
+		_twist("Head",up,.40*drop)
+		_twist("Head",side,-.30*drop)
 	if f.state=="arm":
 		_twist("spine_01",up,-.30)
 		_twist("Head",up,.25)

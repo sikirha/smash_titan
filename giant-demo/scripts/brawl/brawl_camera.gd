@@ -1,32 +1,38 @@
 extends Camera3D
-# Perspective view that keeps a giant looking like one: low and close, sky above.
-# Against an equal it holds one direction and frames both; against something many
-# times taller it drops behind the player and looks up; while climbing it hangs
-# off the big body's skin.
+# One fixed view, like the first duel: always the same direction and slope, so W is
+# always up the screen. Nothing in a fight turns it or pulls it in. It follows the
+# giant, and steps back only as the giant itself grows, which keeps the giant the
+# same framed in the picture; the mouse wheel sets the distance (`zoom`).
+# What stands in the way is seen through instead (world.watch, clear_view).
+
+const PITCH := .545             # 31 degrees down
+const ANGLE := 48.
+const FAR := 4.8                # eye distance in body heights: the giant takes a fifth of the picture
+const NEAREST := .6
+const FARTHEST := 2.4
 
 var hero
-var rival
-var world                       # set where houses can stand in the way: clear_eye()
 var yaw := 0.                   # view direction on the ground, 0 = looking toward -z
+var room := 1.                  # chosen once per fight: further back when the rival is a colossus
+var zoom := 1.
+var framed := 0.                  # height the picture is framed for, trails the giant's own
 var eye := Vector3.ZERO
 var look := Vector3.ZERO
 var shake := 0.
 var shake_t := 0.
-var shove := Vector3.ZERO       # a blow pushes the view the way it went
+var shove := Vector3.ZERO       # a blow pushes the view a little the way it went
 var shove_vel := Vector3.ZERO
-var pinch := 0.                 # and closes in on it for a moment
 var started := false
-var zoom := 1.
-var tilt := -1.                 # fixed view angle for worlds where the player grows
-var roam := 1.                  # step back this much further while nobody is near
 
 func kick(amount:float) -> void:
-	shake=minf(1.4,maxf(shake,amount))
+	shake=minf(1.,maxf(shake,amount*.7))
 
 # A landed blow: `dir` on the ground, amount 0..1.5.
 func thump(dir:Vector2,amount:float) -> void:
-	shove_vel+=Vector3(dir.x,-.25,dir.y)*amount*1.5
-	pinch=maxf(pinch,amount)
+	shove_vel+=Vector3(dir.x,-.25,dir.y)*amount*.6
+
+func wheel(steps:float) -> void:
+	zoom=clampf(zoom*pow(1.08,steps),NEAREST,FARTHEST)
 
 func forward() -> Vector2:
 	return Vector2(-sin(yaw),-cos(yaw))
@@ -39,80 +45,29 @@ func to_world(stick:Vector2) -> Vector2:
 func follow(dt:float) -> void:
 	if hero==null: return
 	var h:float=hero.h
-	var at:Vector3=hero.position
-	var want_eye:Vector3
-	var want_look:Vector3
-	var speed:=7.
-	var angle:=48.
-	var giant:bool=rival!=null and is_instance_valid(rival) and rival.h>h*1.7 and rival.alive()
-	if hero.state=="climb" and hero.climb_on!=null:
-		var spot:Dictionary=hero.climb_spot()
-		var n:Vector3=spot.normal
-		var flat:=Vector3(n.x,0,n.z)
-		if flat.length()<.2: flat=-Vector3(hero.facing.x,0,hero.facing.y)
-		flat=flat.normalized()
-		yaw=lerp_angle(yaw,atan2(flat.x,flat.z),1.-exp(-5.*dt))
-		var back:=Vector3(sin(yaw),0,cos(yaw))
-		# Higher up, step back so the sway of the whole body shows.
-		var far:=lerpf(3.6,6.4,smoothstep(.6,.95,hero.climb_s))
-		want_eye=spot.pos+back*far*h+Vector3.UP*lerpf(.5,1.5,hero.climb_s)*h
-		want_look=spot.pos+Vector3.UP*lerpf(.7,-.4,hero.climb_s)*h
-		speed=6.
-		angle=56.
-	elif giant:
-		var to:Vector2=rival.at()-hero.at()
-		if to.length()>.7*h and hero.state!="held": yaw=lerp_angle(yaw,atan2(-to.x,-to.y),1.-exp(-1.5*dt))
-		var back:=Vector3(sin(yaw),0,cos(yaw))
-		var tall:Vector3=rival.position+Vector3.UP*rival.h*.62*(1.-.8*rival.lying_amount())
-		var side:=Vector3(back.z,0,-back.x)
-		want_eye=at+back*3.5*h+Vector3.UP*.95*h+side*.8*h
-		want_look=(at+Vector3.UP*.8*h).lerp(tall,.36)
-		# Keep the fighter on screen when standing right under the big one.
-		var reach:=want_look-want_eye
-		var rise:=atan2(reach.y,Vector2(reach.x,reach.z).length())
-		if rise>.33: want_look=want_eye+Vector3(reach.x,Vector2(reach.x,reach.z).length()*tan(.33),reach.z)
-		angle=66.
-		speed=5.
-	else:
-		var span:=0.
-		var mid:=at
-		if rival!=null and is_instance_valid(rival):
-			var off:Vector3=rival.position-at
-			off.y=0
-			span=minf(off.length(),7.*h)
-			mid=at+off.limit_length(5.*h)*(.42 if roam==1. else .32)
-		yaw=lerp_angle(yaw,0.,1.-exp(-1.2*dt))
-		var back:=Vector3(sin(yaw),0,cos(yaw))
-		# Bigger bodies are seen from lower down.
-		var pitch:=lerpf(.44,.15,clampf(log(h/1.8)/log(28.),0.,1.))
-		if tilt>0.: pitch=tilt
-		var far:=lerpf(2.7,5.2,smoothstep(.9*h,6.*h,span))*h*(1. if hero.h>=h else 1.)
-		if rival==null: far*=roam
-		elif is_instance_valid(rival) and rival.h*1.7<h: far*=.9 if roam==1. else roam*.8
-		want_eye=mid+back*cos(pitch)*far+Vector3.UP*(sin(pitch)*far+.5*h)
-		want_look=mid+Vector3.UP*.52*h
-	want_eye=want_look+(want_eye-want_look)*zoom
-	want_eye.y=maxf(want_eye.y,.25*h)
-	if world!=null and hero.state!="climb": want_eye.y=world.clear_eye(want_eye,at+Vector3.UP*.7*h)
+	if not started: framed=h
+	framed=lerpf(framed,h,1.-exp(-1.2*dt))
+	var back:=Vector3(sin(yaw)*cos(PITCH),sin(PITCH),cos(yaw)*cos(PITCH))
+	var want_look:Vector3=hero.position+Vector3.UP*.55*framed
+	var want_eye:=want_look+back*FAR*framed*zoom*room
 	if not started:
 		eye=want_eye
 		look=want_look
-		fov=angle
+		fov=ANGLE
 		started=true
-	eye=eye.lerp(want_eye,1.-exp(-speed*dt))
-	look=look.lerp(want_look,1.-exp(-(speed+3.)*dt))
-	fov=lerpf(fov,angle,1.-exp(-3.*dt))
-	shake=maxf(0.,shake-dt*1.9)
+	# Eye and target move as one, so the slope never changes on the way.
+	var k:=1.-exp(-11.*dt)
+	eye=eye.lerp(want_eye,k)
+	look=look.lerp(want_look,k)
+	fov=lerpf(fov,ANGLE,1.-exp(-4.*dt))
+	shake=maxf(0.,shake-dt*2.2)
 	shake_t+=dt*38.
-	var amp:=shake*shake*.09*h
-	var jolt:=Vector3(sin(shake_t*1.1),sin(shake_t*1.37+1.),0)*amp
+	var amp:=shake*shake*.05*h
 	shove_vel+=(-260.*shove-22.*shove_vel)*dt
 	shove+=shove_vel*dt
-	pinch=maxf(0.,pinch-dt*5.)
-	position=eye+shove*h
-	if amp>0.: position+=global_transform.basis*jolt
-	if position.distance_to(look)>.01: look_at(look+Vector3.UP*jolt.y*.4)
-	if pinch>0.: fov-=pinch*pinch*1.1
+	position=eye
+	if eye.distance_to(look)>.01: look_at(look)
+	position+=shove*h+global_transform.basis*Vector3(sin(shake_t*1.1),sin(shake_t*1.37+1.),0)*amp
 	near=maxf(.002,.05*h)
 	far=1500.
 

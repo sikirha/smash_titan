@@ -9,7 +9,42 @@ const STOREY := 3.12
 const LIMIT := 88.
 const DEBRIS_MAX := 420
 
+const VEIL_CODE := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D skin : source_color, filter_linear_mipmap_anisotropic, hint_default_white;
+uniform sampler2D bumps : hint_normal, filter_linear_mipmap_anisotropic;
+uniform vec4 tint : source_color = vec4(1.0);
+uniform float tinted = 0.0;
+uniform float bumpy = 0.0;
+uniform float rough = 0.9;
+uniform vec3 hero = vec3(0.0);
+uniform float body = 8.0;
+varying vec3 w;
+float bayer(vec2 frag) {
+	int m[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+	ivec2 q = ivec2(mod(floor(frag), 4.0));
+	return (float(m[q.y * 4 + q.x]) + 0.5) / 16.0;
+}
+void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec3 c = CAMERA_POSITION_WORLD;
+	vec3 line = hero - c;
+	float t = dot(w - c, line) / dot(line, line);
+	if (!IN_SHADOW_PASS && t > 0.0 && t < 0.97) {
+		float hole = body * mix(1.25, 0.85, t);
+		// A quarter of the dots stays, so the wall is still there to see.
+		if (bayer(FRAGCOORD.xy) > max(0.22, smoothstep(hole * 0.65, hole * 1.1, distance(w, c + line * t)))) discard;
+	}
+	ALBEDO = texture(skin, UV).rgb * tint.rgb * mix(vec3(1.0), COLOR.rgb, tinted);
+	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), texture(bumps, UV).rgb, bumpy);
+	ROUGHNESS = rough;
+}
+"""
+
 var arena
+var veils := []                 # materials that open up around the giant
+var veil_shader:Shader
 var houses := []                # {at, yaw, half, h, hp, max, floors, parts, fall, dir, down}
 var pieces := {}                # piece -> {mm, xf[]}
 var debris:MultiMesh
@@ -119,20 +154,17 @@ void fragment() {
 
 func _material(name:String) -> Material:
 	if materials.has(name): return materials[name]
-	var mat:=StandardMaterial3D.new()
 	var info:Dictionary=kit.materials.get(name,{})
-	if info.get("albedo",false): mat.albedo_texture=load(KIT+"mat_"+name+"_albedo.res")
-	if info.get("normal",false):
-		mat.normal_enabled=true
-		mat.normal_texture=load(KIT+"mat_"+name+"_normal.res")
 	var c:Array=info.get("color",[1,1,1,1])
-	mat.albedo_color=Color(c[0],c[1],c[2])
-	mat.vertex_color_use_as_albedo=name in ["MI_Plaster","MI_RoundTiles"]
-	mat.roughness=.9
-	mat.cull_mode=BaseMaterial3D.CULL_DISABLED
+	var look:={"tint":Color(c[0],c[1],c[2]),"tinted":1. if name in ["MI_Plaster","MI_RoundTiles"] else 0.}
+	if info.get("albedo",false): look.skin=load(KIT+"mat_"+name+"_albedo.res")
+	if info.get("normal",false):
+		look.bumps=load(KIT+"mat_"+name+"_normal.res")
+		look.bumpy=1.
 	if name=="MI_WindowGlass":
-		mat.albedo_color=Color(.1,.13,.16)
-		mat.roughness=.1
+		look.tint=Color(.1,.13,.16)
+		look.rough=.1
+	var mat:=_veil(look)
 	materials[name]=mat
 	return mat
 
@@ -199,18 +231,13 @@ func _trees() -> void:
 	trunk.bottom_radius=.30
 	trunk.height=3.
 	trunk.radial_segments=7
-	var bark:=StandardMaterial3D.new()
-	bark.albedo_color=Color("#5c4632")
-	trunk.material=bark
+	trunk.material=_veil({"tint":Color("#5c4632"),"rough":1.})
 	var crown:=SphereMesh.new()
 	crown.radius=1.
 	crown.height=2.
 	crown.radial_segments=10
 	crown.rings=6
-	var leaf:=StandardMaterial3D.new()
-	leaf.vertex_color_use_as_albedo=true
-	leaf.roughness=1.
-	crown.material=leaf
+	crown.material=_veil({"tinted":1.,"rough":1.})
 	var stems:=[]
 	var tops:=[]
 	for i in 210:
@@ -340,20 +367,21 @@ func dust(at:Vector3,size:float,color:=Color("#c9b48e")) -> void:
 func ground(_at:Vector3) -> float:
 	return 0.
 
-# How high the eye has to be to look over the houses between it and a fighter.
-func clear_eye(eye:Vector3,to:Vector3) -> float:
-	var need:=eye.y
-	for house in houses:
-		if house.down: continue
-		for i in 9:
-			var k:=i/10.
-			var p:=eye.lerp(to,k)
-			var local:Vector2=(Vector2(p.x,p.z)-house.at).rotated(house.yaw)
-			if absf(local.x)>house.half.x+1.2 or absf(local.y)>house.half.y+1.2: continue
-			# Height the line has here, against the ridge of the roof.
-			var top:float=house.h+.6
-			if p.y<top: need=maxf(need,(top-to.y*k)/(1.-k))
-	return minf(need,eye.y+26.)
+# Houses and trees between the eye and the giant open up around it.
+func watch(hero) -> void:
+	for m in veils:
+		m.set_shader_parameter("hero",hero.position+Vector3.UP*.5*hero.h)
+		m.set_shader_parameter("body",hero.h)
+
+func _veil(info:Dictionary) -> ShaderMaterial:
+	if veil_shader==null:
+		veil_shader=Shader.new()
+		veil_shader.code=VEIL_CODE
+	var m:=ShaderMaterial.new()
+	m.shader=veil_shader
+	for k in info: m.set_shader_parameter(k,info[k])
+	veils.append(m)
+	return m
 
 func limit(f) -> void:
 	var flat:=Vector2(f.position.x,f.position.z)
@@ -382,6 +410,11 @@ func collide(f,_force:float) -> Vector2:
 		if f.state=="thrown" or (f.state=="hurt" and f.vel.length()>1.2*f.h):
 			if damage(house,1.*pow(f.h/f.ref_height,2.),f.vel.normalized(),f): continue
 		var n:=gap.normalized()
+		if f.charged and f.vel.normalized().dot(-n.rotated(-house.yaw))>.6:
+			# Shoulder first into the wall: the run goes into the house.
+			var run:float=f.rush
+			f.spend_rush()
+			if damage(house,(.7+.8*run)*pow(f.h/f.ref_height,2.),f.vel.normalized(),f): continue
 		var depth:=r-gap.length()
 		if gap.length()<.001:
 			var rim:Vector2=house.half-local.abs()

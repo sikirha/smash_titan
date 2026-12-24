@@ -86,6 +86,7 @@ func inputs() -> void:
 	frame(50)
 	key(KEY_W,false)
 	ok((me.at()-from).dot(fwd)>.6*me.h,"W runs away from the camera (%.1f m)" % (me.at()-from).dot(fwd))
+	foe.position.z=me.position.z-9.*me.h
 	key(KEY_W,true)
 	frame(30)
 	mouse(MOUSE_BUTTON_RIGHT,true,Vector2(400,300))
@@ -518,6 +519,56 @@ func weight() -> void:
 		jumps.append(top[0])
 	ok(runs[1]>runs[0]*1.03 and jumps[1]>jumps[0]*1.02,"smaller runs faster and jumps higher (%s m/s, %s m)" % [runs,jumps])
 
+# The run: slow off the mark, faster and faster, and what it is worth on contact.
+func momentum() -> void:
+	begin("equal",90.)
+	me.position.z=35.
+	var pace_:=[]
+	run(3.4,func(t):
+		me.intent.move=Vector2(0,-1)
+		pace_.append(me.pace()))
+	ok(pace_[30]<.68*pace_[-1] and pace_[90]>pace_[30]*1.15 and pace_[150]>pace_[90]*1.1,"the run keeps gaining speed (%.1f, %.1f, %.1f, %.1f heights a second)" % [pace_[30],pace_[90],pace_[150],pace_[-1]])
+	ok(me.charged and me.rush>.98,"at speed the shoulder drops (energy %.2f)" % me.rush)
+	run(.35,func(_t): me.intent.move=Vector2(1,0))
+	ok(not me.charged or me.rush<.8,"a sharp turn costs energy (%.2f)" % me.rush)
+	var harm:=[]
+	for far in [3.6,9.]:
+		begin("equal",far)
+		run(5.,func(_t): me.intent.move=Vector2(0,-1),func(): return foe.hp<100.)
+		harm.append(100.-foe.hp)
+	ok(harm[0]>3. and harm[1]>harm[0]*1.4,"a longer run hits harder (%s)" % [harm])
+	# Leg tackles against someone taller, with little and with full energy.
+	for c in [[1.3,.2,"on"],[1.,.7,"down"],[1.6,.5,"on"],[1.6,1.,"down"],[1.95,1.,"down"],[2.6,1.,"on"]]:
+		begin("equal",.5+.4*c[0])
+		foe.prime=me.prime*pow(c[0],3.)
+		foe.weigh()
+		foe.h=foe.height_for(foe.mass)
+		foe._retime()
+		run(.4)
+		me.rush=c[1]
+		me.vel=me.facing*me.run_pace()*me.h*me.tempo
+		me.start_slide()
+		var down:=run(1.2,Callable(),func(): return foe.state in ["fall","down"])>0.
+		ok(down==(c[2]=="down") and foe.hp<100.,"tackling a body %.2f times as tall with energy %.1f leaves it %s (%s)" % [c[0],c[1],c[2],foe.state])
+
+func fixed_view() -> void:
+	begin("both",3.)
+	var cam=dojo.camera
+	var turned:=[0.]
+	var off:=[0.]
+	var gaze:Basis=cam.basis
+	run(4.,func(t):
+		me.intent.move=Vector2.from_angle(t*2.)
+		cam.follow(DT)
+		turned[0]=maxf(turned[0],gaze.get_rotation_quaternion().angle_to(cam.basis.get_rotation_quaternion()))
+		off[0]=maxf(off[0],absf(cam.eye.distance_to(cam.look)/(cam.FAR*cam.room*cam.framed)-1.)))
+	ok(turned[0]<.002 and off[0]<.02,"the view never turns or closes in during a fight (%.4f rad, %.3f)" % [turned[0],off[0]])
+	begin("colossus")
+	me.attach(foe,1.,.3,PI)
+	gaze=cam.basis
+	run(1.,func(_t): cam.follow(DT))
+	ok(me.state=="climb" and gaze.get_rotation_quaternion().angle_to(cam.basis.get_rotation_quaternion())<.002,"nor while climbing")
+
 func duel_moves() -> void:
 	begin("equal",3.)
 	me.intent.tap("grab")
@@ -542,8 +593,8 @@ func duel_moves() -> void:
 		if not me.state in states: states.append(me.state),func(): return foe.lying())
 	ok("arm" in states and foe.lying(),"running with the left button held hooks the neck (%s, %s)" % [states,foe.state])
 	# Shoulder first.
-	begin("equal",3.)
-	run(1.6,func(_t): me.intent.move=Vector2(0,-1),func(): return foe.hp<100.)
+	begin("equal",7.)
+	run(4.,func(_t): me.intent.move=Vector2(0,-1),func(): return foe.hp<100.)
 	ok(foe.hp<100. and foe.state in ["hurt","teeter","fall"],"running into someone at full speed hurts (%s hp %.0f)" % [foe.state,foe.hp])
 	# Ground and pound.
 	knock_down()
@@ -638,6 +689,8 @@ func _initialize() -> void:
 	climbing()
 	extras()
 	weight()
+	momentum()
+	fixed_view()
 	duel_moves()
 	print("DONE failures=",failures)
 	quit(failures)

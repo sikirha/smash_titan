@@ -25,8 +25,8 @@ func _initialize() -> void:
 	me=dojo.hero
 	foe=dojo.rivals[0]
 	for f in [me,foe]: f.intent.clear()
-	me.position=Vector3.ZERO
-	foe.position=Vector3(gap*foe.h,0,0)
+	me.position=Vector3(-26. if gap>2. else 0.,0,0)
+	foe.position=me.position+Vector3(gap*foe.h,0,0)
 	me.facing=Vector2(1,0)
 	foe.facing=Vector2(-1,0)
 	me.intent.aim=foe.position
@@ -44,7 +44,7 @@ func _initialize() -> void:
 		dojo.game.step(DT)
 		if n%every==0:
 			var mid:Vector3=(me.position+foe.position)*.5
-			if scene in ["walk","run"]: mid=me.position
+			if scene in ["walk","run"] or gap>2.: mid=me.position
 			cam.position=mid+Vector3(0,me.h*.62,me.h*5.)
 			cam.rotation=Vector3(-.04,0,0)
 			await process_frame
@@ -93,8 +93,8 @@ func dive(n:int) -> void:
 	if n==0: tap("jump")
 
 func slide(n:int) -> void:
-	me.intent.move=Vector2(1,0) if n<40 else Vector2.ZERO
-	if n==30: tap("kick")
+	me.intent.move=Vector2(1,0) if n<150 else Vector2.ZERO
+	if n==maxi(30,int((foe.position.x+26.)/me.h*18.)): tap("kick")
 
 func arm(n:int) -> void:
 	me.intent.move=Vector2(1,0) if n<100 else Vector2.ZERO
@@ -102,7 +102,7 @@ func arm(n:int) -> void:
 	if n==110: me.intent.release("punch")
 
 func shoulder(n:int) -> void:
-	me.intent.move=Vector2(1,0) if n<70 else Vector2.ZERO
+	me.intent.move=Vector2(1,0) if n<170 else Vector2.ZERO
 
 func mount(n:int) -> void:
 	if n==0: foe.lie_down(Vector2(1,0),9.)

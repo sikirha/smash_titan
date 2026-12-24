@@ -238,8 +238,8 @@ func climb_pick(who,big) -> Dictionary:
 # Can `who` hurt `f` right now? 0 green: overpowers it, 1 yellow: even, 2 red: no match.
 func threat_band(who,f) -> int:
 	if f.lying() or f.state in ["hurt","teeter","rise","held","fall"]: return 0
-	var drive_a:float=1.+minf(1.3,who.pace()/maxf(.1,who.swift()*Brawler.RUN))
-	var drive_b:float=1.+minf(1.3,f.pace()/maxf(.1,f.swift()*Brawler.RUN))
+	var drive_a:float=1.+who.zeal()
+	var drive_b:float=1.+f.zeal()
 	var ratio:float=pow(who.mass/f.mass,.48)*drive_a/drive_b
 	var to:Vector2=(f.at()-who.at()).normalized()
 	ratio*=1.+.5*maxf(0.,f.facing.dot(to))
@@ -330,6 +330,13 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 		kick=dir*power
 	# A swinging blow turns the target aside instead of straight back.
 	if touch.has("point") and d.has("side"): kick=kick.rotated(d.side)
+	var tackled:bool=d==Moves.TABLE.slide and full and b.on_feet() and b.harden<=0. and b.grace<=0. and not b.bracing()
+	if tackled:
+		kick*=lerpf(.6,1.,minf(1.,a.rush*2.))
+		# How far the run carries: the taller the target, the more energy it takes.
+		var share:float=tackle_limit(a.rush)*a.h/b.h
+		tackled=share>=1.
+		if not tackled and b.h>a.h*1.15: kick=kick.normalized()*maxf(kick.length(),3.5*clampf(1.5*share,0.,1.))
 	b.unbalance(kick)
 	b.vel+=dir*knock*b.h*b.tempo
 	# Light bodies bounce off heavy ones.
@@ -357,6 +364,9 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 	note("heavy" if power>2.4 else "hit",b,force,point)
 	last_blow={}
 	if floored: b.start_fall(dir.rotated(d.side))
+	elif tackled and b.on_feet():
+		b.say("다리를 걸었다!","hit")
+		b.start_fall(-dir)
 	elif d==Moves.TABLE.arm and part=="head" and ratio>.62 and b.on_feet() and b.harden<=0. and not b.bracing():
 		# Hooked by the neck at a run: the feet go on, the head does not.
 		b.say("목이 걸렸다!","hit")
@@ -976,6 +986,7 @@ func _separate() -> void:
 					if off.length()<need:
 						var push:Vector2=off.normalized() if off.length()>.01 else a.facing
 						_shift(b,push*(need-off.length()))
+						if full: _shoulder(b,a,-push)
 						if a.pace()>.5 and clock-float(a.struck.get(b,-9.))>1.:
 							a.struck[b]=clock
 							strike(a,b,Moves.TABLE.trample,push,.4)
@@ -996,8 +1007,8 @@ func _separate() -> void:
 			var closing:float=(a.vel-b.vel).dot(dir)
 			if closing>0.:
 				if full:
-					_shoulder(a,b,dir,closing)
-					_shoulder(b,a,-dir,closing)
+					_shoulder(a,b,dir)
+					_shoulder(b,a,-dir)
 				a.vel-=dir*closing*(1.-share)*.9
 				b.vel+=dir*closing*share*.9
 
@@ -1009,7 +1020,9 @@ func _tread(big,small) -> bool:
 	elif big.state in ["move","arm"] and big.pace()>.3:
 		for side in big.feet():
 			var p:Vector3=big.rig.point(side)
-			if p.y-big.position.y<.13*big.h and small.core(Vector2(p.x,p.z)).distance_to(Vector2(p.x,p.z))<.07*big.h+small.radius(): under=true
+			# At a run the feet come down harder and further apart: a wider miss still counts.
+			var fast:float=minf(1.,big.pace()/3.)
+			if p.y-big.position.y<(.13+.10*fast)*big.h and small.core(Vector2(p.x,p.z)).distance_to(Vector2(p.x,p.z))<(.07+.06*fast)*big.h+small.radius(): under=true
 	if not under: return false
 	small.flat=true
 	small.hurt_by(big,9999.,big.facing)
@@ -1018,13 +1031,19 @@ func _tread(big,small) -> bool:
 	note("stomp",big,.9,small.position)
 	return true
 
-# Running into somebody at full speed, shoulder first.
-func _shoulder(who,f,dir:Vector2,closing:float) -> void:
-	if who.state!="move" or f.team==who.team or clock-float(bumped.get(who,-9.))<.9: return
-	var speed:float=who.vel.dot(dir)/(who.h*who.tempo*who.swift())
-	if speed<1.35 or who.facing.dot(dir)<.8 or who.freeze>0.: return
+# Running into somebody with the shoulder down. The run is spent on it.
+func _shoulder(who,f,dir:Vector2) -> void:
+	if not who.charged or f.team==who.team or who.freeze>0. or clock-float(bumped.get(who,-9.))<.5: return
+	if who.facing.dot(dir)<.7 or who.vel.dot(dir)<.5*who.vel.length(): return
 	bumped[who]=clock
-	strike(who,f,Moves.TABLE.shoulder,dir,clampf(closing/(1.9*who.h*who.tempo*who.swift()),.6,1.3))
+	var energy:=clampf((who.rush-Brawler.CHARGE_ON)/(1.-Brawler.CHARGE_ON),0.,1.)
+	strike(who,f,Moves.TABLE.shoulder,dir,lerpf(Moves.RUN_IN[0],Moves.RUN_IN[1],energy))
+	who.spend_rush()
+
+# Times the slider's own height that this much energy brings down.
+func tackle_limit(energy:float) -> float:
+	var t:Array=Moves.TACKLE
+	return lerpf(t[0],t[1],energy*2.) if energy<.5 else lerpf(t[1],t[2],energy*2.-1.)
 
 func _shift(f,by:Vector2) -> void:
 	f.position.x+=by.x

@@ -7,14 +7,24 @@ extends Node3D
 const Moves := preload("res://scripts/brawl/brawl_moves.gd")
 const Intent := preload("res://scripts/brawl/brawl_intent.gd")
 
-const RUN := 1.6                # body heights per second
-const SPRINT := 2.15
-const SLIDE_FROM := 1.5         # at this pace the foot button is a leg tackle, below it a brace
+const RUN := 1.6                # body heights per second: a brisk run for animals and strangers
+# How giants run, in body heights per second and seconds: [10 cm tall, 3.3 m tall].
+# The bigger the body, the slower it covers its own length and the longer it takes
+# to get going. Worlds without a size law of their own use the figures at PLAIN.
+const START := [3.0,1.9]
+const TOP := [5.5,3.2]
+const SURGE := 1.5              # seconds to top speed at 10 cm
+const TALL := 33.               # 3.3 m over 10 cm
+const PLAIN := .857
+const PLAIN_SURGE := 2.5
+const CHARGE_ON := .44          # energy at 75 % of top speed: the shoulder drops
+const CHARGE_OFF := .22         # 65 %
 const TEETER := .5              # lean at which the fight for balance starts
 const FALL := 1.0
 const GRAVITY := 7.2
 const BUFFER := .20             # a press this early still counts
 const FREE := ["move","brace"]
+const RUSHING := ["move","arm","slide"]
 const OFF_FEET := ["fall","down","rise","held","thrown","climb","ko"]
 const TUG_REST := .40            # arm's length to a held tail, in own heights
 const SWING_LIMIT := 2.3        # heaviest body, in own weights, that can be swung by its tail
@@ -59,7 +69,8 @@ var lift := 0.                  # height of the feet above the ground
 var lift_vel := 0.
 var facing := Vector2(0,1)
 var look := Vector2(0,1)        # where the chest points
-var run_time := 0.
+var rush := 0.                  # energy of the run: 0 just off, 1 at top speed
+var charged := false            # shoulder down, runs into people (and trees) to hurt them
 
 # --- balance
 var tilt := Vector2.ZERO        # lean on the ground plane; 1 = falling
@@ -210,6 +221,57 @@ func drain(amount:float) -> void:
 func swift() -> float:
 	return clampf(pow(usual_height()/h,1.1),.38,1.7) if full() else 1.
 
+# 0 for a 10 cm body, 1 for one of 3.3 m and more.
+func _size_step() -> float:
+	return clampf(log(h/.1)/log(TALL),0.,1.) if not law.is_empty() else PLAIN
+
+func _own_pace(range_:Array) -> float:
+	return lerpf(range_[0],range_[1],_size_step())/(tempo if not law.is_empty() else 1.)*swift()
+
+# Pace (see pace()) of the first steps, at full speed, and right now.
+func start_pace() -> float:
+	return _own_pace(START)
+
+func top_pace() -> float:
+	return _own_pace(TOP)
+
+func run_pace() -> float:
+	return lerpf(start_pace(),top_pace(),rush)
+
+# Full speed over the ground.
+func top_speed() -> float:
+	return top_pace()*h*tempo
+
+func surge_time() -> float:
+	if law.is_empty(): return PLAIN_SURGE*pow(maxf(.5,h/usual_height()),.2)
+	return SURGE*pow(maxf(.5,h/.1),.2)
+
+func running() -> bool:
+	return pace()>=.85*start_pace()
+
+# What the run adds to a clash, 0..1.3.
+func zeal() -> float:
+	return .6*minf(1.,pace()/start_pace())+.7*rush
+
+# Energy builds while the feet keep up with the goal and goes when they do not:
+# a wall, a sharp turn, letting go.
+func _build_rush(goal:float,dt:float,own:float) -> void:
+	var want:=intent.move
+	var v:=pace()
+	if want.length()<.7: rush=maxf(0.,rush-2.5*own)
+	else:
+		var along:=vel.normalized().dot(want.normalized()) if v>.05 else 1.
+		if v>=.85*goal and along>.9: rush=minf(1.,rush+dt/maxf(.5,surge_time()-.25))
+		elif v<.6*goal: rush=maxf(0.,rush-2.*own)
+		if along<.9: rush=maxf(0.,rush-2.5*(1.-along)*own)
+	var before:=charged
+	charged=state=="move" and carry==null and rush>=(CHARGE_OFF if charged else CHARGE_ON) and facing.dot(vel.normalized())>.7
+	if charged and not before: arena.note("whoosh",self,.7)
+
+func spend_rush(left:=0.) -> void:
+	rush*=left
+	charged=charged and rush>=CHARGE_ON
+
 func spring() -> float:
 	return clampf(pow(usual_height()/h,.8),.6,1.7) if full() else 1.
 
@@ -350,6 +412,7 @@ func tick(dt:float) -> void:
 	sway=sway.move_toward(Vector2.ZERO,.25*dt)
 	if state!="climb": stamina=minf(100.,stamina+16.*dt)
 	if full(): weigh()
+	if not state in RUSHING: spend_rush()
 	var goal:=height_for(mass)
 	if absf(goal-h)>.0005*h:
 		h=lerpf(h,goal,1.-exp(-4.*dt))
@@ -415,7 +478,7 @@ func steer(speed:float,own:float,grip_:=1.) -> void:
 	if dizzy>0.: want=want.rotated(sin(t*5.+h)*.9*minf(1.,dizzy))
 	var goal:=want*speed*h*tempo
 	# Quick to start, quicker to stop: the body leans, the feet obey.
-	var rate:=(13. if goal.length()<vel.length() else 9.)*grip_
+	var rate:=(13. if goal.length()<vel.length() else 11.)*grip_
 	vel=vel.move_toward(goal,rate*h*tempo*own)
 
 func turn_to(dir:Vector2,rate:float,own:float) -> void:
@@ -561,12 +624,11 @@ func _wiggle() -> bool:
 # --- walking and choosing a move ----------------------------------------------------
 
 func _move(dt:float,own:float) -> void:
-	run_time=run_time+own if intent.move.length()>.6 else 0.
-	var speed:=lerpf(RUN,SPRINT,smoothstep(.5,1.2,run_time))
-	speed*=swift()
+	var speed:=run_pace()
 	if harden>0.: speed*=.6
 	if not climbers.is_empty(): speed*=.8
 	steer(speed,own)
+	_build_rush(speed,dt,own)
 	_face(own)
 	if arm_wait>=0.:
 		# Down on the run: let go at once for a punch, keep holding to stretch the arm out.
@@ -576,7 +638,7 @@ func _move(dt:float,own:float) -> void:
 			start_punch()
 		elif arm_wait>.15:
 			arm_wait=-1.
-			if pace()>1.*swift(): start_arm()
+			if running(): start_arm()
 			else: start_punch()
 		return
 	if _act(): return
@@ -588,7 +650,7 @@ func _face(own:float) -> void:
 	if vel.length()>.18*h*tempo:
 		var d:=vel.normalized()
 		# Back away without turning the back on the target.
-		turn_to(-d if d.dot(aim)<-.45 and pace()<RUN*1.12 else d,13.,own)
+		turn_to(-d if d.dot(aim)<-.45 and pace()<start_pace()*1.12 else d,13.,own)
 	else: turn_to(aim,11.,own)
 
 func _brace(_dt:float,own:float) -> void:
@@ -613,7 +675,7 @@ func _act() -> bool:
 			press("brace")
 			enter("shake")
 			return true
-		if pace()>=SLIDE_FROM:
+		if running():
 			press("brace")
 			start_slide()
 			return true
@@ -653,9 +715,17 @@ func _act_skill() -> bool:
 
 func start_slide() -> void:
 	facing=vel.normalized()
+	# Feet go for the nearest leg, not for the gap between two.
+	var foe=arena.aimed_at(self,facing,2.4)
+	if foe!=null and not foe.lying():
+		var leg:Vector2=arena.nearest_skin(self,foe).planar-at()
+		if absf(facing.angle_to(leg))<.5: facing=leg.normalized()
+	look=facing
 	enter("slide","slide")
-	vel=facing*2.75*h*tempo*clampf(swift(),.6,1.35)
-	arena.note("whoosh",self)
+	# The run goes on in the slide: its speed and its energy.
+	vel=facing*maxf(1.1*pace(),start_pace())*h*tempo
+	charged=false
+	arena.note("whoosh",self,1.+.5*rush)
 
 # The keys of the first duel: the right button is the foot (kick, tackle on the run,
 # stomp on the fallen), R takes hold of whatever is in reach.
@@ -667,14 +737,14 @@ func _act_full() -> bool:
 	if press("kick"):
 		var prey=arena.downed_near(self)
 		if prey!=null: start_stomp(prey)
-		elif pace()>=slide_from() and state=="move" and arena.small_target(self)==null: start_slide()
+		elif running() and state=="move" and arena.small_target(self)==null: start_slide()
 		else: start_kick()
 		return true
 	if press("punch"):
 		var prey=arena.downed_near(self,.95)
 		if prey!=null: start_hammer(prey)
 		elif arena.small_target(self)!=null: start_trample(arena.small_target(self))
-		elif state=="move" and intent.held("punch") and intent.move.length()>.6 and pace()>1.25*swift(): arm_wait=0.
+		elif state=="move" and intent.held("punch") and intent.move.length()>.6 and running(): arm_wait=0.
 		else: start_punch()
 		return true
 	if press("grab"):
@@ -688,9 +758,6 @@ func _act_full() -> bool:
 		else: start_dive()
 		return true
 	return _act_skill()
-
-func slide_from() -> float:
-	return SLIDE_FROM*(swift() if full() else 1.)
 
 # R: only when something is there to take. Giants are jumped at where the cursor
 # points, the fallen are sat on, everyone and everything else goes into the hands.
@@ -838,11 +905,11 @@ func _arm_run(_dt:float,own:float) -> void:
 		var right:=Vector2(-want.y,want.x)
 		if ahead>.1*h and absf(to.dot(right))<.6*h:
 			want=(want*ahead+right*(to.dot(right)-.27*h)).normalized()
-	vel=vel.move_toward((want if want!=Vector2.ZERO else facing)*SPRINT*1.04*swift()*h*tempo,7.*h*tempo*own)
+	vel=vel.move_toward((want if want!=Vector2.ZERO else facing)*1.04*run_pace()*h*tempo,9.*h*tempo*own)
+	_build_rush(run_pace(),_dt,own)
 	if vel.length()>.1*h*tempo: turn_to(vel.normalized(),9.,own)
 	look=facing
-	run_time+=own
-	if want==Vector2.ZERO or not intent.held("punch") or t>.25 and pace()<.8*swift():
+	if want==Vector2.ZERO or not intent.held("punch") or t>.25 and pace()<.5*start_pace():
 		enter("move")
 		return
 	if press("jump"): start_dive()
@@ -967,7 +1034,7 @@ func start_dive() -> void:
 	facing=dir
 	look=dir
 	enter("dive","dive")
-	vel=dir*2.7*h*tempo*clampf(swift(),.75,1.3)
+	vel=dir*maxf(2.7*clampf(swift(),.75,1.3),vel.dot(dir)/(h*tempo))*h*tempo
 	lift_vel=1.95*h*tempo*spring()
 	arena.note("whoosh",self)
 
@@ -991,6 +1058,7 @@ func _slide(_dt:float,own:float) -> void:
 	if t>=d.hit and t<=d.until: arena.sweep(self,d)
 	if state!="slide": return
 	if t>=d.end:
+		spend_rush()
 		if struck.is_empty(): lie_down(-facing,.38)
 		else: enter("move")
 
@@ -1196,7 +1264,7 @@ func _hold(dt:float,own:float) -> void:
 # Everything a full pair of hands can do with the keys of the first duel.
 func _hold_full(dt:float,own:float,body:bool) -> void:
 	var light:=light_load()
-	steer((1.25 if light else .7)*swift(),own)
+	steer((.85*start_pace() if light else .7*swift()),own)
 	var before:=facing
 	var aim:=aim_dir()
 	turn_to(aim,12. if light else (2.4 if hold_kind=="back" else 4.),own)

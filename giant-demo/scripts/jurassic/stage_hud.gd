@@ -109,6 +109,18 @@ func _draw_hud() -> void:
 		_text(Vector2(0,view.y*.29),card_sub,22,Color(HIT,a),HORIZONTAL_ALIGNMENT_CENTER,view.x)
 		_text(Vector2(0,view.y*.29+50),card,46,Color(CREAM,a),HORIZONTAL_ALIGNMENT_CENTER,view.x)
 
+func edible(p) -> bool:
+	return not p.lost and p.worth>0. and 2.*p.r<1.3*hero.h
+
+func map_marks() -> Array:
+	var out:=super.map_marks()
+	if stage.lesson>=0 or not stage.busy_chapter(): return out
+	var best=null
+	for b in stage.targets():
+		if best==null or b.at().distance_to(hero.at())<best.at().distance_to(hero.at()): best=b
+	if best!=null: out.append({"kind":"goal","at":best.at(),"size":best.h/hero.h,"label":tall(best.at().distance_to(hero.at()))})
+	return out
+
 func _bars_of_film(view:Vector2) -> void:
 	canvas.draw_rect(Rect2(0,0,view.x,view.y*.085),Color.BLACK)
 	canvas.draw_rect(Rect2(0,view.y*.915,view.x,view.y*.085),Color.BLACK)

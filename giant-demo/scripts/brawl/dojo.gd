@@ -54,7 +54,6 @@ func _ready() -> void:
 	world.arena=game
 	world.build()
 	camera=Cam.new()
-	camera.world=world
 	add_child(camera)
 	camera.current=true
 	sound=Sound.new()
@@ -163,8 +162,9 @@ func start(c:Dictionary) -> void:
 	hud.rivals=rivals
 	hud.banner=""
 	camera.hero=hero
-	camera.rival=rivals[0]
-	camera.yaw=0.
+	# Against a colossus the whole fight is seen from further back.
+	camera.room=1.9 if rivals.any(func(r): return r.h>hero.h*2.5) else 1.
+	hud.stage_world=world
 	camera.started=false
 	camera.follow(0.)
 	hud.close()
@@ -191,7 +191,12 @@ func _unhandled_input(e:InputEvent) -> void:
 				if not playing: hud.begin()
 				elif result!="": start(choice)
 				return
+	if e is InputEventMouseButton and e.pressed and playing: _wheel(e)
 	if playing and not auto_play and hero!=null: pad.event(e,hero.intent)
+
+func _wheel(e:InputEventMouseButton) -> void:
+	if e.button_index==MOUSE_BUTTON_WHEEL_UP: camera.wheel(-1.)
+	if e.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera.wheel(1.)
 
 func _notification(what:int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and playing and not auto_play and hero!=null: hero.intent.clear()
@@ -201,11 +206,11 @@ func _physics_process(dt:float) -> void:
 	slow=maxf(0.,slow-dt)
 	rate=lerpf(rate,.35 if slow>0. else 1.,1.-exp(-14.*dt))
 	var step:=dt*rate
-	camera.rival=_focus()
 	if not auto_play: pad.poll(hero.intent,camera,hero,get_viewport().get_mouse_position())
 	for b in bots: b.step(step)
 	game.step(step)
 	world.step(step)
+	world.watch(hero)
 	stats.time+=step
 	camera.follow(dt)
 	camera.clear_view(game.fighters,dt)
@@ -215,18 +220,6 @@ func _physics_process(dt:float) -> void:
 	hud.hint_text=hint()
 	hud.refresh(dt)
 	_judge(dt)
-
-# The enemy that matters now: the one gripped or climbed, else the nearest.
-func _focus():
-	if hero.climb_on!=null: return hero.climb_on
-	var best=null
-	var d_best:=INF
-	for r in rivals:
-		var d:float=r.at().distance_to(hero.at())-r.h*.2+(0. if r.alive() else 500.)
-		if d<d_best:
-			d_best=d
-			best=r
-	return best
 
 func _show_marks() -> void:
 	for i in marks.size():
@@ -286,6 +279,7 @@ func hint() -> String:
 			if hero.hold_kind=="head": return "좌클릭 연타: 얼굴 때리기   우클릭 무릎차기, 누르면 돌려 던지기"
 			return "좌클릭 박치기   우클릭 무릎차기, 누르면 돌려 던지기   R 밀쳐 던지기"
 	if hero.counter>0.: return "지금 치면 반격!"
+	if hero.charged: return "그대로 부딪히면 어깨치기   우클릭 슬라이딩으로 다리 걸기"
 	if not hero.climbers.is_empty(): return "Q 털어내기   R 떼어 내기   E 뒤로 깔아뭉개기"
 	if game.downed_near(hero)!=null: return "R 올라타서 파운딩   좌클릭 내려치기   우클릭 밟기   F 뜯어 먹기"
 	for r in rivals:
