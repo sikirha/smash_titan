@@ -12,7 +12,6 @@ const GARRISON := 46
 const THINK := 6                # one sixth of the people decide in each tick
 const CLOTH := [Color("#7a5a3a"),Color("#5b6b4a"),Color("#8a4b3a"),Color("#4f5e78"),Color("#a08a5a"),Color("#6d4c5e"),Color("#b0a488"),Color("#53463a")]
 const STARS := [0.,7.,26.,62.,120.,200.]    # alarm that lights each star
-const REFUGE := Vector2(0,-150)
 
 class Person:
 	var i := 0
@@ -69,7 +68,7 @@ func build() -> void:
 		p.h=rng.randf_range(1.56,1.84) if p.job=="folk" else rng.randf_range(1.72,1.9)
 		p.pace=rng.randf_range(.85,1.18)
 		p.brave=rng.randf()
-		p.cloth=CLOTH[rng.randi()%CLOTH.size()] if p.job=="folk" else (Color("#9c2f28") if p.job=="spear" else Color("#3d5a37"))
+		p.cloth=_cloth_for(p)
 		p.skin=rng.randf()
 		p.hair=rng.randf()
 		p.phase=rng.randf()
@@ -96,17 +95,28 @@ func restart() -> void:
 		p.speed=0.
 		p.fell_far=false
 		p.wait=rng.randf_range(0.,6.)
-		var k:=rng.randf()
-		if p.job!="folk":
-			var post:Vector2=[Vector2(0,-104),Vector2(0,-150),Vector2(-60,0),Vector2(60,0),Vector2(0,66)][p.i%5]
-			p.home=post+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(3.,14.)
-		elif k<.34: p.home=stage.world.ring_point(5.,17.)
-		elif k<.86: p.home=stage.world.ring_point(20.,84.)
-		else: p.home=[Vector2(0,262),Vector2(128,70),Vector2(-128,48),Vector2(-118,-70),Vector2(150,-60)][p.i%5]+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(6.,20.)
+		p.home=_home_for(p)
 		p.at=_clear(p.home)
 		p.home=p.at
 		p.goal=p.at
 		p.yaw=rng.randf()*TAU
+
+# Where somebody belongs on a quiet day.
+func _home_for(p) -> Vector2:
+	var k:=rng.randf()
+	if p.job!="folk":
+		var post:Vector2=[Vector2(0,-104),Vector2(0,-150),Vector2(-60,0),Vector2(60,0),Vector2(0,66)][p.i%5]
+		return post+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(3.,14.)
+	if k<.34: return stage.world.ring_point(5.,17.)
+	if k<.86: return stage.world.ring_point(20.,84.)
+	return [Vector2(0,262),Vector2(128,70),Vector2(-128,48),Vector2(-118,-70),Vector2(150,-60)][p.i%5]+Vector2.from_angle(rng.randf()*TAU)*rng.randf_range(6.,20.)
+
+# Something other than strolling keeps this one busy (hauling teams in Egypt).
+func _at_work(_p,_dt:float) -> bool:
+	return false
+
+func _cloth_for(p) -> Color:
+	return CLOTH[rng.randi()%CLOTH.size()] if p.job=="folk" else (Color("#9c2f28") if p.job=="spear" else Color("#3d5a37"))
 
 func _clear(at:Vector2) -> Vector2:
 	for t in stage.world.near(at,.6):
@@ -159,10 +169,10 @@ func _run_from(p,at:Vector2) -> void:
 	p.goal=(p.at+away.rotated(rng.randf_range(-.7,.7))*rng.randf_range(22.,40.)).limit_length(400.)
 
 func _refuge_way(p) -> Vector2:
-	var gate:Vector2=stage.world.GATE
+	var gate:Vector2=stage.world.gate_at
 	if stage.castle_broken(): return p.at+(p.at-stage.hero.at()).normalized().rotated(rng.randf_range(-.4,.4))*60.
 	# Down the road and in, not through the walls.
-	if p.at.y>gate.y+6. and absf(p.at.x)>7.: return Vector2(rng.randf_range(-4.,4.),maxf(gate.y+10.,minf(p.at.y-14.,-60.)))
+	if p.at.y>gate.y+6. and absf(p.at.x-gate.x)>7.: return Vector2(gate.x+rng.randf_range(-4.,4.),maxf(gate.y+10.,minf(p.at.y-14.,gate.y+57.)))
 	return gate+Vector2(rng.randf_range(-3.,3.),6. if p.at.y>gate.y+9. else -12.)
 
 func evacuate() -> void:
@@ -179,7 +189,7 @@ func break_out() -> void:
 	for p in list:
 		if p.mood!="refuge": continue
 		p.mood="flee"
-		p.at=REFUGE+Vector2(rng.randf_range(-24.,24.),rng.randf_range(4.,26.))
+		p.at=stage.world.refuge+Vector2(rng.randf_range(-24.,24.),rng.randf_range(4.,26.))
 		p.y=0.
 		p.goal=p.at+(p.at-stage.hero.at()).normalized().rotated(rng.randf_range(-1.,1.))*70.
 		p.wait=rng.randf_range(0.,1.5)
@@ -270,6 +280,7 @@ func step(dt:float) -> void:
 					p.t=0.
 					_run_from(p,here)
 				continue
+		if _at_work(p,dt): continue
 		p.t+=dt
 		p.act=maxf(0.,p.act-dt)
 		if p.i%THINK==turn: _think(p,here,h,dt*THINK)
@@ -328,8 +339,8 @@ func _think(p,here:Vector2,h:float,dt:float) -> void:
 				p.t=0.
 		"flee":
 			if evacuating:
-				var gate:Vector2=stage.world.GATE
-				if not stage.castle_broken() and p.at.y<gate.y+2. and p.at.y>gate.y-30. and absf(p.at.x)<12.:
+				var gate:Vector2=stage.world.gate_at
+				if not stage.castle_broken() and p.at.y<gate.y+2. and p.at.y>gate.y-30. and absf(p.at.x-gate.x)<12.:
 					p.mood="refuge"
 					return
 				if p.at.distance_to(p.goal)<4. or p.t>9.:

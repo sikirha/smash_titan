@@ -459,7 +459,7 @@ func smash(at:Vector3,r:float,power:float,dir:Vector2,who) -> bool:
 	var weakest:={}
 	for t in near(flat,r+2.6):
 		if t.down or t.fall>=0.: continue
-		if offset(t,flat).length()>r+maxf(t.r,.12*minf(t.h,2.*size)) or at.y-r>t.h: continue
+		if offset(t,flat).length()>r+maxf(t.r,.12*minf(t.h,2.*size)) or at.y-r>t.h or at.y+r<t.get("base",0.): continue
 		hit=true
 		if r>=size*.3: hurt(t,raw*pow(size/t.tough,2.),dir,who)
 		elif weakest.is_empty() or t.tough<weakest.tough: weakest=t

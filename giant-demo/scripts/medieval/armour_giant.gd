@@ -12,6 +12,7 @@ var hunting := false
 var prey_speed := 0.
 var plate := PLATE.duplicate()
 var asleep := true
+var names := NAMES              # what each plate is called
 
 func set_kind(_name:String) -> void:
 	max_hp=165.
@@ -62,7 +63,7 @@ func hurt_by(by,amount:float,dir:Vector2) -> void:
 	super.hurt_by(by,amount,dir)
 
 func _lose(part:String,dir:Vector2) -> void:
-	say(NAMES[part]+"이 떨어졌다!","hit")
+	say(names[part]+"이 떨어졌다!","hit")
 	arena.note("block",self,1.6,chest_point())
 	unbalance(dir*2.2)
 	var stage=arena.world.stage

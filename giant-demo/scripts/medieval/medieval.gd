@@ -80,6 +80,7 @@ var bell_t := 0.
 var told := {}
 var stolen := 0
 var thrown_far := 0
+var last := LAST                # what the final meal makes of the giant
 
 func _init() -> void:
 	era="medieval"
@@ -123,8 +124,11 @@ func start_weight() -> float:
 func landmarks() -> Dictionary:
 	return {"siege":7.4,"castle":19.}
 
+func make_people():
+	return People.new()
+
 func _ready() -> void:
-	people=People.new()
+	people=make_people()
 	people.stage=self
 	super._ready()
 
@@ -229,9 +233,9 @@ func _physics_process(dt:float) -> void:
 	if not playing: return
 	var step:=dt*rate
 	# The last meal: what the guardian was goes into the giant that beat it.
-	if result=="won" and not free_roam and hero.alive() and hero.prime<LAST: take_in((LAST*1.03-hero.prime)*minf(1.,step*.9))
+	if result=="won" and not free_roam and hero.alive() and hero.prime<last: take_in((last*1.03-hero.prime)*minf(1.,step*.9))
 	people.step(step)
-	world.light_the_day(float(mini(chapter,5)))
+	world.light_the_day(float(mini(chapter,chapters.size()-1)))
 	_bells(step)
 
 func _revive() -> void:
@@ -270,7 +274,7 @@ func _bells(dt:float) -> void:
 
 func may_shoot(t:Dictionary) -> bool:
 	if lesson>=0 or scene!="" or not hero.alive(): return false
-	var inside:bool=t.at.distance_to(world.CASTLE)<60.
+	var inside:bool=t.at.distance_to(world.keep_at)<60.
 	if t.kind=="trebuchet": return chapter>=3 and (not inside or chapter>=4 and people.stars>=5)
 	return people.stars>=4 and (not inside or chapter>=4)
 
@@ -288,9 +292,12 @@ func _draw_in(dt:float) -> void:
 		if not p.has_meta("good") or p.gone or p.pulled<=0. and p.held_by==null: continue
 		p.remove_meta("good")
 		stolen+=1
-		if chapter==0 and stolen<3: continue
-		if stolen==3 or stolen%6==0: _cry("도둑이야!",p.position)
-		people.misdeed(hero.at(),1.)
+		_stole(p)
+
+func _stole(p) -> void:
+	if chapter==0 and stolen<3: return
+	if stolen==3 or stolen%6==0: _cry("도둑이야!",p.position)
+	people.misdeed(hero.at(),1.)
 
 func _cry(text:String,at:Vector3) -> void:
 	hero.say(text,"bad")
@@ -344,6 +351,9 @@ func _home_of_size(height:float) -> Vector2:
 		4: return Vector2(0,-60)
 	return Vector2(0,-60.-height)
 
+func root_name(t:Dictionary) -> String:
+	return "나무" if t.has("tree") else ("투석기" if t.kind=="trebuchet" else ("집" if t.has("home") else "통째로"))
+
 func _show_reach() -> void:
 	super._show_reach()
 	if reach_part!="" or not hero.free_to_act() or scene!="" or game.props.is_empty(): return
@@ -351,7 +361,7 @@ func _show_reach() -> void:
 	if what.is_empty() or what.who is Node and what.who.has_method("guards"): return
 	if what.has("root"):
 		var t:Dictionary=what.who
-		reach_part="R  %s 뽑아 들기" % ("나무" if t.has("tree") else ("투석기" if t.kind=="trebuchet" else ("집" if t.has("home") else "통째로")))
+		reach_part="R  %s 뽑아 들기" % root_name(t)
 		reach_mark.show()
 		reach_mark.position=Vector3(t.at.x,minf(t.h,1.2*hero.h),t.at.y)
 		reach_mark.scale=Vector3.ONE*.055*hero.h*(1.+.15*sin(stats.time*9.))

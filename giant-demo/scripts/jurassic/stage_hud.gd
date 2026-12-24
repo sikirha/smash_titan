@@ -62,7 +62,7 @@ func _height(f) -> String:
 
 func _weight(f) -> String:
 	# People are light only next to the size law of giants; their weight says nothing.
-	return "" if f.has_method("person") and f.person() and stage.era=="medieval" else "  ·  "+weight(f.mass)
+	return "" if f.has_method("person") and f.person() and stage.era in ["medieval","egypt"] else "  ·  "+weight(f.mass)
 
 static func tall(h:float) -> String:
 	return "%d cm" % roundi(h*100.) if h<1. else "%.1f m" % h

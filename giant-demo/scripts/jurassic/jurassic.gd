@@ -88,6 +88,7 @@ const WORDS := {
 const ERAS := [
 	{"id":"jurassic","name":"쥬라기 시대","scene":"res://jurassic.tscn"},
 	{"id":"iceage","name":"선사 시대","scene":"res://iceage.tscn"},
+	{"id":"egypt","name":"이집트 시대","scene":"res://egypt.tscn"},
 	{"id":"medieval","name":"중세 시대","scene":"res://medieval.tscn"},
 ]
 
@@ -672,6 +673,10 @@ func _draw_in(dt:float) -> void:
 		gained=0.
 		gain_shown=.7
 
+# What a beaten body falls apart into: [food, growth material].
+func remains(_b) -> Array:
+	return ["meat","protein"]
+
 # Beaten animals break up into meat.
 func _harvest(_dt:float) -> void:
 	for i in range(beasts.size()-1,-1,-1):
@@ -682,10 +687,11 @@ func _harvest(_dt:float) -> void:
 		if not swallowed:
 			var total:float=minf(.5*b.prime,feast*hero.prime)
 			var line:Array=b.lying_line()
+			var leaves:=remains(b)
 			for k in 7:
 				var q:Vector2=line[0].lerp(line[1],(k+.5)/7.)
-				var p=world.spawn_morsel("meat",Vector3(q.x,.12*b.h,q.y),.10*hero.h,total/7.)
-				p.material="protein"
+				var p=world.spawn_morsel(leaves[0],Vector3(q.x,.12*b.h,q.y),.10*hero.h,total/7.)
+				p.material=leaves[1]
 				p.kick(Vector2.from_angle(k*2.4)*.7*hero.h,1.6*hero.h)
 			world.dust(b.position+Vector3.UP*.1*b.h,.5*b.h,Color("#e8d3a8"))
 		if b.get_meta("role")=="boss" and not swallowed: growth.add("special",2.)

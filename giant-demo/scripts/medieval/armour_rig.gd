@@ -9,6 +9,7 @@ const RUST := Color("#6b5d50")
 
 var plates := {}                # part -> meshes on the bones
 var plate_mat:ShaderMaterial
+var skin_tint := Color("#b0a593")
 const PLATE_CODE := """
 shader_type spatial;
 render_mode cull_disabled;
@@ -36,7 +37,7 @@ void fragment() {
 """
 
 func setup(_kind,_glow:=Color("#ff7a3a"),_hair:="Hair_Long",_hair_color:=Color("#4a4640")) -> void:
-	super.setup(Color("#b0a593"),_glow,_hair,_hair_color)
+	super.setup(skin_tint,_glow,_hair,_hair_color)
 	dress()
 
 func dress() -> void:

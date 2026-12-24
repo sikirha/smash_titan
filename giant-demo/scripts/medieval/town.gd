@@ -130,6 +130,13 @@ const DAY := [
 	{"sun":Color("#ffb48a"),"power":1.1,"top":Color("#4b4566"),"low":Color("#e07f52"),"fog":Color("#96604c"),"thick":.0009,"tilt":Vector3(-.50,.70,0)},
 ]
 
+# What a later town answers its own way (scripts/egypt/nile.gd).
+var rim := TOWN_EDGE            # how far the land goes
+var keep_at := CASTLE           # the stronghold and the gate into it
+var gate_at := GATE
+var refuge := Vector2(0,-150)   # where the people hide
+var days := DAY
+
 var town_mat:ShaderMaterial
 var goods := []                 # fruit of a stall or a tree: {thing, kind, at, r, wait}
 var stamp := 0
@@ -192,8 +199,8 @@ func _sky() -> void:
 func light_the_day(to:float,at_once:=false) -> void:
 	if not at_once and absf(to-day)<.002: return
 	day=to if at_once else lerpf(day,to,.012)
-	var a:Dictionary=DAY[clampi(int(day),0,DAY.size()-1)]
-	var b:Dictionary=DAY[clampi(int(day)+1,0,DAY.size()-1)]
+	var a:Dictionary=days[clampi(int(day),0,days.size()-1)]
+	var b:Dictionary=days[clampi(int(day)+1,0,days.size()-1)]
 	var k:=clampf(day-floorf(day),0.,1.)
 	sun.light_color=a.sun.lerp(b.sun,k)
 	sun.light_energy=lerpf(a.power,b.power,k)
@@ -205,6 +212,9 @@ func light_the_day(to:float,at_once:=false) -> void:
 	air.fog_light_color=a.fog.lerp(b.fog,k)
 	air.fog_density=lerpf(a.thick,b.thick,k)
 
+func ground_code() -> String:
+	return GROUND_CODE
+
 func _ground() -> void:
 	var mesh:=PlaneMesh.new()
 	mesh.size=Vector2(3600,3600)
@@ -212,7 +222,7 @@ func _ground() -> void:
 	node.mesh=mesh
 	near_ground=ShaderMaterial.new()
 	near_ground.shader=Shader.new()
-	near_ground.shader.code=GROUND_CODE
+	near_ground.shader.code=ground_code()
 	node.material_override=near_ground
 	add_child(node)
 
@@ -599,8 +609,8 @@ func watch(hero) -> void:
 
 func limit(f) -> void:
 	var flat:=Vector2(f.position.x,f.position.z)
-	if flat.length()>TOWN_EDGE:
-		flat=flat.normalized()*TOWN_EDGE
+	if flat.length()>rim:
+		flat=flat.normalized()*rim
 		f.position.x=flat.x
 		f.position.z=flat.y
 
@@ -612,7 +622,7 @@ func collide(f,_force:float) -> Vector2:
 	var r:float=f.radius()
 	var mine:bool=stage!=null and f==stage.hero
 	for t in near(f.at(),r+.3):
-		if t.down or t.fall>=0.: continue
+		if t.down or t.fall>=0. or t.get("base",0.)>f.lift+.85*f.h: continue
 		var off:=offset(t,f.at())
 		var gap:float=off.length()-t.r-r
 		if gap>=0.: continue
@@ -678,7 +688,7 @@ func fell(t:Dictionary,dir:Vector2,who) -> void:
 	chips(at,.10*size,t.tint,12,t.dir)
 	dust(Vector3(t.at.x,t.h*.2,t.at.y),.42*t.tough,Color("#cdbb95"))
 	arena.note("crumble" if t.tough>.5*hero.h else "crack",house_mark({"h":t.tough,"at":t.at}),clampf(t.tough/hero.h,.3,1.4),at)
-	if t.has("heap"): collapsed+=1
+	if t.has("heap") or t.has("counts"): collapsed+=1
 	if mine:
 		stage.cracked()
 		# A meal is worth what the building is to this body, whoever wrote its size.
@@ -705,6 +715,7 @@ func step(dt:float) -> void:
 			"tree": _topple(f,.35+.42*sqrt(f.tough),false)
 			"tower": _topple(f,.7+.42*sqrt(f.h),true)
 			"cave": _cave_in(f)
+			"drop": _drop_down(f,dt)
 			_:
 				var k:float=clampf(f.fall/.16,0.,1.)
 				_show(f,Transform3D(f.xf.basis*Basis.from_scale(Vector3(1.+.3*k,maxf(.01,1.-k),1.+.3*k)),f.xf.origin))
@@ -717,6 +728,10 @@ func step(dt:float) -> void:
 	_step_boulders(dt)
 	_step_arrows(dt)
 	_step_smoke(dt)
+
+# Masonry that lay on something (scripts/egypt/nile.gd).
+func _drop_down(t:Dictionary,_dt:float) -> void:
+	t.down=true
 
 # Walls give way one after another: a drop, a lean, a cloud.
 func _cave_in(t:Dictionary) -> void:
@@ -793,7 +808,7 @@ func restore() -> void:
 func uproot(t:Dictionary) -> void:
 	t.fall=0.
 	t.down=true
-	if t.has("heap"): collapsed+=1
+	if t.has("heap") or t.has("counts"): collapsed+=1
 	_show(t,Transform3D(Basis().scaled(Vector3.ZERO),t.xf.origin))
 	if t.tough>1.5: _heap(t,true)
 

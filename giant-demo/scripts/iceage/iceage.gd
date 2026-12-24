@@ -63,9 +63,9 @@ const ICE_WORDS := {
 	"grown":"70 cm로 깨어난 몸이 %s가 되었다.",
 	"kills":"쓰러뜨린 상대",
 	"stay":"설원에 남기",
-	"next":"다음 시대: 중세 시대",
-	"next_line":"이집트 시대는 준비 중이에요. 먼저 중세로 갈 수 있어요.",
-	"next_scene":"res://medieval.tscn",
+	"next":"다음 시대: 이집트 시대",
+	"next_line":"긴 잠이 몸을 다시 깎아 낸다. 연 노드는 남는다.",
+	"next_scene":"res://egypt.tscn",
 	"short":{"wolf":"늑대","smilodon":"스밀로돈","rhino":"털코뿔소","elasmotherium":"엘라스모","boss":"맘모스"},
 }
 const STORMS := [1.,.42,.16,.06,.12,.36]     # by chapter
