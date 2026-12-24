@@ -136,6 +136,11 @@ var keep_at := CASTLE           # the stronghold and the gate into it
 var gate_at := GATE
 var refuge := Vector2(0,-150)   # where the people hide
 var days := DAY
+var cell := GRID                # side of a square in the list of what stands where
+var chunk := CHUNK              # side of what is drawn in one go
+var near_far := NEAR            # where the plain model takes over
+var shade := Vector3(24.,46.,430.)  # reach of shadows: in body heights, least, most
+var haste := 1.                 # how much faster than here buildings come down
 
 var town_mat:ShaderMaterial
 var goods := []                 # fruit of a stall or a tree: {thing, kind, at, r, wait}
@@ -333,16 +338,17 @@ func _kit_house(name:String,w:float,l:float,floors:int,roof:String,front:String,
 # yaw: where the front looks. Every thing is listed in all squares it touches.
 func place(kind:String,at:Vector2,yaw:float,info:={},size:=1.) -> Dictionary:
 	var store:Dictionary=stores[kind]
-	var xf:=Transform3D(Basis(Vector3.UP,yaw).scaled(Vector3.ONE*size),Vector3(at.x,0,at.y))
+	# Later towns stretch one model to many sizes (`stretch`) and paint it (`paint`).
+	var xf:=Transform3D(Basis(Vector3.UP,yaw)*Basis.from_scale(info.get("stretch",Vector3.ONE*size)),Vector3(at.x,0,at.y))
 	var thing:={"kind":kind,"at":at,"yaw":yaw,"h":2.*size,"r":0.,"hp":1.5,"max":1.5,"store":store,"i":store.xf.size(),"xf":xf,"fall":-1.,"dir":Vector2.RIGHT,"down":false,"worth":0.,"feed":.15,"material":"wood","special":0.,"tint":Color("#a5865c"),"soft":false,"tough":1.,"style":"squash","stamp":0}
 	thing.merge(info,true)
 	thing.max=thing.hp
 	store.xf.append(xf)
-	store.colors.append(Color(1,1,1).darkened(rng.randf()*.14))
+	store.colors.append(Color(info.get("paint",Color.WHITE)).darkened(rng.randf()*.14))
 	things.append(thing)
 	var reach:float=thing.half.length() if thing.has("half") else thing.r
-	var a:=Vector2i(((at-Vector2(reach,reach))/GRID).floor())
-	var b:=Vector2i(((at+Vector2(reach,reach))/GRID).floor())
+	var a:=Vector2i(((at-Vector2(reach,reach))/cell).floor())
+	var b:=Vector2i(((at+Vector2(reach,reach))/cell).floor())
 	for x in range(a.x,b.x+1):
 		for y in range(a.y,b.y+1):
 			var c:=Vector2i(x,y)
@@ -351,16 +357,20 @@ func place(kind:String,at:Vector2,yaw:float,info:={},size:=1.) -> Dictionary:
 	if thing.get("home",false) or thing.has("pillar") or thing.style=="tower":
 		thing.heap=stores.rubble.xf.size()
 		var wide:Vector2=(thing.half*2.35 if thing.has("half") else Vector2.ONE*thing.r*3.)
-		stores.rubble.xf.append(Transform3D(Basis(Vector3.UP,yaw).scaled_local(Vector3(wide.x,minf(9.,thing.h*.75),wide.y)),xf.origin))
+		stores.rubble.xf.append(Transform3D(Basis(Vector3.UP,yaw).scaled_local(Vector3(wide.x,_mound(thing),wide.y)),xf.origin))
 		stores.rubble.colors.append(Color.WHITE)
 		buildings+=1
 	return thing
 
+# Height of the rubble a building leaves.
+func _mound(thing:Dictionary) -> float:
+	return minf(9.,thing.h*.75)
+
 func near(at:Vector2,reach:float) -> Array:
 	stamp+=1
 	var out:=[]
-	var a:=Vector2i(((at-Vector2(reach,reach))/GRID).floor())
-	var b:=Vector2i(((at+Vector2(reach,reach))/GRID).floor())
+	var a:=Vector2i(((at-Vector2(reach,reach))/cell).floor())
+	var b:=Vector2i(((at+Vector2(reach,reach))/cell).floor())
 	for x in range(a.x,b.x+1):
 		for y in range(a.y,b.y+1):
 			for t in cells.get(Vector2i(x,y),[]):
@@ -560,13 +570,13 @@ func _commit() -> void:
 		store.slots.resize(store.xf.size())
 		for i in store.xf.size():
 			var p:Vector3=store.xf[i].origin
-			var key:=Vector2i(roundi(p.x/CHUNK),roundi(p.z/CHUNK))
+			var key:=Vector2i(roundi(p.x/chunk),roundi(p.z/chunk))
 			if not groups.has(key): groups[key]=[]
 			groups[key].append(i)
 			store.slots[i]=[]
 		for key in groups:
-			var levels:=[[store.mesh,0.,NEAR if store.far!=null else store.end]]
-			if store.far!=null: levels.append([store.far,NEAR,0.])
+			var levels:=[[store.mesh,0.,near_far if store.far!=null else store.end]]
+			if store.far!=null: levels.append([store.far,near_far,0.])
 			for l in levels.size():
 				var mm:=MultiMesh.new()
 				mm.transform_format=MultiMesh.TRANSFORM_3D
@@ -584,7 +594,7 @@ func _commit() -> void:
 				node.visibility_range_end=levels[l][2]
 				if l==1 or store.mat!=null: node.material_override=store.mat if l==0 else town_mat
 				if not store.shadow: node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				if name=="rubble": node.custom_aabb=AABB(Vector3(key.x*CHUNK-CHUNK,-1,key.y*CHUNK-CHUNK),Vector3(CHUNK*2.,14.,CHUNK*2.))
+				if name=="rubble": node.custom_aabb=AABB(Vector3(key.x*chunk-chunk,-1,key.y*chunk-chunk),Vector3(chunk*2.,14.+chunk*.1,chunk*2.))
 				add_child(node)
 
 func _show(thing:Dictionary,xf:Transform3D) -> void:
@@ -603,7 +613,7 @@ func watch(hero) -> void:
 	for m in veils:
 		m.set_shader_parameter("hero",at)
 		m.set_shader_parameter("body",hero.h)
-	sun.directional_shadow_max_distance=clampf(24.*hero.h,46.,430.)
+	sun.directional_shadow_max_distance=clampf(shade.x*hero.h,shade.y,shade.z)
 
 # --- breaking things ----------------------------------------------------------------------------------------
 
@@ -713,7 +723,7 @@ func step(dt:float) -> void:
 		f.fall+=dt
 		match f.style:
 			"tree": _topple(f,.35+.42*sqrt(f.tough),false)
-			"tower": _topple(f,.7+.42*sqrt(f.h),true)
+			"tower": _topple(f,(.7+.42*sqrt(f.h))/haste,true)
 			"cave": _cave_in(f)
 			"drop": _drop_down(f,dt)
 			_:
@@ -735,7 +745,7 @@ func _drop_down(t:Dictionary,_dt:float) -> void:
 
 # Walls give way one after another: a drop, a lean, a cloud.
 func _cave_in(t:Dictionary) -> void:
-	var time:=.55+.17*sqrt(t.h)
+	var time:=(.55+.17*sqrt(t.h))/haste
 	var k:=clampf(t.fall/time,0.,1.)
 	var axis:=Vector3(t.dir.y,0,-t.dir.x)
 	var shake:float=sin(t.fall*60.)*.012*(1.-k)*t.tough

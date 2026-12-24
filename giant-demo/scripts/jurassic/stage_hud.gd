@@ -18,6 +18,8 @@ var card := ""
 var card_sub := ""
 var card_left := 0.
 var flash_white := 0.
+var blackout := 0.              # 1 = the picture has gone dark
+var black_card := ""           # and what stands in the dark
 var card_open := false          # end card showing
 var can_resume := false
 var time := 0.
@@ -55,7 +57,8 @@ static func weight(m:float) -> String:
 	if m<1.: return "%d g" % maxi(1,roundi(m*1000.))
 	if m<100.: return "%.1f kg" % m
 	if m<1000.: return "%d kg" % roundi(m)
-	return "%.1f t" % (m/1000.)
+	if m<1e7: return "%.1f t" % (m/1000.)
+	return "%.1f만 t" % (m/1e7) if m<1e9 else "%d만 t" % roundi(m/1e7)
 
 func _height(f) -> String:
 	return tall(f.h)
@@ -65,7 +68,9 @@ func _weight(f) -> String:
 	return "" if f.has_method("person") and f.person() and stage.era in ["medieval","egypt"] else "  ·  "+weight(f.mass)
 
 static func tall(h:float) -> String:
-	return "%d cm" % roundi(h*100.) if h<1. else "%.1f m" % h
+	if h<1.: return "%d cm" % roundi(h*100.)
+	if h<100.: return "%.1f m" % h
+	return "%d m" % roundi(h) if h<999.5 else "%.2f km" % (h/1000.)
 
 func refresh(dt:float) -> void:
 	time+=dt
@@ -87,6 +92,9 @@ func _draw_hud() -> void:
 		_bars_of_film(view)
 		_speech(view,view.y-22.)
 		if flash_white>0.: canvas.draw_rect(Rect2(Vector2.ZERO,view),Color(1.,.96,.86,clampf(flash_white*1.3,0.,1.)))
+		if blackout>0.:
+			canvas.draw_rect(Rect2(Vector2.ZERO,view),Color(0,0,0,clampf(blackout,0.,1.)))
+			_text(Vector2(0,view.y*.5),black_card,30,Color(CREAM,smoothstep(.7,1.,blackout)),HORIZONTAL_ALIGNMENT_CENTER,view.x)
 		_text(Vector2(view.x-150,34),"Enter 건너뛰기",15,Color(CREAM,.7))
 		return
 	var hint:=hint_text

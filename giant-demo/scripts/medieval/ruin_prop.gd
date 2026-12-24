@@ -11,7 +11,7 @@ var tall := 1.                  # without what it stood on
 func take_from(what:Dictionary,hero,world) -> void:
 	thing=what
 	stage=world.stage
-	tall=what.h-float(what.get("base",0.))
+	tall=float(what.get("long",what.h-float(what.get("base",0.))))
 	tree=what.has("tree")
 	wide=maxf(what.r,what.half.length() if what.has("half") else .8)
 	r=clampf(what.half[what.half.min_axis_index()] if what.has("half") else maxf(what.r,.09*tall),.10*hero.h,.42*hero.h)
@@ -34,7 +34,7 @@ func take_from(what:Dictionary,hero,world) -> void:
 			if paint!=null: mi.set_surface_override_material(i,_solid(paint))
 	var middle:float=tall*(.42 if not tree else .30)
 	# Trees are held by the trunk, sticking out over the shoulder.
-	mi.transform=Transform3D(what.xf.basis,Vector3.DOWN*middle)
+	mi.transform=Transform3D(what.get("hold",what.xf.basis),Vector3.DOWN*middle)
 	add_child(mi)
 
 func _solid(paint:Material) -> Material:

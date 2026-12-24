@@ -54,6 +54,7 @@ var flying := 0
 var shown := true
 var scream_left := 0.
 var ready_ := false
+var span := 410.                # nobody runs further out than this
 
 func build() -> void:
 	rng.seed=1066
@@ -166,7 +167,7 @@ func _run_from(p,at:Vector2) -> void:
 		return
 	var away:Vector2=(p.at-at).normalized()
 	if away.length()<.1: away=Vector2.from_angle(rng.randf()*TAU)
-	p.goal=(p.at+away.rotated(rng.randf_range(-.7,.7))*rng.randf_range(22.,40.)).limit_length(400.)
+	p.goal=(p.at+away.rotated(rng.randf_range(-.7,.7))*rng.randf_range(22.,40.)).limit_length(span)
 
 func _refuge_way(p) -> Vector2:
 	var gate:Vector2=stage.world.gate_at
@@ -294,7 +295,7 @@ func _fly(p,dt:float) -> void:
 	p.y+=p.rise*dt
 	if p.y>0.: return
 	p.y=0.
-	p.at=_clear(p.at.limit_length(420.))
+	p.at=_clear(p.at.limit_length(span))
 	if p.rise<-3.:
 		p.rise*=-.25
 		p.vel*=.5

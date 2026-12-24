@@ -23,6 +23,7 @@ var shake_t := 0.
 var shove := Vector3.ZERO       # a blow pushes the view a little the way it went
 var shove_vel := Vector3.ZERO
 var started := false
+var sight := 1500.              # how far the eye sees; a city wants more
 
 func kick(amount:float) -> void:
 	shake=minf(1.,maxf(shake,amount*.7))
@@ -69,7 +70,7 @@ func follow(dt:float) -> void:
 	if eye.distance_to(look)>.01: look_at(look)
 	position+=shove*h+global_transform.basis*Vector3(sin(shake_t*1.1),sin(shake_t*1.37+1.),0)*amp
 	near=maxf(.002,.05*h)
-	far=1500.
+	far=sight
 
 # Bodies between the eye and the fighter thin out.
 func clear_view(bodies:Array,dt:float) -> void:

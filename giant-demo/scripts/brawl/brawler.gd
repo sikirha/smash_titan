@@ -16,6 +16,7 @@ const TOP := [5.5,3.2]
 const SURGE := 1.5              # seconds to top speed at 10 cm
 const TALL := 33.               # 3.3 m over 10 cm
 const HUGE := 5.
+const TITAN := 52.              # and past this, about in step with the body again
 const PLAIN := .857
 const PLAIN_SURGE := 2.5
 const CHARGE_ON := .44          # energy at 75 % of top speed: the shoulder drops
@@ -231,7 +232,8 @@ func _own_pace(range_:Array) -> float:
 
 # Past HUGE metres a stride grows slower than the body: 47 m/s at 30 m, not 96.
 func _stride_of_giants() -> float:
-	return pow(HUGE/h,.4) if not law.is_empty() and h>HUGE else 1.
+	if law.is_empty() or h<=HUGE: return 1.
+	return pow(HUGE/minf(h,TITAN),.4)*pow(TITAN/maxf(h,TITAN),.15)
 
 # Pace (see pace()) of the first steps, at full speed, and right now.
 func start_pace() -> float:

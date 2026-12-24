@@ -68,9 +68,9 @@ const TOWN_WORDS := {
 	"grown":"사람만 하던 몸이 %s가 되었다.",
 	"kills":"쓰러뜨린 상대",
 	"stay":"폐허에 남기",
-	"next":"",
-	"next_line":"다음 시대: 현대 (준비 중)",
-	"next_scene":"",
+	"next":"다음 시대: 현대",
+	"next_line":"거인은 북쪽 바다까지 걸어가 눕는다. 이번에는 몸이 깎이지 않는다. 얼음이 통째로 가두었으니까.",
+	"next_scene":"res://modern.tscn",
 	"short":{"guards":"경비병","knights":"기사","siege":"투석기","castle":"성탑","boss":"갑옷 거인"},
 }
 
@@ -356,7 +356,7 @@ func root_name(t:Dictionary) -> String:
 
 func _show_reach() -> void:
 	super._show_reach()
-	if reach_part!="" or not hero.free_to_act() or scene!="" or game.props.is_empty(): return
+	if reach_part!="" or not hero.free_to_act() or scene!="": return
 	var what:Dictionary=game.grab_choice(hero)
 	if what.is_empty() or what.who is Node and what.who.has_method("guards"): return
 	if what.has("root"):

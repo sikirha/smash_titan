@@ -90,6 +90,7 @@ const ERAS := [
 	{"id":"iceage","name":"선사 시대","scene":"res://iceage.tscn"},
 	{"id":"egypt","name":"이집트 시대","scene":"res://egypt.tscn"},
 	{"id":"medieval","name":"중세 시대","scene":"res://medieval.tscn"},
+	{"id":"modern","name":"현대 시대","scene":"res://modern.tscn"},
 ]
 
 # --- what makes an era
