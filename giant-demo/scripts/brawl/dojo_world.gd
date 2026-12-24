@@ -542,6 +542,35 @@ func spawn_food(at:Vector3,loose:=false) -> void:
 	arena.add_prop(p)
 	if loose: p.kick(Vector2(rng.randf_range(-5,5),rng.randf_range(-5,5)),7.)
 
+# A piece of a giant in its own colour. `weight` in the fighters' units.
+func spawn_flesh(at:Vector3,weight:float,dir:Vector2,who) -> void:
+	var p:=Prop.new()
+	p.flesh=weight
+	p.mass=weight
+	p.r=.28*pow(weight,1./3.)
+	p.position=at
+	var ball:=SphereMesh.new()
+	ball.radius=p.r
+	ball.height=p.r*1.5
+	ball.radial_segments=9
+	ball.rings=5
+	var tint:Color=who.get_meta("tint",Color("#d98a72"))
+	var skin:=StandardMaterial3D.new()
+	skin.albedo_color=tint
+	skin.roughness=.55
+	skin.emission_enabled=true
+	skin.emission=tint*.35
+	ball.material=skin
+	var mi:=MeshInstance3D.new()
+	mi.mesh=ball
+	p.add_child(mi)
+	add_child(p)
+	arena.add_prop(p)
+	p.kick(dir.rotated(rng.randf_range(-.9,.9))*rng.randf_range(.25,.7)*who.h,rng.randf_range(.5,.9)*who.h)
+	# Never more than a floor full of them.
+	var pieces:Array=arena.props.filter(func(o): return o.flesh>0. and not o.gone)
+	if pieces.size()>36: pieces[0].gone=true
+
 func _rock() -> Mesh:
 	var ball:=SphereMesh.new()
 	ball.radius=1.

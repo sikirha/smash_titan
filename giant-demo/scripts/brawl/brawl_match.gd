@@ -12,8 +12,10 @@ signal worded(who, text:String, tone:String)
 var fighters := []
 var props := []
 var world                       # ground(), limit(), solids, smash()
+var bumped := {}                # runner -> time of its last shoulder charge
 var stomp_marks := []           # telegraphed ground stomps: {at, r, left, total}
 var clock := 0.
+var full := false               # weight is life, and the moves of the first duel; Jurassic has not moved over yet
 var log_hits := false
 var tally := {}
 var last_blow := {}             # details of the blow being announced through `happened`
@@ -30,6 +32,9 @@ func step(dt:float) -> void:
 	clock+=dt
 	for f in fighters: f.tick(dt)
 	for p in props: p.tick(dt)
+	if full: _shed_flesh()
+	for p in props:
+		if p.gone and p.flesh>0.: p.queue_free()
 	props=props.filter(func(p): return not p.gone)
 	_separate()
 	_walls(dt)
@@ -44,6 +49,18 @@ func step(dt:float) -> void:
 		if f.rig!=null: f.rig.sync(f,dt)
 	_touches()
 	for p in props: p.follow()
+
+# Flesh knocked off a body lies about for anyone to take in.
+func _shed_flesh() -> void:
+	if world==null or not world.has_method("spawn_flesh"): return
+	for f in fighters:
+		if f.shed<4. or f.shed<9. and f.freeze>0.: continue
+		var weight:float=.5*minf(f.shed,18.)*(1.-Moves.FLESH_FLOOR)*f.prime/f.max_hp
+		f.shed=0.
+		var from:Vector3=f.blow.get("point",f.chest_point())
+		if from.distance_to(f.chest_point())>.8*f.h: from=f.chest_point()
+		var dir:Vector2=f.blow.get("dir",-f.facing)
+		world.spawn_flesh(from,weight,dir,f)
 
 func ground(at:Vector3) -> float:
 	return world.ground(at) if world!=null else 0.
@@ -101,11 +118,94 @@ func aimed_at(who,dir:Vector2,reach:float):
 			best=f
 	return best
 
-func downed_near(who):
+func downed_near(who,within:=.60):
 	for f in foes(who):
 		if not f.lying() or f.h>who.h*Moves.CLIMB_RATIO: continue
-		if nearest_skin(who,f).gap<.60*who.h: return f
+		if nearest_skin(who,f).gap<within*who.h: return f
 	return null
+
+# What R would take hold of right now, or nothing. The cursor decides between several.
+func grab_choice(who) -> Dictionary:
+	var best:={}
+	var score:=INF
+	var aim:Vector2=who.aim_dir()
+	var cursor:=Vector2(who.intent.aim.x,who.intent.aim.z)
+	for f in foes(who):
+		if f.state in ["held","climb","thrown","ko","fall","leap"] or f.grace>0.: continue
+		var skin:=nearest_skin(who,f)
+		var gap:float=maxf(0.,skin.gap)/who.h
+		var to:Vector2=skin.planar-who.at()
+		var off:float=absf(aim.angle_to(to)) if to.length()>.05*who.h else 0.
+		var found:={}
+		if f.h>who.h*Moves.CLIMB_RATIO:
+			if gap>2.2 or f.lying() or f.state=="rise" or f.rig==null: continue
+			found={"kind":"climb","who":f,"part":climb_pick(who,f)}
+		elif f.state=="down":
+			if gap>1.5 or f.pinned_by!=null or f.h*2.2<who.h: continue
+			found={"kind":"mount","who":f}
+		else:
+			if gap>.62 or off>1.5 and gap>.25 or f.lift>.35*f.h: continue
+			found={"kind":"take","who":f,"dir":to.normalized() if to.length()>.05*who.h else aim}
+		var s:float=gap+.5*off+.25*minf(4.,cursor.distance_to(skin.planar)/who.h)
+		if s<score:
+			score=s
+			best=found
+	for p in props:
+		if p.held_by!=null or p.flesh>0. or p.mass>who.mass*1.3: continue
+		var to:Vector2=Vector2(p.position.x,p.position.z)-who.at()
+		var gap:float=maxf(0.,to.length()-p.r-who.radius())/who.h
+		var off:float=absf(aim.angle_to(to))
+		if gap>.60 or off>1.6 and gap>.2: continue
+		var s:float=gap+.5*off+.25*minf(4.,cursor.distance_to(Vector2(p.position.x,p.position.z))/who.h)+.1
+		if s<score:
+			score=s
+			best={"kind":"take","who":p,"dir":to.normalized() if to.length()>.05*who.h else aim}
+	return best
+
+# The part of a giant under the cursor, no higher than the jump carries.
+func climb_pick(who,big) -> Dictionary:
+	var ray:Vector3=who.intent.ray
+	var from:Vector3=who.intent.ray_from
+	var leg:=1.
+	var s:=.10
+	var near:=INF
+	if ray!=Vector3.ZERO:
+		for side in [-1.,1.]:
+			for k in 33:
+				var at_s:float=lerpf(.04,1.,k/32.)
+				if side<0. and at_s>.47: break
+				var core:Vector3=big.rig._spine_at(side,at_s)
+				var d:float=core.distance_to(from+ray*maxf(0.,(core-from).dot(ray)))-big.rig.climb_radius(at_s)
+				if d<near:
+					near=d
+					leg=side
+					s=at_s
+	if near>.22*big.h:
+		# Not pointed at the body: whatever is closest to the hands.
+		var spot:Dictionary=big.rig.closest_climb(who.position+Vector3.UP*who.h*.5,.10)
+		return {"leg":spot.leg,"s":.10,"phi":spot.phi}
+	var top:float=who.position.y+who.h*(1.+1.6*who.spring())
+	while s>.06 and big.rig._spine_at(leg,s).y>top: s-=.02
+	var phi:=0.
+	var best:=INF
+	for k in 16:
+		var a:=TAU*k/16.-PI
+		var p:Vector3=big.rig.climb_point(leg,s,a).pos
+		var d:float=p.distance_to(who.position+Vector3.UP*(p.y-who.position.y))
+		if d<best:
+			best=d
+			phi=a
+	return {"leg":leg,"s":s,"phi":phi}
+
+# Can `who` hurt `f` right now? 0 green: overpowers it, 1 yellow: even, 2 red: no match.
+func threat_band(who,f) -> int:
+	if f.lying() or f.state in ["hurt","teeter","rise","held","fall"]: return 0
+	var drive_a:float=1.+minf(1.3,who.pace()/maxf(.1,who.swift()*Brawler.RUN))
+	var drive_b:float=1.+minf(1.3,f.pace()/maxf(.1,f.swift()*Brawler.RUN))
+	var ratio:float=pow(who.mass/f.mass,.48)*drive_a/drive_b
+	var to:Vector2=(f.at()-who.at()).normalized()
+	ratio*=1.+.5*maxf(0.,f.facing.dot(to))
+	return 0 if ratio>=1.24 else (2 if ratio<=.68 else 1)
 
 func head_down(a,b) -> bool:
 	if not b.lying() or b.h<a.h*Moves.CLIMB_RATIO: return false
@@ -126,6 +226,7 @@ func strength(a,b,limb:String) -> float:
 
 # Applies a move to a body. Returns "hit", "blocked" or "none".
 func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> String:
+	if b.grace>0.: return "none"
 	if b.state in ["held","win"] and b.holder!=a and b.holder!=null: return "none"
 	if b.state=="rise" and d.get("limb","")!="lower": scale_*=.5
 	var ratio:=strength(a,b,d.limb)
@@ -166,6 +267,12 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 			damage*=.30
 			knock*=.25
 			word_="막힘"
+			if full and d.limb=="lower" and ratio<2. and b.state=="brace" and a.state=="kick":
+				# A blocked kick hurts the shin that threw it.
+				a.enter("hurt")
+				a.stun=.42
+				a.unbalance(-dir*1.5)
+				a.hurt_by(b,2.5,Vector2.ZERO)
 	# Reaching for a shove or a grab leaves the body open.
 	elif b.state in ["push","grab","pluck","cast","windup","kick"] and b.t<.45 and d.limb!="all" or (b.state=="lock"):
 		power*=1.4
@@ -195,7 +302,7 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 	var stop:=clampf(.035+.024*power,.03,.15)
 	a.freeze=maxf(a.freeze,stop)
 	b.freeze=maxf(b.freeze,stop)
-	if b.state in ["move","brace","hurt","push","grab","punch","kick","stomp","slam","cast","hold","eat","windup"] and d.stun>0. and power>.5 and b.harden<=0. and not (b.state=="brace"):
+	if b.state in ["move","brace","hurt","push","grab","punch","kick","stomp","slam","cast","hold","eat","windup","arm","mount","hammer","uplift"] and d.stun>0. and power>.5 and b.harden<=0. and not (b.state=="brace"):
 		if b.state=="hold": b.grip=0.
 		if power>1. or b.state!="hold":
 			if not (b.h>a.h*Moves.CLIMB_RATIO):
@@ -212,6 +319,10 @@ func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> St
 	note("heavy" if power>2.4 else "hit",b,force,point)
 	last_blow={}
 	if floored: b.start_fall(dir.rotated(d.side))
+	elif d==Moves.TABLE.arm and part=="head" and ratio>.62 and b.on_feet() and b.harden<=0. and not b.bracing():
+		# Hooked by the neck at a run: the feet go on, the head does not.
+		b.say("목이 걸렸다!","hit")
+		b.start_fall(dir)
 	b.hurt_by(a,damage,dir)
 	return "hit"
 
@@ -230,6 +341,7 @@ func sweep(who,d:Dictionary) -> void:
 		# Leaping bodies pass over the slide, flying dives over the lying.
 		if (who.move_name=="slide" or d.get("hop",false)) and f.lift>.18*f.h: continue
 		if who.move_name=="dive" and f.lying() : continue
+		if full and who.state=="dive" and f.bracing(): continue
 		if f.climb_on!=null and absf(f.position.y-who.position.y)>.9*who.h: continue
 		who.struck[id]=true
 		var dir:Vector2=(skin.planar-who.at()).normalized()
@@ -237,7 +349,7 @@ func sweep(who,d:Dictionary) -> void:
 		strike(who,f,d,dir)
 		if who.state in ["down","ko"]: return
 	for p in props:
-		if p.held_by==null and not who.struck.has(p.get_instance_id()):
+		if p.held_by==null and p.flesh<=0. and not who.struck.has(p.get_instance_id()):
 			var to:Vector2=Vector2(p.position.x,p.position.z)-who.at()
 			if to.length()<(d.reach+.2)*who.h+p.r and absf(who.facing.angle_to(to))<1.:
 				who.struck[p.get_instance_id()]=true
@@ -279,7 +391,7 @@ func aim_spot(who,d:Dictionary) -> Vector3:
 func _touches() -> void:
 	for who in fighters:
 		var d:Dictionary=who.data()
-		if not d.has("touch") or not (who.state in ["punch","kick","dive","slide"]) or who.rig==null or not who.rig.has_method("limb"):
+		if not d.has("touch") or not (who.state in ["punch","kick","dive","slide","arm"]) or who.rig==null or not who.rig.has_method("limb"):
 			who.trail=null
 			continue
 		if who.freeze>0.: continue
@@ -290,12 +402,13 @@ func _touches() -> void:
 		for f in others(who):
 			var id:int=f.get_instance_id()
 			if who.struck.has(id) or f.team==who.team or f.climb_on!=null or f.state in ["ko","held","thrown"] or not touchable(who,f): continue
-			if who.state=="dive" and f.lying(): continue
+			if who.state=="dive" and (f.lying() or full and f.bracing()): continue
+			if who.state=="arm" and f.lying(): continue
 			var c:=_meet(before,limb,f,d)
 			if c.is_empty(): continue
 			who.struck[id]=true
 			_land(who,f,d,c)
-			if not (who.state in ["punch","kick","dive","slide"]): break
+			if not (who.state in ["punch","kick","dive","slide","arm"]): break
 
 # Path of the tip since the last tick, and the limb behind it, against each body part.
 func _meet(before:Vector3,limb:Array,f,d:Dictionary) -> Dictionary:
@@ -363,7 +476,7 @@ func catch_something(who) -> bool:
 	var best=null
 	var gap_best:=INF
 	for f in others(who):
-		if f.team==who.team or f.state in ["held","climb","thrown","ko","fall"] or f.fresh>0. and f.state=="move": continue
+		if f.team==who.team or f.state in ["held","climb","thrown","ko","fall","leap"] or f.grace>0. or f.fresh>0. and f.state=="move": continue
 		if f.lift>.35*f.h: continue
 		var skin:=nearest_skin(who,f)
 		if f.h>who.h*Moves.CLIMB_RATIO: continue
@@ -375,7 +488,7 @@ func catch_something(who) -> bool:
 			gap_best=skin.gap
 			best=f
 	for p in props:
-		if p.held_by!=null or p.mass>who.mass*1.3: continue
+		if p.held_by!=null or p.flesh>0. or p.mass>who.mass*1.3: continue
 		var to:Vector2=Vector2(p.position.x,p.position.z)-who.at()
 		var gap:float=to.length()-p.r-who.radius()
 		if gap>.42*who.h or absf(who.facing.angle_to(to))>1.1 and to.length()>.25*who.h: continue
@@ -387,6 +500,14 @@ func catch_something(who) -> bool:
 		who.start_lock(best)
 		return true
 	if best is Brawler and best.bracing(): best.say("잡혔다!","hit")
+	who.hold_kind="front"
+	if full and best is Brawler:
+		if best.state in ["hurt","teeter"] and best.h*2.<who.h*3.:
+			who.hold_kind="head"
+			who.say("머리를 잡았다!","good")
+		elif best.facing.dot(who.facing)>.5:
+			who.hold_kind="back"
+			who.say("뒤를 잡았다!","good")
 	who.take(best)
 	note("grip",who)
 	return true
@@ -418,10 +539,10 @@ func climb_hit(who,big,kind:String) -> void:
 	if kind=="bite":
 		var before:float=big.hp
 		big.hurt_by(who,2.6 if zone!="head" else 3.6,Vector2.ZERO)
-		who.hp=minf(who.max_hp,who.hp+5.)
+		who.hp=minf(who.hp_cap(),who.hp+5.)
 		who.stamina=minf(100.,who.stamina+9.)
 		who.grow(.07)
-		big.mass*=.997
+		if not full: big.mass*=.997
 		note("bite",who,1.,at)
 		who.say("뜯어 먹었다! 커졌다","good")
 		if before>0. and big.hp<=0.: who.say("쓰러뜨렸다!","good")
@@ -456,6 +577,80 @@ func headbutt(who,prey) -> void:
 	note("heavy",prey,.7,who.head_point())
 	if prey.state!="held" and who.carry==prey: who.carry=null
 
+# Quick fists into a head held fast.
+func face_hit(who,prey) -> void:
+	var d:Dictionary=Moves.TABLE.face
+	var power:=clampf(strength(who,prey,"upper"),.4,1.8)
+	who.grip-=.035
+	who.freeze=.04
+	prey.freeze=.04
+	prey.take_blow("head",who.facing.rotated(.5 if who.hand==0 else -.5),.55*power,prey.head_point())
+	last_blow={"part":"head","move":d,"dir":who.facing,"force":.5*power,"by":who,"to":prey,"soft":false}
+	note("hit",prey,.5*power,prey.head_point())
+	last_blow={}
+	prey.hurt_by(who,d.damage*power,who.facing)
+	if prey.state!="held" and who.carry==prey: who.carry=null
+
+# Fists coming down on someone lying there.
+func pound(who,prey,scale_:float) -> void:
+	var d:Dictionary=Moves.TABLE.pound
+	var power:=clampf(strength(who,prey,"upper"),.3,1.8)*scale_
+	var at:Vector3=prey.head_point() if who.state=="mount" and scale_>.9 else (who.aim_spot if who.state=="hammer" else prey.chest_point())
+	who.freeze=.045
+	prey.freeze=.045
+	var side:Vector2=who.facing.orthogonal()*(1. if who.hand==0 else -1.)
+	prey.take_blow("head" if who.state=="mount" else "chest",side,.7*power,at)
+	last_blow={"part":"head","move":d,"dir":who.facing,"force":.75*power,"by":who,"to":prey,"soft":false}
+	note("heavy",prey,.75*power,at)
+	last_blow={}
+	prey.down_left+=.10
+	prey.hurt_by(who,d.damage*power,Vector2.ZERO)
+
+# Whatever is in the hands makes a club.
+func club(who,d:Dictionary) -> void:
+	var thing=who.carry
+	var weight:=clampf(sqrt(thing.mass/who.mass/.14),.45,1.5)
+	for f in others(who):
+		var id:int=f.get_instance_id()
+		if who.struck.has(id) or f.team==who.team or f.state in ["held","ko","climb"]: continue
+		var skin:=nearest_skin(who,f)
+		if skin.gap>d.reach*who.h or absf(who.facing.angle_to(skin.planar-who.at()))>1.: continue
+		who.struck[id]=true
+		strike(who,f,d,(skin.planar-who.at()).normalized(),weight,-1.,{})
+	if world!=null and not who.struck.has("wall"):
+		var at:Vector3=who.position+Vector3(who.facing.x,0,who.facing.y)*.6*who.h
+		if world.smash(at,.14*who.h,1.3*weight*pow(who.h/who.ref_height,2.),who.facing,who): who.struck["wall"]=true
+
+# A foot between two locked bodies.
+func kick_off(who,foe,dir:Vector2) -> void:
+	var d:Dictionary=Moves.TABLE.kick
+	var power:=clampf(strength(who,foe,"lower"),.4,1.7)
+	foe.take_blow("belly",dir,power,foe.position+Vector3.UP*.55*foe.h)
+	foe.unbalance(dir*2.6*power)
+	foe.vel=dir*1.9*power*foe.h*foe.tempo
+	who.unbalance(-dir*.8)
+	who.vel=-dir*.5*who.h*who.tempo
+	last_blow={"part":"belly","move":d,"dir":dir,"force":.8*power,"by":who,"to":foe,"soft":false}
+	note("heavy",foe,.8*power,foe.position+Vector3.UP*.55*foe.h)
+	last_blow={}
+	foe.hurt_by(who,d.damage,dir)
+
+# Straightening up below a leaping body throws it into the air.
+func rising(who) -> bool:
+	for f in foes(who):
+		if f.state!="dive" or f.lift<.06*f.h or f.at().distance_to(who.at())>.80*maxf(who.h,f.h): continue
+		if f.h>who.h*Moves.CLIMB_RATIO: continue
+		var power:=clampf(strength(who,f,"all"),.4,1.5)
+		var dir:Vector2=f.vel.normalized() if f.vel.length()>.1 else -f.facing
+		who.freeze=.08
+		f.freeze=.08
+		note("heavy",f,1.1*power,f.position+Vector3.UP*.1*f.h)
+		f.hurt_by(who,8.*power,dir)
+		if f.alive(): f.become_thrown(who,dir*1.5*f.h*f.tempo,3.0*power*f.h*f.tempo,.4)
+		who.say("받아쳤다!","good")
+		return true
+	return false
+
 # Knee into the belly of whoever is held: hurts more than the forehead, but the
 # grip loosens with each one.
 func knee(who,prey) -> void:
@@ -474,7 +669,7 @@ func knee(who,prey) -> void:
 # E with empty hands: food within arm's length, else a bite out of someone lying there.
 func eat_near(who) -> bool:
 	for p in props:
-		if p.held_by!=null or p.food<=0. or p.gone: continue
+		if p.held_by!=null or p.food<=0. or p.gone or p.flesh>0.: continue
 		if Vector2(p.position.x,p.position.z).distance_to(who.at())<.6*who.h+p.r:
 			who.carry=p
 			return eat_carried(who)
@@ -483,7 +678,7 @@ func eat_near(who) -> bool:
 	who.facing=(nearest_skin(who,prey).planar-who.at()).normalized()
 	who.enter("eat")
 	prey.hurt_by(who,5.,Vector2.ZERO)
-	who.hp=minf(who.max_hp,who.hp+4.)
+	who.hp=minf(who.hp_cap(),who.hp+4.)
 	who.grow(.05)
 	who.say("뜯어 먹었다! 커졌다","good")
 	note("bite",who)
@@ -496,14 +691,14 @@ func eat_carried(who) -> bool:
 		if thing.mass<who.mass*Moves.CARRY_RATIO and thing.hp<=thing.max_hp*.4:
 			thing.hurt_by(who,999.,who.facing)
 			who.carry=null
-			who.hp=minf(who.max_hp,who.hp+25.)
+			who.hp=minf(who.hp_cap(),who.hp+25.)
 			who.grow(.10)
 			who.say("꿀꺽!","good")
 			thing.visible=false
 		elif who.hack<=0.:
 			who.hack=.7
 			thing.hurt_by(who,8.,who.facing)
-			who.hp=minf(who.max_hp,who.hp+5.)
+			who.hp=minf(who.hp_cap(),who.hp+5.)
 			who.grow(.03)
 			who.say("물어뜯었다!","good")
 			note("bite",who)
@@ -594,7 +789,7 @@ func stomp_hit(who,prey,d:Dictionary) -> void:
 
 func pin_damage(who,prey,own:float) -> void:
 	if prey.hp<=0.: return
-	prey.hp=maxf(0.,prey.hp-7.*prey.frail*own*clampf(strength(who,prey,"lower"),.1,2.))
+	prey.drain(7.*prey.frail*own*clampf(strength(who,prey,"lower"),.1,2.))
 	if prey.hp<=0.: prey.hurt_by(who,.1,Vector2.ZERO)
 
 func mark_stomp(who,at:Vector3,r:float) -> void:
@@ -668,7 +863,7 @@ func laser(who,own:float) -> void:
 	if hit!=null:
 		var d2:=Vector2(dir.x,dir.z).normalized()
 		var soft:float=.35 if hit.bracing() else 1.
-		hit.hp=maxf(0.,hit.hp-13.*who.glare*own*soft*clampf(strength(who,hit,"all"),.2,1.6))
+		hit.drain(13.*who.glare*own*soft*clampf(strength(who,hit,"all"),.2,1.6))
 		hit.flash=maxf(hit.flash,.5)
 		hit.unbalance(d2*3.3*own*soft*strength(who,hit,"all"))
 		if hit.hp<=0.: hit.hurt_by(who,.1,d2)
@@ -721,6 +916,8 @@ func _separate() -> void:
 							strike(a,b,Moves.TABLE.trample,push,.4)
 				continue
 			if a.lift>.6*b.h or b.lift>.6*a.h: continue
+			if full and (a.state=="dive" and b.bracing() or b.state=="dive" and a.bracing()): continue
+			if a.state in ["leap","mount"] or b.state in ["leap","mount"]: continue
 			var skin_a:Vector2=a.core(b.at())
 			var off:Vector2=b.core(skin_a)-skin_a
 			var need:float=a.radius()+b.radius()
@@ -733,8 +930,19 @@ func _separate() -> void:
 			# Running shoulders exchange momentum.
 			var closing:float=(a.vel-b.vel).dot(dir)
 			if closing>0.:
+				if full:
+					_shoulder(a,b,dir,closing)
+					_shoulder(b,a,-dir,closing)
 				a.vel-=dir*closing*(1.-share)*.9
 				b.vel+=dir*closing*share*.9
+
+# Running into somebody at full speed, shoulder first.
+func _shoulder(who,f,dir:Vector2,closing:float) -> void:
+	if who.state!="move" or f.team==who.team or clock-float(bumped.get(who,-9.))<.9: return
+	var speed:float=who.vel.dot(dir)/(who.h*who.tempo*who.swift())
+	if speed<1.35 or who.facing.dot(dir)<.8 or who.freeze>0.: return
+	bumped[who]=clock
+	strike(who,f,Moves.TABLE.shoulder,dir,clampf(closing/(1.9*who.h*who.tempo*who.swift()),.6,1.3))
 
 func _shift(f,by:Vector2) -> void:
 	f.position.x+=by.x
@@ -743,7 +951,7 @@ func _shift(f,by:Vector2) -> void:
 func _walls(_dt:float) -> void:
 	if world==null: return
 	for f in fighters:
-		if f.state in ["held","climb"]: continue
+		if f.state in ["held","climb","leap","mount"]: continue
 		var before:Vector2=f.at()
 		var fast:float=f.vel.length()/(f.h*f.tempo)
 		var force:float=pow(f.h/f.ref_height,2.)*(.25*fast if f.state!="fall" else 0.)

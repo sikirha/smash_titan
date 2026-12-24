@@ -85,17 +85,78 @@ func knee(n:int) -> void:
 	if n==40: tap("kick")
 
 func spin(n:int) -> void:
-	if n==0: me.intent.press("grab")
-	if n==80: me.intent.release("grab")
+	if n==0: tap("grab")
+	if n==28: me.intent.press("kick")
+	if n==110: me.intent.release("kick")
 
 func dive(n:int) -> void:
 	if n==0: tap("jump")
 
 func slide(n:int) -> void:
 	me.intent.move=Vector2(1,0) if n<40 else Vector2.ZERO
-	if n==30: tap("brace")
-	if n==30: me.intent.press("brace")
-	if n==33: me.intent.release("brace")
+	if n==30: tap("kick")
+
+func arm(n:int) -> void:
+	me.intent.move=Vector2(1,0) if n<100 else Vector2.ZERO
+	if n==40: me.intent.press("punch")
+	if n==110: me.intent.release("punch")
+
+func shoulder(n:int) -> void:
+	me.intent.move=Vector2(1,0) if n<70 else Vector2.ZERO
+
+func mount(n:int) -> void:
+	if n==0: foe.lie_down(Vector2(1,0),9.)
+	if n==12:
+		me.intent.aim=foe.position
+		tap("grab")
+	if n>40 and n%9==0: tap("punch")
+
+func hammer(n:int) -> void:
+	if n==0: foe.lie_down(Vector2(1,0),9.)
+	if n==12: tap("punch")
+
+func face(n:int) -> void:
+	if n==0:
+		foe.enter("hurt")
+		foe.stun=1.
+		tap("grab")
+	if n>24 and n%8==0: tap("punch")
+
+func behind(n:int) -> void:
+	if n==0:
+		foe.facing=Vector2(1,0)
+		foe.look=foe.facing
+		foe.intent.aim=foe.position+Vector3(9,0,0)
+		tap("grab")
+	if n>24: me.intent.aim=me.position+Vector3(3,0,6. if (n/18)%2==0 else -6.)
+
+func club(n:int) -> void:
+	if n==0:
+		dojo.world.spawn_food(me.position+Vector3(.3*me.h,0,0))
+		me.take(dojo.game.props[0])
+	if n==20: tap("punch")
+
+func uplift(n:int) -> void:
+	if n==0: me.intent.press("brace")
+	if n==10:
+		foe.intent.press("jump")
+		foe.intent.release("jump")
+	if foe.state=="dive" and foe.at().distance_to(me.at())<.55*me.h: me.intent.release("brace")
+
+func lock(n:int) -> void:
+	if n==0:
+		tap("grab")
+		foe.intent.press("grab")
+		foe.intent.release("grab")
+	if n==60: tap("kick")
+
+func blows(n:int) -> void:
+	if n in [0,20,40,62]: tap("punch" if n<60 else "kick")
+
+func teeter(n:int) -> void:
+	if n==0:
+		foe.tilt=Vector2(.5,0)
+		foe.tilt_vel=Vector2(.5,0)
 
 func fall_back(n:int) -> void:
 	if n==0:

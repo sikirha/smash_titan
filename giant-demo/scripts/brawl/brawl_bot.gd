@@ -25,7 +25,7 @@ var pull_dir := Vector2.ZERO
 var last_counter := ""
 var wiggle := 0.
 var rest := 0.
-var kicks := false              # knows how to use its feet
+var rising := 0.               # crouched under a leap, about to straighten up
 
 func setup(who,against,what:String,level:float,seed_:=7) -> void:
 	me=who
@@ -59,6 +59,9 @@ func step(dt:float) -> void:
 		"colossus": _colossus(dt)
 		"climber": _climber(dt)
 
+# The button that throws what is held, and the one that starts a tackle.
+func _spin_key() -> String: return "kick" if me.full() else "grab"
+
 func _tap(b:String) -> void:
 	me.intent.press(b)
 	hold[b]=.05
@@ -90,7 +93,12 @@ func _emergency(dt:float) -> bool:
 		"lock":
 			i.move=me.facing
 			if rng.randf()<dt*lerpf(3.,7.,skill): _tap("punch")
+			elif me.full() and me.t>.6 and rng.randf()<dt*.9: _tap("kick")
 			return true
+		"mount":
+			if me.spent and rng.randf()<dt*lerpf(4.,9.,skill): _tap("punch")
+			return true
+		"leap": return true
 		"hold":
 			_carrying(dt)
 			return true
@@ -98,17 +106,21 @@ func _emergency(dt:float) -> bool:
 
 func _carrying(_dt:float) -> void:
 	var i=me.intent
-	if me.light_load() and not ("food" in me.carry) and me.carry.has_method("become_held"):
-		if me.t>.5 and me.spin<=0. and not hold.has("grab"): _hold("grab",rng.randf_range(.5,1.1))
+	var key:=_spin_key()
+	if me.light_load() and not ("food" in me.carry) and me.carry.has_method("take_blow"):
+		if me.t>.5 and me.spin<=0. and not hold.has(key): _hold(key,rng.randf_range(.5,1.1))
 		if me.carry==foe: i.aim=me.position+Vector3(cos(me.t),0,sin(me.t))*me.h*3.
 		return
 	if "food" in me.carry:
 		if me.carry.food>0.: _tap("eat")
-		elif me.t>.25 and me.spin<=0. and not hold.has("grab"): _hold("grab",.45)
+		elif me.t>.25 and me.spin<=0. and not hold.has(key): _hold(key,.45)
 		return
-	if me.spin<=0. and me.t>.35 and not hold.has("grab"):
-		if rng.randf()<.35 and me.grip>.45: _tap("kick" if kicks and rng.randf()<.5 else "punch")
-		elif me.move_name=="": _hold("grab",lerpf(.8,1.7,rng.randf()))
+	if me.full() and me.hold_kind=="head" and me.move_name in ["","face"] and me.grip>.35 and me.t<4.:
+		if rng.randf()<_dt*9.: _tap("punch")
+		return
+	if me.spin<=0. and me.t>.35 and not hold.has(key):
+		if rng.randf()<.35 and me.grip>.45: _tap("kick" if me.full() and rng.randf()<.5 else "punch")
+		elif me.move_name=="": _hold(key,lerpf(.8,1.7,rng.randf()))
 	# Throw toward the nearest house rather than into the open.
 	i.aim=me.position+Vector3(me.facing.y,0,-me.facing.x)*me.h*3.
 
@@ -129,7 +141,8 @@ func _equal(dt:float) -> void:
 		match seen:
 			"dive","slide":
 				if d<2.6 and rng.randf()<.30+.55*skill:
-					guard=.55
+					guard=.55 if not me.full() or rng.randf()<.6 else -1.
+					if guard<0.: rising=.30
 					plan=""
 			"brace":
 				plan="throw" if rng.randf()<.6 else "shove"
@@ -139,15 +152,40 @@ func _equal(dt:float) -> void:
 			"teeter":
 				plan="shove" if rng.randf()<.5 else "slide"
 				plan_left=.9
+	if rising>0.:
+		# Down low, then up under the leap.
+		rising-=dt
+		i.down["brace"]=true
+		hold["brace"]=.02
+		if foe.state!="dive" or foe.at().distance_to(me.at())<.62*me.h: rising=0.
+		return
 	if guard>0.:
 		i.down["brace"]=true
 		hold["brace"]=.05
 		return
+	if me.full() and me.hp<me.max_hp*.75 and foe.state!="down" and d>1.1:
+		# Something to grow back on, lying nearer than the fight.
+		var bit=null
+		var near:float=2.4*me.h
+		for p in me.arena.props:
+			if p.flesh<=0. or p.gone: continue
+			var away:float=Vector2(p.position.x,p.position.z).distance_to(me.at())
+			if away<near:
+				near=away
+				bit=p
+		if bit!=null:
+			i.move=(Vector2(bit.position.x,bit.position.z)-me.at()).normalized()
+			return
+	if me.full() and foe.state=="down" and rest<=0. and d<1.4:
+		if rng.randf()<.55:
+			_tap("grab")
+			rest=1.6
+			return
 	if foe.state=="down":
 		if d>.45: i.move=dir
 		if me.arena.downed_near(me)==foe:
 			if rest<=0.:
-				if kicks and rng.randf()<.3: _tap("kick")
+				if me.full(): _hold("kick" if rng.randf()<.6 else "punch",rng.randf_range(.1,1.2))
 				else: _hold("punch",rng.randf_range(.5,1.4))
 				rest=1.8
 		return
@@ -185,11 +223,15 @@ func _equal(dt:float) -> void:
 			elif me.state=="punch" and me.t>.18 and rng.randf()<dt*(5.+8.*skill): _tap("punch")
 		"slide":
 			i.move=dir
-			if d<1.5 and d>.7 and me.pace()>1.55 and rest<=0.:
-				_tap("brace")
+			if d<1.5 and d>.7 and me.pace()>1.55*me.swift() and rest<=0.:
+				_tap("kick" if me.full() else "brace")
 				plan_left=0.
 				rest=1.2
 			elif d<.6: plan="punch"
+		"arm":
+			i.move=dir
+			if d<2.6 and me.pace()>1.2*me.swift() and me.state=="move": _hold("punch",1.1)
+			if d<.35: plan_left=0.
 		"dive":
 			i.move=dir
 			if d<1.7 and d>.9 and rest<=0.:
@@ -214,8 +256,9 @@ func _pick_equal(d:float) -> void:
 	elif d>1.2 and d<3.5 and (me.cooldown.skill_a<=0. or me.cooldown.skill_b<=0.) and r<.25: plan="skill"
 	elif d>1.6: plan=["close","slide","dive","punch"][rng.randi()%4]
 	else: plan=["punch","punch","shove","throw","throw","back"][rng.randi()%6]
-	if kicks and plan in ["punch","shove"] and rng.randf()<.38: plan="kick"
-	if plan=="slide" or plan=="dive": plan_left=2.2
+	if me.full() and plan in ["punch","shove"] and rng.randf()<.38: plan="kick"
+	if me.full() and d>1.8 and rng.randf()<.28: plan="arm"
+	if plan=="slide" or plan=="arm" or plan=="dive": plan_left=2.2
 	if plan=="close": plan="punch"
 
 func _colossus(dt:float) -> void:
@@ -239,7 +282,7 @@ func _colossus(dt:float) -> void:
 	var to:Vector2=foe.at()-me.at()
 	var d:float=to.length()/me.h
 	var dir:=to.normalized()
-	i.move=dir*(.42 if d>.42 else 0.)
+	i.move=dir*((.42/minf(1.,me.swift())) if d>.42 else 0.)
 	if d<.62 and rest<=0. and me.state=="move" and absf(me.facing.angle_to(dir))<1.3:
 		var r:=rng.randf()
 		if r<.62: _tap("punch")
@@ -272,7 +315,7 @@ func _climber(dt:float) -> void:
 		for m in me.arena.stomp_marks:
 			var off:Vector2=me.at()-Vector2(m.at.x,m.at.z)
 			if off.length()<m.r*1.5: i.move=(off.normalized() if off.length()>.1 else to.normalized().orthogonal())
-		if gap<.95 and me.state=="move" and rng.randf()<dt*8.: _tap("grab")
+		if gap<(1.7 if me.full() else .95) and me.state=="move" and rng.randf()<dt*8.: _tap("grab")
 		return
 	# On the body.
 	if big.state=="shake" and big.t*1./big.tempo>reaction():

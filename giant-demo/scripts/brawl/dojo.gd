@@ -48,6 +48,7 @@ func _ready() -> void:
 	world=World.new()
 	add_child(world)
 	game=Match.new()
+	game.full=true
 	add_child(game)
 	game.world=world
 	world.arena=game
@@ -102,6 +103,7 @@ func spawn(look:String,mass:float,at:Vector2,upper:float,skills:Array,title:Stri
 	var l:Dictionary=LOOKS[look]
 	rig.setup(l.tint,l.glow,l.hair,l.color)
 	f.rig=rig
+	f.set_meta("tint",l.tint)
 	game.add_fighter(f)
 	rig.sync(f,0.)
 	var ring:=Ring.new()
@@ -155,7 +157,6 @@ func start(c:Dictionary) -> void:
 		var bot:=Bot.new()
 		bot.setup(hero,rivals[0],"colossus" if mode=="reverse" else ("climber" if mode=="colossus" else "equal"),c.get("hero_level",.6),int(c.get("seed",3)))
 		bots.append(bot)
-	for b in bots: b.kicks=true
 	for at in [Vector2(-9,4),Vector2(11,-3),Vector2(-14,-10),Vector2(16,11),Vector2(5,20)]: world.spawn_rock(Vector3(at.x,0,at.y),world.rng.randf_range(.9,1.3))
 	for at in [Vector2(-18,3),Vector2(19,-12),Vector2(-6,22),Vector2(22,20)]: world.spawn_food(Vector3(at.x,0,at.y))
 	hud.hero=hero
@@ -209,6 +210,7 @@ func _physics_process(dt:float) -> void:
 	camera.follow(dt)
 	camera.clear_view(game.fighters,dt)
 	for r in rings: r[0].show_for(r[1])
+	for r in rivals: r.rig.set_outline(game.threat_band(hero,r) if r.alive() and hero.alive() else -1)
 	_show_marks()
 	hud.hint_text=hint()
 	hud.refresh(dt)
@@ -258,31 +260,39 @@ func hint() -> String:
 	if result!="": return ""
 	match hero.state:
 		"climb":
-			if hero.climb_on.state=="shake": return "Shift  꽉 붙잡기!"
-			if hero.climb_on.state=="fall": return "스페이스  뛰어내리기!"
+			if hero.climb_on.state=="shake": return "Q  꽉 붙잡기!"
+			if hero.climb_on.state=="fall": return "E  뛰어내리기!"
 			if hero.climb_on.state=="pluck": return "손을 피해 움직이기!"
 			match hero.climb_zone():
-				"ankle","leg": return "좌클릭 발목 때리기   W 오르기   E 뜯어 먹기   스페이스 뛰어내리기"
-				"back": return "W 오르기   E 뜯어 먹고 커지기   A D 옆으로   Shift 붙잡기"
+				"ankle","leg": return "좌클릭 발목 때리기   W 오르기   F 뜯어 먹기   E 뛰어내리기"
+				"back": return "W 오르기   F 뜯어 먹고 커지기   A D 옆으로   Q 붙잡기"
 				"head": return "A D W  머리를 당겨 넘어뜨리기   좌클릭 때리기   S 내려가기"
-		"teeter": return "%s + Shift  버티기!" % _against(hero.tilt)
+		"teeter": return "%s + Q  버티기!" % _against(hero.tilt)
 		"held": return "WASD를 이리저리 흔들어 빠져나오기!"
 		"down": return "WASD를 흔들어 %s" % ("밀쳐내기!" if hero.pinned_by!=null else "빨리 일어나기")
-		"lock": return "앞으로 밀면서 좌클릭 연타!"
+		"lock": return "앞으로 밀면서 좌클릭 연타!   우클릭 발로 밀어내기"
 		"stomp":
-			if hero.pinning!=null: return "좌클릭을 누르고 있으면 계속 밟아 눌러요"
+			if hero.pinning!=null: return "우클릭을 누르고 있으면 계속 밟아 눌러요"
+		"mount": return "좌클릭 연타로 파운딩   E 일어나기"
+		"arm": return "좌클릭을 누른 채 달려서 목에 걸기"
+		"brace":
+			for r in rivals:
+				if r.state=="dive" and r.at().distance_to(hero.at())<1.6*hero.h: return "머리 위로 올 때 Q 떼기!"
 		"hold":
 			if hero.spin>0.: return "우클릭을 떼면 겨눈 쪽으로 던져요"
-			if hero.carry!=null and "food" in hero.carry: return "E 먹기   우클릭 던지기" if hero.carry.food>0. else "우클릭 누르고 있다가 떼면 던지기"
-			return "우클릭 누르고 있기: 빙빙 돌려 던지기   좌클릭 박치기   F 무릎차기"
+			if hero.carry!=null and "food" in hero.carry: return ("F 먹기   " if hero.carry.food>0. else "")+"좌클릭 휘둘러 치기   R 던지기   우클릭 누르면 돌려 던지기   C 내려놓기"
+			if hero.light_load(): return "마우스로 휘두르기   좌클릭 때리기   우클릭 걷어차기   R 던지기   F 물어뜯기"
+			if hero.hold_kind=="back": return "마우스를 좌우로 크게: 넘어뜨리기   우클릭 누르면 돌려 던지기"
+			if hero.hold_kind=="head": return "좌클릭 연타: 얼굴 때리기   우클릭 무릎차기, 누르면 돌려 던지기"
+			return "좌클릭 박치기   우클릭 무릎차기, 누르면 돌려 던지기   R 밀쳐 던지기"
 	if hero.counter>0.: return "지금 치면 반격!"
-	if not hero.climbers.is_empty(): return "Shift 털어내기   우클릭 떼어 내기   스페이스 뒤로 깔아뭉개기"
-	if game.downed_near(hero)!=null: return "좌클릭 밟기, 누르고 있으면 제압   F 걷어차기   E 뜯어 먹고 커지기"
+	if not hero.climbers.is_empty(): return "Q 털어내기   R 떼어 내기   E 뒤로 깔아뭉개기"
+	if game.downed_near(hero)!=null: return "R 올라타서 파운딩   좌클릭 내려치기   우클릭 밟기   F 뜯어 먹기"
 	for r in rivals:
 		if r.alive() and r.h>hero.h*1.7 and r.lying(): return "좌클릭 연타!  머리가 급소" if game.head_down(hero,r) else "쓰러졌다!  머리로 달려가 때리기"
-		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<1.15*hero.h: return "우클릭 매달리기"
+		if r.alive() and r.h>hero.h*1.7 and r.on_feet() and game.nearest_skin(hero,r).gap<2.2*hero.h: return "커서로 부위를 가리키고 R: 뛰어올라 매달리기"
 	for p in game.props:
-		if p.held_by==null and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "E 먹기   우클릭 집기" if p.food>0. else "우클릭 집기"
+		if p.held_by==null and p.flesh<=0. and Vector2(p.position.x,p.position.z).distance_to(hero.at())<.55*hero.h+p.r: return "F 먹기   R 집기" if p.food>0. else "R 집기"
 	return ""
 
 func _against(lean:Vector2) -> String:

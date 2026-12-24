@@ -10,10 +10,10 @@ extends RefCounted
 #   ideal     : gap the step before the blow tries to leave, side: how far it swings
 #               the target off the straight line (positive = to the striker's right)
 const TABLE := {
-	"jab":      {"hit":.15,"until":.24,"end":.36,"reach":.34,"power":1.45,"knock":.45,"damage":3.5,"stun":.26,"limb":"upper","at":.88,"touch":"hand_l","ideal":.07},
-	"cross":    {"hit":.17,"until":.27,"end":.42,"reach":.36,"power":1.85,"knock":.60,"damage":4.5,"stun":.30,"limb":"upper","at":.72,"touch":"hand_r","ideal":.04},
-	"hook":     {"hit":.24,"until":.35,"end":.62,"reach":.36,"power":3.9,"knock":1.20,"damage":8.,"stun":.42,"limb":"upper","at":.90,"touch":"hand_l","ideal":.04,"side":.6},
-	"kick":     {"hit":.21,"until":.32,"end":.56,"reach":.50,"power":2.3,"knock":1.75,"damage":6.,"stun":.36,"limb":"lower","at":.58,"touch":"foot_r","ideal":.16},
+	"jab":      {"hit":.15,"until":.24,"end":.36,"reach":.34,"power":1.45,"knock":.45,"damage":3.5,"stun":.26,"limb":"upper","at":.88,"touch":"hand_l","ideal":.17},
+	"cross":    {"hit":.17,"until":.27,"end":.42,"reach":.36,"power":1.85,"knock":.60,"damage":4.5,"stun":.30,"limb":"upper","at":.72,"touch":"hand_r","ideal":.13},
+	"hook":     {"hit":.24,"until":.35,"end":.62,"reach":.36,"power":3.9,"knock":1.20,"damage":8.,"stun":.42,"limb":"upper","at":.90,"touch":"hand_l","ideal":.11,"side":.6},
+	"kick":     {"hit":.21,"until":.32,"end":.56,"reach":.50,"power":2.3,"knock":1.75,"damage":6.,"stun":.36,"limb":"lower","at":.58,"touch":"foot_r","ideal":.21},
 	"trip":     {"hit":.27,"until":.42,"end":.74,"reach":.46,"power":5.8,"knock":.25,"damage":5.,"stun":.35,"limb":"lower","at":.10,"touch":"foot_r","ideal":.12,"side":1.0,"parts":["leg_l","leg_r"]},
 	"boot":     {"hit":.24,"until":.34,"end":.58,"reach":.46,"power":2.0,"knock":1.9,"damage":8.,"stun":.3,"limb":"lower","at":.10,"touch":"foot_r","ideal":.16},
 	"punt":     {"hit":.24,"until":.36,"end":.60,"reach":.50,"power":3.4,"knock":2.2,"damage":10.,"stun":.4,"limb":"lower","at":.10,"touch":"foot_r","ideal":.14},
@@ -27,6 +27,13 @@ const TABLE := {
 	"body":     {"power":5.2,"knock":1.7,"damage":12.,"stun":.4,"limb":"all","at":.6,"breaks":true},
 	"rock":     {"power":3.6,"knock":1.1,"damage":9.,"stun":.35,"limb":"all","at":.75},
 	"crush":    {"power":5.0,"knock":.9,"damage":13.,"stun":.4,"limb":"all","at":.5,"breaks":true},
+	# --- carried over from the first duel
+	"arm":      {"hit":.10,"until":99.,"end":99.,"reach":.3,"power":3.0,"knock":.9,"damage":8.,"stun":.45,"limb":"all","at":.84,"touch":"arm_r","side":-.35},
+	"shoulder": {"power":2.7,"knock":1.3,"damage":7.,"stun":.4,"limb":"all","at":.70},
+	"pound":    {"hit":.12,"end":.27,"power":1.,"knock":.0,"damage":5.5,"stun":.0,"limb":"upper","at":.9},
+	"hammer":   {"hit":.24,"end":.52,"power":1.,"knock":.0,"damage":7.,"stun":.0,"limb":"upper","at":.1},
+	"face":     {"hit":.10,"until":.14,"end":.23,"reach":.5,"power":1.,"knock":.0,"damage":4.2,"stun":.0,"limb":"upper","at":.9},
+	"club":     {"hit":.24,"until":.36,"end":.60,"reach":.36,"ideal":.26,"power":3.4,"knock":1.2,"damage":9.,"stun":.42,"limb":"upper","at":.80},
 	# --- animals
 	"nip":      {"hit":.17,"until":.27,"end":.50,"reach":.50,"power":1.05,"knock":.40,"damage":4.,"stun":.18,"limb":"upper","at":.45},
 	"bite":     {"hit":.32,"until":.44,"end":.86,"reach":.62,"power":2.1,"knock":.80,"damage":10.,"stun":.34,"limb":"upper","at":.55},
@@ -39,6 +46,7 @@ const TABLE := {
 
 const PUSH_HOLD := .20          # real seconds the left button stays down before a punch turns into a push
 const CHAIN := .30              # time after a punch or kick in which the next one still continues the series
+const FLESH_FLOOR := .35         # share of the starting weight at which a giant drops (BrawlMatch.full)
 const GRAB := {"hit":.09,"until":.32,"end":.58,"reach":.34}
 const CLIMB_REACH := 1.15       # own heights from the big body's skin
 const CLIMB_RATIO := 1.7        # this many times taller: a grab becomes a climb

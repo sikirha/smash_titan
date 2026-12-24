@@ -29,7 +29,9 @@ var pick := {"mode":"equal","level":.5,"upper":.5,"skills":["inhale","laser"]}
 var groups := {}
 var bold:Font
 var shown_hp := {}
-var slam_key := "C"
+var slam_key := "1"
+var skill_keys := ["2","3"]
+var by_weight := true           # weight is life: the bar shows what is left of the body
 
 func _ready() -> void:
 	var f:=FontVariation.new()
@@ -73,7 +75,7 @@ func _draw_hud() -> void:
 	if hero==null or menu.visible: return
 	var view:=canvas.size
 	var w:=minf(360.,view.x*.32)
-	_text(Vector2(26,36),"나  ·  %s" % _height(hero),19,CREAM)
+	_text(Vector2(26,36),"나  ·  %s%s" % [_height(hero),_weight(hero)],19,CREAM)
 	_bar(Rect2(28,46,w,17),hero.hp/hero.max_hp,shown_hp.get(hero.get_instance_id(),hero.hp)/hero.max_hp,Color("#4fbf9f"))
 	if hero.state=="climb" or hero.stamina<99.:
 		_text(Vector2(28,92),"매달리는 힘",14,CREAM if hero.stamina>25. else BAD)
@@ -81,7 +83,7 @@ func _draw_hud() -> void:
 	for i in rivals.size():
 		var r=rivals[i]
 		var y:=36.+i*50.
-		_text(Vector2(view.x-28-w,y),"%s  ·  %s" % [r.title,_height(r)],19,CREAM,HORIZONTAL_ALIGNMENT_RIGHT,w)
+		_text(Vector2(view.x-28-w,y),"%s  ·  %s%s" % [r.title,_height(r),_weight(r)],19,CREAM,HORIZONTAL_ALIGNMENT_RIGHT,w)
 		_bar(Rect2(view.x-28-w,y+10,w,17),r.hp/r.max_hp,shown_hp.get(r.get_instance_id(),r.hp)/r.max_hp,Color("#d4644c"))
 	_skills(view)
 	if hint_text!="":
@@ -107,11 +109,14 @@ func _draw_hud() -> void:
 func _height(f) -> String:
 	return "%.1f m" % f.h
 
+func _weight(f) -> String:
+	return "  ·  질량 %d" % roundi(f.mass) if by_weight and f.full() else ""
+
 func _skills(view:Vector2) -> void:
 	var list:=[[slam_key,"내려찍기",hero.cooldown.slam,Moves.TABLE.slam.cooldown]]
 	for i in hero.skills.size():
 		var s:Dictionary=Moves.SKILLS[hero.skills[i]]
-		list.append([["Q","R"][i],s.name,hero.cooldown[["skill_a","skill_b"][i]],s.cooldown])
+		list.append([skill_keys[i],s.name,hero.cooldown[["skill_a","skill_b"][i]],s.cooldown])
 	for i in list.size():
 		var c:=Vector2(56.+i*92.,view.y-62.)
 		var left:float=clampf(list[i][2]/list[i][3],0.,1.)
@@ -145,9 +150,9 @@ func _build_menu() -> void:
 	_choices(rows,"상대","mode",[["equal","비슷한 거인"],["colossus","5배 큰 거인"],["both","둘 다"],["reverse","내가 5배 큰 쪽"]])
 	_choices(rows,"상대 실력","level",[[.15,"쉬움"],[.5,"보통"],[.9,"어려움"]])
 	_choices(rows,"내 몸","upper",[[.36,"하체형 · 안 넘어짐"],[.5,"균형형"],[.64,"상체형 · 힘이 셈"]])
-	_choices(rows,"Q 스킬","skill0",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
-	_choices(rows,"R 스킬","skill1",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
-	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹 3연타, 길게 밀기  ·  F 발차기, 이어서 F 다리 걸기  ·  우클릭 잡기, 누르고 있으면 돌려 던지기\n스페이스 덮치기  ·  Shift 버티기, 달리는 중엔 다리 태클  ·  E 먹기  ·  C 내려찍기  ·  잡은 채로 좌클릭 박치기, F 무릎차기\n큰 거인 곁에서 우클릭하면 매달려요. W로 오르고, 발목을 때리거나 머리를 당겨 넘어뜨려요.",15,Color("#cfd6c4"))
+	_choices(rows,skill_keys[0]+" 스킬","skill0",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
+	_choices(rows,skill_keys[1]+" 스킬","skill1",[["inhale","들이마시기"],["laser","눈 레이저"],["harden","돌몸"],["roar","포효"]])
+	var keys:=_label("WASD 이동  ·  마우스 겨누기  ·  좌클릭 주먹 3연타, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 한 번 더 다리 걸기, 달리는 중엔 태클\nR 잡기: 상대, 물건, 쓰러진 상대에게는 올라타기, 큰 거인은 커서로 가리킨 부위로 뛰어 매달리기  ·  잡은 채로 좌클릭 때리기, 우클릭 무릎차기, 누르면 돌려 던지기\nE 덮치기  ·  Q 막기, 뛰어드는 상대 밑에서 떼면 받아치기  ·  F 먹기  ·  C 내려놓기  ·  1 내려찍기  ·  2 3 스킬\n질량이 곧 체력이에요. 맞으면 작아지고, 떨어진 살점을 흡수하면 다시 커져요. 작을수록 빠르고 높이 뛰어요.",15,Color("#cfd6c4"))
 	rows.add_child(keys)
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)

@@ -2,12 +2,18 @@ extends RefCounted
 # Keyboard and mouse to BrawlIntent. Letters follow the physical key, so the same
 # fingers work with a Korean layout on.
 
-# Eras that have not moved to the kicking layout yet put "slam" back on F.
-var keys := {KEY_E:"eat",KEY_F:"kick",KEY_C:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
+# The keys of the first duel, with skills on the digits.
+var keys := {KEY_R:"grab",KEY_E:"jump",KEY_Q:"brace",KEY_F:"eat",KEY_C:"drop",KEY_1:"slam",KEY_2:"skill_a",KEY_3:"skill_b"}
+var mouse := {MOUSE_BUTTON_LEFT:"punch",MOUSE_BUTTON_RIGHT:"kick"}
+
+# Layout of eras that have not moved over yet (Jurassic).
+func use_first_layout() -> void:
+	keys={KEY_E:"eat",KEY_F:"slam",KEY_Q:"skill_a",KEY_R:"skill_b",KEY_SPACE:"jump",KEY_SHIFT:"brace"}
+	mouse={MOUSE_BUTTON_LEFT:"punch",MOUSE_BUTTON_RIGHT:"grab"}
 
 func event(e:InputEvent,intent) -> bool:
 	if e is InputEventMouseButton:
-		var b:="punch" if e.button_index==MOUSE_BUTTON_LEFT else ("grab" if e.button_index==MOUSE_BUTTON_RIGHT else "")
+		var b:String=mouse.get(e.button_index,"")
 		if b=="": return false
 		if e.pressed: intent.press(b)
 		else: intent.release(b)
@@ -36,6 +42,8 @@ func steer(intent,camera,s:Vector2) -> void:
 func aim(intent,camera,hero,screen:Vector2) -> void:
 	var from:Vector3=camera.project_ray_origin(screen)
 	var dir:Vector3=camera.project_ray_normal(screen)
+	intent.ray_from=from
+	intent.ray=dir
 	var level:float=hero.position.y+hero.h*.35
 	var far:float=hero.h*14.
 	if dir.y<-.01 and (level-from.y)/dir.y<far: intent.aim=from+dir*((level-from.y)/dir.y)

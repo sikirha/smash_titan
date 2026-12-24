@@ -9,14 +9,14 @@ const Intent := preload("res://scripts/brawl/brawl_intent.gd")
 
 const RUN := 1.6                # body heights per second
 const SPRINT := 2.15
-const SLIDE_FROM := 1.5         # Shift at this pace is a leg tackle, below it a brace
+const SLIDE_FROM := 1.5         # at this pace the foot button is a leg tackle, below it a brace
 const TEETER := .5              # lean at which the fight for balance starts
 const FALL := 1.0
 const GRAVITY := 7.2
 const BUFFER := .20             # a press this early still counts
 const FREE := ["move","brace"]
 const OFF_FEET := ["fall","down","rise","held","thrown","climb","ko"]
-const NO_TEETER := ["fall","down","rise","held","thrown","climb","ko","dive","slide"]
+const NO_TEETER := ["leap","mount","fall","down","rise","held","thrown","climb","ko","dive","slide"]
 
 var arena                       # BrawlMatch
 var rig                         # drawn body, supplies joint positions
@@ -41,6 +41,11 @@ var brow := 1.                  # headbutt, slam, inhale and laser upgrades
 var quake := 1.
 var breath := 1.
 var glare := 1.
+var prime := 100.               # weight at full health; `mass` follows the health down from it
+var shed := 0.                  # health lost since the last piece of flesh came off
+var grace := 0.                 # untouchable for a moment after a burst of damage
+var recent := []                # [time, amount] of the last blows
+var age := 0.
 var hide := 1.                  # share of damage that gets through the skin
 var frail := 1.                 # how much more a stomp hurts this body
 
@@ -99,6 +104,18 @@ var spin := 0.                  # spin time so far
 var spin_angle := 0.
 var spin_release := false
 var release_left := 0.
+var hold_kind := "front"        # how the caught body is held: front, back or head
+var pull_side := 0.             # hauling a body held from behind from side to side
+var pull_sum := 0.
+var swing_rate := 0.
+var press_time := -1.           # how long the foot button is down while holding
+var arm_wait := -1.             # left button down on the run: a punch or the outstretched arm
+var leap_big = null             # jumping at a giant: who, and which part
+var leap_part := {}
+var leap_from := Vector3.ZERO
+var leap_time := .4
+var hand := 0                   # which fist comes down next
+var off_left := 0.
 var grab_held := false          # right button never let go since the catch
 var wiggle_dir := Vector2.ZERO
 var pinning = null
@@ -128,6 +145,7 @@ var beam_on := false
 func setup(new_mass:float,world_ref:float) -> void:
 	ref_height=world_ref
 	mass=new_mass
+	prime=new_mass
 	h=height_for(mass)
 	_retime()
 
@@ -144,7 +162,56 @@ func set_reference(height:float) -> void:
 	_retime()
 
 func grow(share:float) -> void:
-	mass*=1.+share*growth_rate
+	if full(): gain(share*growth_rate*mass*.5)
+	else: mass*=1.+share*growth_rate
+
+# --- weight is life (BrawlMatch.full) ---------------------------------------------
+
+func full() -> bool:
+	return arena!=null and arena.full
+
+# Health points and weight are the same thing seen twice: at zero health
+# FLESH_FLOOR of the starting weight is left, above full health the body outgrows it.
+func weigh() -> void:
+	mass=prime*(Moves.FLESH_FLOOR+(1.-Moves.FLESH_FLOOR)*hp/max_hp)
+
+func hp_cap() -> float:
+	return max_hp*(2.6 if full() else 1.)
+
+# Takes in flesh. One piece never makes more than a small part of the eater.
+func gain(weight:float) -> void:
+	if not alive(): return
+	hp=minf(hp_cap(),hp+minf(weight,.08*mass)/(prime*(1.-Moves.FLESH_FLOOR))*max_hp)
+
+# Damage without a blow: burning, being trodden on.
+func drain(amount:float) -> void:
+	if grace>0.: return
+	shed+=minf(amount,hp)
+	hp=maxf(0.,hp-amount)
+
+# Lighter bodies run faster and jump higher, heavy ones slower and lower.
+func swift() -> float:
+	return clampf(pow(ref_height/h,1.1),.38,1.7) if full() else 1.
+
+func spring() -> float:
+	return clampf(pow(ref_height/h,.8),.6,1.7) if full() else 1.
+
+# How far a leaning body really tips; the rest is taken up by hips and steps.
+func lean_angle(m:float) -> float:
+	return m*(.36+.27*minf(m,1.))
+
+func _escape_burst(amount:float) -> void:
+	recent.append([age,amount])
+	recent=recent.filter(func(r): return age-r[0]<3.)
+	var sum:=0.
+	for r in recent: sum+=r[1]
+	if sum<.42*max_hp or hp<=0.: return
+	recent.clear()
+	grace=1.2
+	if holder!=null and holder.carry==self: holder._drop()
+	if pinned_by!=null: pinned_by._unpin()
+	down_left=minf(down_left,.1)
+	say("탈출! 잠깐 무적","good")
 
 # --- small helpers -------------------------------------------------------------
 
@@ -213,7 +280,7 @@ func say(word:String,tone:="plain") -> void:
 	if arena!=null: arena.word(self,word,tone)
 
 func enter(next:String,name:="") -> void:
-	if state=="stomp" and next!="stomp": _unpin()
+	if state in ["stomp","mount"] and next!=state: _unpin()
 	state=next
 	move_name=name
 	t=0.
@@ -244,6 +311,8 @@ func tick(dt:float) -> void:
 	for b in buffer: buffer[b]=maxf(0.,buffer[b]-dt)
 	for c in cooldown: cooldown[c]=maxf(0.,cooldown[c]-dt)
 	counter=maxf(0.,counter-dt)
+	grace=maxf(0.,grace-dt)
+	age+=dt
 	dizzy=maxf(0.,dizzy-dt)
 	harden=maxf(0.,harden-dt)
 	fresh=maxf(0.,fresh-dt)
@@ -254,6 +323,7 @@ func tick(dt:float) -> void:
 	prone=move_toward(prone,1. if state=="dive" else 0.,dt*tempo*(7. if state=="dive" else 3.4))
 	sway=sway.move_toward(Vector2.ZERO,.25*dt)
 	if state!="climb": stamina=minf(100.,stamina+16.*dt)
+	if full(): weigh()
 	var goal:=height_for(mass)
 	if absf(goal-h)>.0005*h:
 		h=lerpf(h,goal,1.-exp(-4.*dt))
@@ -287,6 +357,11 @@ func tick(dt:float) -> void:
 		"shake": _shake(dt,own)
 		"pluck": _pluck(dt,own)
 		"eat": _eat(dt,own)
+		"arm": _arm_run(dt,own)
+		"leap": _leap(dt,own)
+		"mount": _mount(dt,own)
+		"hammer": _hammer(dt,own)
+		"uplift": _uplift(dt,own)
 		"ko": vel=vel.move_toward(Vector2.ZERO,2.*h*own)
 		"win": vel=vel.move_toward(Vector2.ZERO,6.*h*own)
 		_: _own_state(dt,own)
@@ -297,7 +372,7 @@ func _own_state(_dt:float,_own:float) -> void:
 	pass
 
 func _integrate(dt:float,own:float) -> void:
-	if state in ["held","climb"]: return
+	if state in ["held","climb","leap","mount"]: return
 	if lift>0. or lift_vel>0.:
 		lift_vel-=GRAVITY*h*tempo*own
 		lift+=lift_vel*dt
@@ -329,7 +404,7 @@ func aim_dir() -> Vector2:
 # --- balance ---------------------------------------------------------------------
 
 func _balance(own:float) -> void:
-	if state in ["fall","down","ko","held","thrown","climb"]:
+	if state in ["fall","down","ko","held","thrown","climb","leap","mount"]:
 		tilt=tilt.move_toward(Vector2.ZERO,2.5*own) if state in ["held","climb"] else tilt
 		tilt_vel=Vector2.ZERO
 		return
@@ -341,7 +416,7 @@ func _balance(own:float) -> void:
 	if state=="teeter":
 		var out:=tilt/maxf(m,.001)
 		tilt_vel+=out*(6.2*(m-.40))*own
-		# Lean the other way; Shift digs the feet in.
+		# Lean the other way; bracing digs the feet in.
 		var fight:=maxf(0.,-intent.move.dot(out))*(8.6 if intent.held("brace") else 5.4)
 		if intent.held("brace"): fight=maxf(fight,1.5)
 		fight*=1.-.55*leg_wear
@@ -364,7 +439,7 @@ func _balance(own:float) -> void:
 
 # A push on the balance: `kick` is planar, already weighted by mass.
 func unbalance(kick:Vector2) -> void:
-	if state in ["fall","down","ko","held","thrown","climb"]: return
+	if state in ["fall","down","ko","held","thrown","climb","leap"] or grace>0.: return
 	if harden>0.: kick*=.22
 	if fresh>0.: kick*=.35
 	tilt_vel+=kick*(1.+1.1*leg_wear)
@@ -406,7 +481,7 @@ func lying_amount() -> float:
 	match state:
 		"fall":
 			var k:=clampf(t/fall_time(),0.,1.)
-			return lerpf(fall_from*.40,1.,k*k)
+			return lerpf(lean_angle(fall_from)/(PI*.5),1.,k*k)
 		"down": return 1.
 		"ko": return 1.
 		"rise": return 1.-smoothstep(0.,1.,t/rise_time())
@@ -461,10 +536,22 @@ func _wiggle() -> bool:
 func _move(dt:float,own:float) -> void:
 	run_time=run_time+own if intent.move.length()>.6 else 0.
 	var speed:=lerpf(RUN,SPRINT,smoothstep(.5,1.2,run_time))
+	speed*=swift()
 	if harden>0.: speed*=.6
 	if not climbers.is_empty(): speed*=.8
 	steer(speed,own)
 	_face(own)
+	if arm_wait>=0.:
+		# Down on the run: let go at once for a punch, keep holding to stretch the arm out.
+		arm_wait+=dt
+		if not intent.held("punch"):
+			arm_wait=-1.
+			start_punch()
+		elif arm_wait>.15:
+			arm_wait=-1.
+			if pace()>1.*swift(): start_arm()
+			else: start_punch()
+		return
 	if _act(): return
 	if intent.held("brace") and climbers.is_empty(): enter("brace")
 
@@ -482,14 +569,18 @@ func _brace(_dt:float,own:float) -> void:
 	turn_to(aim_dir(),9.,own)
 	look=facing
 	if _act(): return
-	if not intent.held("brace"): enter("move")
+	if not intent.held("brace"):
+		if full() and arena.rising(self): enter("uplift")
+		else: enter("move")
 
 func _hurt(_dt:float,own:float) -> void:
-	vel=vel.move_toward(Vector2.ZERO,3.4*h*tempo*own)
+	# Pushed off balance the feet follow the lean instead of standing nailed down.
+	vel=vel.move_toward(tilt*1.5*h*tempo,3.4*h*tempo*own)
 	if t>=stun: enter("move")
 
 func _act() -> bool:
 	if not grounded(): return false
+	if full(): return _act_full()
 	if state=="move" and intent.held("brace") and buffer.get("brace",0.)>0.:
 		if not climbers.is_empty():
 			press("brace")
@@ -497,10 +588,7 @@ func _act() -> bool:
 			return true
 		if pace()>=SLIDE_FROM:
 			press("brace")
-			facing=vel.normalized()
-			enter("slide","slide")
-			vel=facing*2.75*h*tempo
-			arena.note("whoosh",self)
+			start_slide()
 			return true
 	if press("kick"):
 		start_kick()
@@ -520,6 +608,9 @@ func _act() -> bool:
 		if not climbers.is_empty(): flop()
 		else: start_dive()
 		return true
+	return _act_skill()
+
+func _act_skill() -> bool:
 	if press("slam"):
 		if cooldown.slam<=0.:
 			cooldown.slam=Moves.TABLE.slam.cooldown
@@ -532,6 +623,193 @@ func _act() -> bool:
 			enter("cast",skills[i])
 			return true
 	return false
+
+func start_slide() -> void:
+	facing=vel.normalized()
+	enter("slide","slide")
+	vel=facing*2.75*h*tempo*clampf(swift(),.6,1.35)
+	arena.note("whoosh",self)
+
+# The keys of the first duel: the right button is the foot (kick, tackle on the run,
+# stomp on the fallen), R takes hold of whatever is in reach.
+func _act_full() -> bool:
+	if state=="move" and intent.held("brace") and buffer.get("brace",0.)>0. and not climbers.is_empty():
+		press("brace")
+		enter("shake")
+		return true
+	if press("kick"):
+		var prey=arena.downed_near(self)
+		if prey!=null: start_stomp(prey)
+		elif pace()>=slide_from() and state=="move" and arena.small_target(self)==null: start_slide()
+		else: start_kick()
+		return true
+	if press("punch"):
+		var prey=arena.downed_near(self,.95)
+		if prey!=null: start_hammer(prey)
+		elif arena.small_target(self)!=null: start_trample(arena.small_target(self))
+		elif state=="move" and intent.held("punch") and intent.move.length()>.6 and pace()>1.25*swift(): arm_wait=0.
+		else: start_punch()
+		return true
+	if press("grab"):
+		if not climbers.is_empty():
+			start_pluck()
+			return true
+		return start_reach()
+	if press("eat") and arena.eat_near(self): return true
+	if press("jump"):
+		if not climbers.is_empty(): flop()
+		else: start_dive()
+		return true
+	return _act_skill()
+
+func slide_from() -> float:
+	return SLIDE_FROM*(swift() if full() else 1.)
+
+# R: only when something is there to take. Giants are jumped at where the cursor
+# points, the fallen are sat on, everyone and everything else goes into the hands.
+func start_reach() -> bool:
+	var what:Dictionary=arena.grab_choice(self)
+	if what.is_empty(): return false
+	match what.kind:
+		"climb":
+			leap_big=what.who
+			leap_part=what.part
+			leap_from=position
+			var goal:Vector3=leap_big.rig.climb_point(leap_part.leg,leap_part.s,leap_part.phi).pos
+			leap_time=clampf(.22+.13*goal.distance_to(position)/h,.28,.75)
+			var to:=Vector2(goal.x,goal.z)-at()
+			if to.length()>.05*h: facing=to.normalized()
+			look=facing
+			enter("leap","leap")
+			arena.note("whoosh",self)
+		"mount":
+			enter("mount","pound")
+			pinning=what.who
+			leap_from=position
+			leap_time=clampf(.20+.14*mount_spot(pinning).distance_to(at())/h,.22,.5)
+			off_left=0.
+			arena.note("whoosh",self)
+		_:
+			facing=what.dir
+			look=facing
+			enter("grab","grab")
+			arena.note("swing",self)
+	return true
+
+func _leap(_dt:float,own:float) -> void:
+	var big=leap_big
+	if big==null or not is_instance_valid(big) or big.lying() or big.state in ["fall","ko"]:
+		_fall_short()
+		return
+	var k:=clampf(t/leap_time,0.,1.)
+	var goal:Vector3=big.rig.climb_point(leap_part.leg,leap_part.s,leap_part.phi).pos
+	position=leap_from.lerp(goal,k)+Vector3.UP*sin(PI*k)*.22*h
+	vel=Vector2(goal.x-leap_from.x,goal.z-leap_from.z)/maxf(leap_time,.1)*tempo
+	lift=maxf(0.,position.y-arena.ground(position))
+	if k>=1.: attach(big,leap_part.leg,leap_part.s,leap_part.phi)
+
+func _fall_short() -> void:
+	leap_big=null
+	enter("dive","dive")
+	lift=maxf(.01*h,position.y-arena.ground(position))
+	lift_vel=0.
+
+# --- on top of a fallen body ---------------------------------------------------------
+
+func mount_spot(prey) -> Vector2:
+	return prey.at()+prey.fall_dir*.60*prey.h
+
+func _mount(dt:float,_own:float) -> void:
+	var prey=pinning
+	if prey==null or not is_instance_valid(prey) or prey.state!="down" or spent and prey.pinned_by!=self:
+		vel=Vector2.ZERO
+		enter("move")
+		return
+	var spot:=mount_spot(prey)
+	var k:=clampf(t/leap_time,0.,1.) if not spent else 1.
+	var flat:=Vector2(leap_from.x,leap_from.z).lerp(spot,k)
+	position=Vector3(flat.x,0.,flat.y)
+	position.y=arena.ground(position)+sin(PI*k)*.38*h
+	facing=facing.slerp(prey.fall_dir,1.-exp(-14.*dt)).normalized() if facing.dot(prey.fall_dir)>-.95 else facing.rotated(.2)
+	look=facing
+	lift=0.
+	vel=Vector2.ZERO
+	if not spent:
+		if k<1.: return
+		spent=true
+		prey.pinned_by=self
+		prey.pin_escape=0.
+		t=1.
+		arena.pound(self,prey,.6)
+		say("올라탔다!","good")
+		return
+	# Fists come down one after the other for as long as the button is worked.
+	var d:=data()
+	if t<d.end:
+		if t>=d.hit and not struck.has("pound"):
+			struck["pound"]=true
+			arena.pound(self,prey,1.)
+	elif press("punch"):
+		t=0.
+		hand=1-hand
+		struck.clear()
+		arena.note("swing",self)
+	off_left=off_left+dt if intent.move.length()>.6 else 0.
+	if press("jump") or press("kick") or press("grab") or off_left>.5:
+		vel=(intent.move if intent.move.length()>.3 else -facing).normalized()*1.2*h*tempo
+		buffer.erase("punch")
+		clicks=0
+		enter("move")
+
+func start_hammer(prey) -> void:
+	var spot:Vector2=arena.nearest_skin(self,prey).planar
+	if spot.distance_to(at())>.05*h: facing=(spot-at()).normalized()
+	look=facing
+	enter("hammer","hammer")
+	aim_spot=Vector3(spot.x,prey.position.y+.10*prey.h,spot.y)
+	leap_big=prey
+	arena.note("swing",self,1.4)
+
+func _hammer(_dt:float,own:float) -> void:
+	var d:=data()
+	var prey=leap_big
+	var gap:Vector2=Vector2(aim_spot.x,aim_spot.z)-at()
+	vel=vel.move_toward(facing*(clampf((gap.length()/h-.34)/maxf(d.hit-t,.05),0.,3.6) if t<d.hit else 0.)*h*tempo,30.*h*tempo*own)
+	if t>=d.hit and not spent:
+		spent=true
+		if prey!=null and is_instance_valid(prey) and prey.lying() and gap.length()<.62*h: arena.pound(self,prey,1.2)
+	if t>=d.end: enter("move")
+
+# Straightening up under someone in the air.
+func _uplift(_dt:float,own:float) -> void:
+	vel=vel.move_toward(Vector2.ZERO,8.*h*tempo*own)
+	if t>=.42: enter("move")
+
+# --- running with the arm stretched out ------------------------------------------------
+
+func start_arm() -> void:
+	enter("arm","arm")
+	arena.note("whoosh",self)
+
+func _arm_run(_dt:float,own:float) -> void:
+	var want:=intent.move.normalized() if intent.move.length()>.3 else Vector2.ZERO
+	# Runs past on the side of the arm, so that the arm and not the chest gets there.
+	var mark=arena.aimed_at(self,want,2.6) if want!=Vector2.ZERO else null
+	if mark!=null and mark.h<h*Moves.CLIMB_RATIO and struck.is_empty():
+		var to:Vector2=mark.at()-at()
+		var ahead:float=to.dot(want)
+		var right:=Vector2(-want.y,want.x)
+		if ahead>.1*h and absf(to.dot(right))<.6*h:
+			want=(want*ahead+right*(to.dot(right)-.27*h)).normalized()
+	vel=vel.move_toward((want if want!=Vector2.ZERO else facing)*SPRINT*1.04*swift()*h*tempo,7.*h*tempo*own)
+	if vel.length()>.1*h*tempo: turn_to(vel.normalized(),9.,own)
+	look=facing
+	run_time+=own
+	if want==Vector2.ZERO or not intent.held("punch") or t>.25 and pace()<.8*swift():
+		enter("move")
+		return
+	if press("jump"): start_dive()
+	elif press("kick"): start_slide()
 
 # Turn onto the enemy closest to the aim so a swing goes where it was meant to.
 func _lock_on(reach:float) -> void:
@@ -583,11 +861,14 @@ func _approach(d:Dictionary,own:float) -> void:
 	var pace_:=0.
 	if foe!=null and (t<d.hit or t<d.until and struck.is_empty()):
 		var skin:Dictionary=arena.nearest_skin(self,foe)
-		var far:float=skin.gap/h-float(d.get("ideal",.12))
+		# Still short once the limb is out: keep walking into it.
+		var far:float=skin.gap/h-float(d.get("ideal",.12))+.07*clampf((t-d.hit)/.05,0.,1.)
 		if far>0.: pace_=minf(far/maxf(d.hit-t,.05),3.2)
+		# Too close for a straight limb: a small step back first.
+		elif far<-.04: pace_=maxf(far/maxf(d.hit-t,.08),-1.1)
 		turn_to((skin.planar-at()).normalized(),9.,own)
 		look=facing
-	vel=vel.move_toward(facing*pace_*h*tempo,(26. if pace_>0. else 12.)*h*tempo*own)
+	vel=vel.move_toward(facing*pace_*h*tempo,(26. if pace_!=0. else 12.)*h*tempo*own)
 	if struck.is_empty() and t<=d.until: aim_spot=arena.aim_spot(self,d)
 
 # A blocked or landed punch may flow into another move, a missed one may not.
@@ -598,7 +879,7 @@ func _cancel() -> bool:
 		return _act()
 	return false
 
-# F: a front kick that shoves away, then a low spin at the legs. Fallen bodies get
+# A front kick that shoves away, then a low spin at the legs. Fallen bodies get
 # a boot, tiny ones are punted across the field.
 func start_kick() -> void:
 	var next:="trip" if state=="kick" and move_name=="kick" or kick_left>0. else "kick"
@@ -646,8 +927,8 @@ func start_dive() -> void:
 	facing=dir
 	look=dir
 	enter("dive","dive")
-	vel=dir*2.7*h*tempo
-	lift_vel=1.95*h*tempo
+	vel=dir*2.7*h*tempo*clampf(swift(),.75,1.3)
+	lift_vel=1.95*h*tempo*spring()
 	arena.note("whoosh",self)
 
 func _dive(_dt:float,_own:float) -> void:
@@ -713,7 +994,7 @@ func _stomp(_dt:float,own:float) -> void:
 			if prey.pinned_by==null and prey.alive():
 				prey.pinned_by=self
 				prey.pin_escape=0.
-	if spent and prey.pinned_by==self and intent.held("punch"):
+	if spent and prey.pinned_by==self and (intent.held("kick") if full() else intent.held("punch")):
 		arena.pin_damage(self,prey,own)
 		return
 	if t>=d.end:
@@ -781,6 +1062,11 @@ func take(thing) -> void:
 	hack=0.
 	spin_release=false
 	grab_held=intent.held("grab")
+	press_time=-1.
+	pull_side=0.
+	pull_sum=0.
+	swing_rate=0.
+	if not thing.has_method("take_blow"): hold_kind="front"
 	if thing.has_method("become_held"): thing.become_held(self)
 
 func become_held(by) -> void:
@@ -804,10 +1090,13 @@ func _hold(dt:float,own:float) -> void:
 		carry=null
 		enter("move")
 		return
-	var body:bool=carry.has_method("become_held")
+	var body:bool=carry.has_method("take_blow")
 	hack=maxf(0.,hack-own)
 	if spin>0. or spin_release:
 		_spinning(dt,own)
+		return
+	if full():
+		_hold_full(dt,own,body)
 		return
 	steer(1.25 if light_load() else .7,own)
 	turn_to(aim_dir(),7. if light_load() else 4.,own)
@@ -859,6 +1148,108 @@ func _hold(dt:float,own:float) -> void:
 		if t>=Moves.SPIN_DELAY: _start_spin()
 	elif press("grab"): _start_spin()
 
+# Everything a full pair of hands can do with the keys of the first duel.
+func _hold_full(dt:float,own:float,body:bool) -> void:
+	var light:=light_load()
+	steer((1.25 if light else .7)*swift(),own)
+	var before:=facing
+	var aim:=aim_dir()
+	turn_to(aim,12. if light else (2.4 if hold_kind=="back" else 4.),own)
+	look=facing
+	swing_rate=lerpf(swing_rate,before.angle_to(facing)/maxf(own,.0001),.3)
+	if body:
+		grip-=own*(.13 if light else (.13 if hold_kind=="back" else .20))*(1.3-.3*limb_share("upper"))
+		if grip<=0.:
+			var foe=carry
+			_drop()
+			foe.vel=facing*.6*foe.h*foe.tempo
+			unbalance(-facing*1.6)
+			foe.say("빠져나왔다!","good")
+			return
+	# A small captive follows the cursor round and clubs whoever is in the way.
+	if light and absf(swing_rate)>3.2:
+		arena.spin_sweep(self)
+		if carry==null or state!="hold": return
+	if hold_kind=="back" and body and _haul(aim,own): return
+	match move_name:
+		"headbutt","knee","face":
+			var d:=data()
+			if t>=d.hit and not spent:
+				spent=true
+				match move_name:
+					"headbutt": arena.headbutt(self,carry)
+					"knee": arena.knee(self,carry)
+					"face": arena.face_hit(self,carry)
+				if state!="hold": return
+			if t>=d.end: move_name=""
+		"club":
+			var d:=data()
+			if t<=d.until: _approach(d,own)
+			if t>=d.hit and t<=d.until: arena.club(self,d)
+			if state!="hold": return
+			if t>=d.end: move_name=""
+		_:
+			if press("punch"):
+				move_name=("face" if hold_kind=="head" else "headbutt") if body else "club"
+				if body and light: move_name="face"
+				hand=1-hand
+				t=0.
+				spent=false
+				struck={}
+				if not body: arena.note("swing",self,1.5)
+				return
+	if not intent.held("grab"): grab_held=false
+	# The foot button: a tap is a knee, holding it winds up for the spinning throw.
+	if press("kick"): press_time=0.
+	elif press_time>=0.:
+		press_time+=dt
+		if press_time>=Moves.SPIN_DELAY and intent.held("kick"):
+			press_time=-1.
+			_start_spin()
+			return
+		if not intent.held("kick"):
+			press_time=-1.
+			if not body: _toss(aim)
+			elif light:
+				var ball=carry
+				_drop()
+				ball.position=position+dir3(facing)*.30*h
+				ball.fresh=0.
+				start_kick()
+			else:
+				move_name="knee"
+				t=0.
+				spent=false
+			return
+	if press("eat") and arena.eat_carried(self): return
+	if press("drop"): _drop()
+	elif not grab_held and press("grab"): _toss(aim)
+
+func _toss(dir:Vector2) -> void:
+	spin=.8 if "food" in carry else .35
+	_throw(dir)
+
+# Held from behind: big pulls of the cursor to either side take the feet away.
+func _haul(aim:Vector2,own:float) -> bool:
+	pull_sum=maxf(0.,pull_sum-.22*own)
+	var off:=facing.angle_to(aim)
+	if absf(off)<.40 or signf(off)==pull_side: return false
+	pull_side=signf(off)
+	pull_sum+=.36*clampf(sqrt(mass*limb_share("upper")/carry.mass),.45,1.6)
+	var side:=facing.rotated(pull_side*PI*.5)
+	carry.take_blow("chest",side,.55,carry.chest_point())
+	arena.note("swing",self,1.2)
+	if pull_sum<1.: return false
+	var foe=carry
+	_drop()
+	foe.hurt_by(self,8.,Vector2.ZERO)
+	foe.start_fall(side)
+	enter("hurt")
+	stun=.22
+	say("잡아 넘어뜨렸다!","good")
+	arena.note("heavy",foe,1.)
+	return true
+
 func _start_spin() -> void:
 	spin=.001
 	spin_release=false
@@ -881,7 +1272,7 @@ func _spinning(_dt:float,own:float) -> void:
 	look=facing
 	if spin>.3: arena.spin_sweep(self)
 	if carry==null: return
-	if not spin_release and (not intent.held("grab") or spin>=Moves.SPIN_MAX):
+	if not spin_release and (not intent.held("kick" if full() else "grab") or spin>=Moves.SPIN_MAX):
 		spin_release=true
 		release_left=TAU
 	if spin_release:
@@ -969,7 +1360,7 @@ func place_in_hands() -> void:
 		var rise_:=smoothstep(0.,.5,by.spin)
 		position=by.position+fwd*(.24*by.h+lerpf(.14,.05,rise_)*h)+Vector3.UP*lerpf(.02,.60,rise_)*by.h
 	else: position=by.position+fwd*(.22*by.h+.16*h)
-	facing=-by.facing
+	facing=by.facing if by.hold_kind=="back" and by.spin<=0. else -by.facing
 	look=facing
 
 func _thrown(_dt:float,_own:float) -> void:
@@ -1010,9 +1401,19 @@ func _lock(_dt:float,own:float) -> void:
 	if press("punch"): effort+=.10
 	effort*=pow(mass/foe.mass,.5)*limb_share("upper")
 	lock_meter+=effort
+	if full() and t>.3 and press("kick"):
+		# A foot in the belly breaks it up.
+		lock_with=null
+		foe.lock_with=null
+		foe.enter("hurt")
+		foe.stun=.42
+		arena.kick_off(self,foe,toward)
+		enter("hurt")
+		stun=.16
+		return
 	var lead:float=lock_meter-foe.lock_meter
 	vel=toward*clampf(lead,-1.,1.)*.8*h*tempo
-	if lead>=.6 or (t>3.5 and lead>0.):
+	if lead>=.6 or (t>(2.2 if full() else 3.5) and lead>0.):
 		lock_with=null
 		foe.lock_with=null
 		foe.enter("hurt")
@@ -1200,8 +1601,12 @@ func take_blow(part:String,dir:Vector2,force:float,point:Vector3) -> void:
 # --- being hurt ----------------------------------------------------------------------------
 
 func hurt_by(_by,amount:float,dir:Vector2) -> void:
-	if state=="win" or amount<=0.: return
-	hp=maxf(0.,hp-amount*hide)
+	if state=="win" or amount<=0. or grace>0.: return
+	if full():
+		shed+=minf(hp,amount*hide)
+		hp=maxf(0.,hp-amount*hide)
+		_escape_burst(amount*hide)
+	else: hp=maxf(0.,hp-amount*hide)
 	flash=1.
 	if hp<=0. and state!="ko":
 		if climb_on!=null: fling(climb_on,.4)

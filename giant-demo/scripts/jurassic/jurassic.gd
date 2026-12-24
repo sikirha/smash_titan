@@ -117,9 +117,9 @@ func _ready() -> void:
 	hud=StageHud.new()
 	hud.stage=self
 	# Kicks come to this era once the practice ground feels right.
-	pad.keys[KEY_F]="slam"
-	pad.keys.erase(KEY_C)
+	pad.use_first_layout()
 	hud.slam_key="F"
+	hud.skill_keys=["Q","R"]
 	hud.growth=growth
 	add_child(hud)
 	hud.camera=camera

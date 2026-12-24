@@ -13,6 +13,8 @@ var thrower = null
 var charge := 0.
 var resting := true
 var gone := false
+var flesh := 0.                 # a piece knocked off a body: weight it gives to whoever takes it in
+var flesh_age := 0.
 var strength := 3
 var unit := 1.                  # length of the world this lies in; 1 suits an 8 m giant
 var heft := 100.                # weight of the arm it was made for
@@ -43,7 +45,7 @@ func hit_by(_who,_move:Dictionary) -> bool:
 func feed(who) -> void:
 	gone=true
 	hide()
-	who.hp=minf(who.max_hp,who.hp+food)
+	who.hp=minf(who.hp_cap(),who.hp+food)
 	who.grow(food*.004)
 
 func taste() -> String:
@@ -52,7 +54,30 @@ func taste() -> String:
 func wake() -> void:
 	resting=false
 
+# Pieces of flesh fly to the nearest standing giant after a moment, or dry up.
+func _seek(dt:float) -> bool:
+	flesh_age+=dt
+	if flesh_age>14.: gone=true
+	if flesh_age<.7: return false
+	var best=null
+	var near:=INF
+	for f in arena.fighters:
+		if not f.alive() or not f.on_feet() and f.state!="mount": continue
+		var d:float=Vector2(position.x,position.z).distance_to(f.at())-f.radius()-r
+		if d<.55*f.h and d/f.h<near:
+			near=d/f.h
+			best=f
+	if best==null: return false
+	var to:Vector3=best.chest_point()-position
+	position+=to.normalized()*minf(to.length(),3.2*best.h*best.tempo*dt)
+	if to.length()<.16*best.h:
+		gone=true
+		best.gain(flesh)
+		arena.note("absorb",best,.5,position)
+	return true
+
 func tick(dt:float) -> void:
+	if flesh>0. and _seek(dt): return
 	if held_by!=null or resting: return
 	vel.y-=30.*unit*dt
 	position+=vel*dt
