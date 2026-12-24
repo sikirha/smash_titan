@@ -441,7 +441,9 @@ func collide(f,_force:float) -> Vector2:
 		var run:float=f.rush if f.charged and f.vel.normalized().dot(-off.normalized())>.6 else 0.
 		if f.state in ["thrown","charge"] or f.state=="hurt" and f.vel.length()>1.2*f.h or run>0.:
 			if run>0.: f.spend_rush(.5)
-			if hurt(t,(1.1 if run==0. else .8+.8*run)*pow(f.h/t.tough,2.),f.vel.normalized(),f): continue
+			var broke:=hurt(t,(1.1 if run==0. else .8+.8*run)*pow(f.h/t.tough,2.),f.vel.normalized(),f)
+			if f.has_method("crashed"): f.crashed(t,broke)
+			if broke: continue
 			if run>0.: f.spend_rush()
 		var n:=off.normalized() if off.length()>.0001 else Vector2.RIGHT
 		f.position.x-=n.x*gap

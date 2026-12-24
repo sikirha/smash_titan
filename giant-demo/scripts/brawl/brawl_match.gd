@@ -187,10 +187,10 @@ func _beast_part(who,f) -> Dictionary:
 	var score:float=minf(gap,tail_gap)+.4*off+.25*minf(4.,cursor.distance_to(skin.planar)/who.h)
 	var part:=climb_pick(who,f)
 	var tail:bool=part.leg==3. and part.s<.42 if part.pointed else tail_gap<.75 and f.facing.dot(who.at()-f.at())<-.2*f.h
-	if tail and not big:
+	if tail and not big and not f.body.get("light",false):
 		if tail_gap>.75 or tip.y>who.position.y+1.2*who.h: return {}
 		return {"kind":"take","who":f,"part":"tail","dir":tail_to.normalized(),"score":score}
-	if f.h<.8*who.h:
+	if f.h<.8*who.h or f.body.get("light",false) and f.h<1.7*who.h:
 		if gap>.62 or off>1.5 and gap>.25 or f.lift>.35*f.h: return {}
 		return {"kind":"take","who":f,"part":"body","dir":to.normalized() if to.length()>.05*who.h else who.aim_dir(),"score":score}
 	if not part.pointed and not big:
@@ -265,6 +265,7 @@ func strength(a,b,limb:String) -> float:
 # Applies a move to a body. Returns "hit", "blocked" or "none".
 func strike(a,b,d:Dictionary,dir:Vector2,scale_:=1.,height:=-1.,touch:={}) -> String:
 	if b.grace>0.: return "none"
+	if b.state=="grab" and b.t<Moves.GRAB.until and a.has_method("head_taken") and a.state=="charge" and a.head_taken(b): return "none"
 	if b.state in ["held","win"] and b.holder!=a and b.holder!=null: return "none"
 	if b.state=="rise" and d.get("limb","")!="lower": scale_*=.5
 	var ratio:=strength(a,b,d.limb)
@@ -576,6 +577,24 @@ func catch_something(who) -> bool:
 	who.take(best)
 	note("grip",who)
 	return true
+
+# R while an animal that can be wrestled comes charging: its head is caught in both
+# hands. A moment too early and the hands close on nothing.
+func catch_charge(who) -> bool:
+	for f in foes(who):
+		if not f.has_method("head_taken") or f.state!="charge": continue
+		var to:Vector2=(f.at()-who.at()).normalized()
+		# Whichever way it was walking, it turns to what it grabs for.
+		var before:Vector2=who.facing
+		who.facing=to
+		if f.head_taken(who): return true
+		who.facing=before
+		if f.wrestles(who) and f.at().distance_to(who.at())<4.*f.h and f.facing.dot((who.at()-f.at()).normalized())>.8:
+			who.facing=to
+			who.enter("grab","grab")
+			note("swing",who)
+			return true
+	return false
 
 # Any big body near enough: the hands find the closest limb on their own.
 func try_climb(who,reach:float,level:float) -> bool:
@@ -973,6 +992,7 @@ func _separate() -> void:
 				b=swap
 			if a.state in ["held","climb"] or b.state in ["held","climb"] or a.tail_of==b or b.tail_of==a: continue
 			if a.lying() or b.lying() or a.state=="thrown" or b.state=="thrown": continue
+			if a.lock_with==b and (a.has_method("guards") or b.has_method("guards")): continue
 			if a.state=="stomp" and a.pinning==b: continue
 			if a.h>b.h*Moves.CLIMB_RATIO:
 				# Between the legs of a giant there is room; only its feet push.

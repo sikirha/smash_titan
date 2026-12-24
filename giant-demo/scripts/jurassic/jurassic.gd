@@ -2,6 +2,8 @@ extends "res://scripts/brawl/dojo.gd"
 # The Jurassic era as one continuous run on the new controls: crash, beaten up by
 # a rat, eat and grow, get even, then bigger and bigger dinosaurs up to the
 # Brachiosaurus. Fighting comes from scripts/brawl, animals and forest from here.
+# Later eras extend this script (scripts/iceage): they fill in the variables under
+# "what makes an era" and override the hooks, the course of a run stays the same.
 #   godot --path giant-demo res://jurassic.tscn
 
 const Beast := preload("res://scripts/jurassic/beast.gd")
@@ -69,6 +71,34 @@ const LESSONS := [
 	{"id":"slam","line":"힘을 모아 땅을 친다.","goal":"땅 내려찍기","keys":["1"],"need":1},
 ]
 
+const WORDS := {
+	"title":"쥬라기 시대",
+	"intro":"10 cm로 떨어진 거인이 먹고 부수며 자라, 12 m 공룡을 무너뜨릴 때까지.",
+	"tips":"",
+	"end":"쥬라기 시대를 끝냈다",
+	"grown":"10 cm로 떨어진 몸이 %s가 되었다.",
+	"kills":"쓰러뜨린 공룡",
+	"stay":"숲에 남기",
+	"next":"다음 시대: 선사 시대",
+	"next_line":"긴 잠이 몸을 다시 깎아 낸다. 연 노드는 남는다.",
+	"next_scene":"res://iceage.tscn",
+	"short":{"rat":"쥐","compy":"콤프","raptor":"랩터","dilophosaurus":"볏공룡","rex":"티라노","boss":"브라키오"},
+}
+# Eras that can be played, in the order of the story.
+const ERAS := [
+	{"id":"jurassic","name":"쥬라기 시대","scene":"res://jurassic.tscn"},
+	{"id":"iceage","name":"선사 시대","scene":"res://iceage.tscn"},
+]
+
+# --- what makes an era
+var era := "jurassic"
+var chapters:Array=CHAPTERS
+var animals:Array=ANIMALS
+var lessons:Array=LESSONS
+var words:Dictionary=WORDS
+var ruler := [.07,14.]          # shortest and tallest on the ruler, in metres
+var waits := [1.4,1.4,1.25,1.15,1.1,1.05,1.]   # how much longer animals rest between attacks, by chapter
+
 var chapter := 0
 var scene := ""                 # running cutscene step, "" while playing
 var scene_t := 0.
@@ -95,13 +125,16 @@ var save_path := SAVE
 var kills := 0
 var eaten := 0
 var defeats := 0
+var rich := 1.                  # how much of a meal turns into growth in this era
+var feast := .55                # a beaten animal feeds at most this share of the giant
+var fierce := 1.                # how hard this era hits the giant
 var tries := 0                  # defeats in this chapter: each one makes the next try a little easier
 var brace_t := 0.
 var free_roam := false
 var far_tick := 0
 
 func _ready() -> void:
-	world=Forest.new()
+	world=make_world()
 	world.stage=self
 	add_child(world)
 	game=Match.new()
@@ -160,10 +193,41 @@ func _ready() -> void:
 	playing=false
 	# Behind the menu: the view the giant will wake up to.
 	hero.rig.show()
+	_menu_view()
+	hud.open(words.title,false)
+
+# --- what another era answers its own way ----------------------------------------------
+
+func make_world():
+	return Forest.new()
+
+func make_beast(_kind:String):
+	return Beast.new()
+
+func make_rig(kind:String):
+	return SauropodRig.new() if kind=="brachiosaurus" else DinoRig.new()
+
+func make_mind(_kind:String):
+	return BeastBot.new()
+
+func make_pilot(seed_:int):
+	return Pilot.new(self,seed_)
+
+func _menu_view() -> void:
 	camera.near=.02
 	camera.fov=58.
 	camera.look_at_from_position(Vector3(.9,.24,2.3),Vector3(-.6,.62,-3.))
-	hud.open("쥬라기 시대",false)
+
+func start_weight() -> float:
+	return START
+
+func _open_era(c:Dictionary) -> void:
+	if c.get("skip",false): _begin_lessons()
+	else: _scene("fall")
+
+# Called with a new run laid out, before the first tick.
+func _laid_out() -> void:
+	pass
 
 # --- setting up a run -----------------------------------------------------------------
 
@@ -196,11 +260,11 @@ func start(c:Dictionary) -> void:
 	eaten=int(old.get("eaten",0))
 	defeats=int(old.get("defeats",0))
 	chapter=int(c.get("chapter",old.get("chapter",0)))
-	var weight:float=float(c.get("mass",old.get("mass",START)))
+	var weight:float=float(c.get("mass",old.get("mass",start_weight())))
 	_hero(weight,Vector2.ZERO)
 	world.lay_food()
-	for i in ANIMALS.size():
-		var a:Dictionary=ANIMALS[i]
+	for i in animals.size():
+		var a:Dictionary=animals[i]
 		if a.role!="" and _index(a.role)<chapter: continue
 		_animal(a,i)
 	_link_packs()
@@ -217,14 +281,13 @@ func start(c:Dictionary) -> void:
 	hero_hp=hero.hp
 	locked=false
 	scene=""
-	if chapter==0:
-		if c.get("skip",false): _begin_lessons()
-		else: _scene("fall")
+	_laid_out()
+	if chapter==0: _open_era(c)
 	else:
 		var spot:Vector2=_home_of_size(hero.h)
 		hero.position=Vector3(spot.x,0,spot.y)
 		_open_chapter()
-	if auto_play: pilot=Pilot.new(self,int(c.get("seed",5)))
+	if auto_play: pilot=make_pilot(int(c.get("seed",5)))
 	camera.follow(0.)
 	hud.close()
 	playing=true
@@ -257,7 +320,7 @@ func _hero(weight:float,at:Vector2) -> void:
 	_apply_growth()
 
 func _animal(a:Dictionary,index:int):
-	var f:=Beast.new()
+	var f=make_beast(a.kind)
 	add_child(f)
 	f.law=LAW
 	f.set_kind(a.kind)
@@ -268,7 +331,7 @@ func _animal(a:Dictionary,index:int):
 	f.position=Vector3(a.at.x,0,a.at.y)
 	f.facing=Vector2.from_angle(index*1.7)
 	f.look=f.facing
-	var rig=SauropodRig.new() if a.kind=="brachiosaurus" else DinoRig.new()
+	var rig=make_rig(a.kind)
 	add_child(rig)
 	rig.setup(a.kind)
 	f.rig=rig
@@ -278,10 +341,10 @@ func _animal(a:Dictionary,index:int):
 	add_child(ring)
 	ring.tint(Color("#ffb59a"))
 	rings.append([ring,f])
-	var mind:=BeastBot.new()
+	var mind=make_mind(a.kind)
 	mind.setup(f,hero,self,index*31+7)
 	mind.ignore=a.ignore
-	mind.calm=a.role=="boss" and chapter<CHAPTERS.size()-1
+	mind.calm=a.role=="boss" and chapter<chapters.size()-1
 	if a.role=="boss":
 		mind.roam=1.
 		mind.see=4.
@@ -300,8 +363,8 @@ func reference(height:float) -> float:
 	return .1*pow(height/.1,.85)
 
 func _index(role:String) -> int:
-	for i in CHAPTERS.size():
-		if CHAPTERS[i].id==role: return i
+	for i in chapters.size():
+		if chapters[i].id==role: return i
 	return 99
 
 func _home_of_size(height:float) -> Vector2:
@@ -312,11 +375,15 @@ func _home_of_size(height:float) -> Vector2:
 func targets() -> Array:
 	return beasts.filter(func(b): return b.alive() and _index(b.get_meta("role"))==chapter)
 
+# Drawn height of a kind against the shared size law.
+func stature(kind:String) -> float:
+	return Beast.KINDS[kind].stature
+
 func patience() -> float:
-	return [1.4,1.4,1.25,1.15,1.1,1.05,1.][clampi(chapter,0,6)]
+	return waits[clampi(chapter,0,waits.size()-1)]
 
 func busy_chapter() -> bool:
-	return chapter<CHAPTERS.size()
+	return chapter<chapters.size()
 
 # --- one tick -----------------------------------------------------------------------------
 
@@ -375,7 +442,7 @@ func _wear() -> void:
 	hero_hp=hero.hp
 
 func _floor() -> float:
-	return float(CHAPTERS[mini(chapter,CHAPTERS.size()-1)].floor)
+	return float(chapters[mini(chapter,chapters.size()-1)].floor)
 
 # Weight at full health, with all of it on the body.
 func _set_weight(kilos:float) -> void:
@@ -386,6 +453,8 @@ func _set_weight(kilos:float) -> void:
 
 # New weight first fills what was knocked off, then makes the giant bigger.
 func take_in(kilos:float) -> void:
+	# Crumbs that reach a beaten giant must not half wake it: _revive does that.
+	if not hero.alive(): return
 	var flesh:float=hero.prime*(1.-Moves.FLESH_FLOOR)
 	var heal:=minf(kilos,(1.-hero.hp/hero.max_hp)*flesh)
 	hero.hp=minf(hero.max_hp,hero.hp+heal/flesh*hero.max_hp)
@@ -400,7 +469,7 @@ func _chapter_step(dt:float) -> void:
 		_teach(dt)
 		return
 	if not busy_chapter() or result!="": return
-	var c:Dictionary=CHAPTERS[chapter]
+	var c:Dictionary=chapters[chapter]
 	if chapter==0: return
 	if not ready_told and hero.mass>=c.ready:
 		ready_told=true
@@ -413,11 +482,11 @@ func _chapter_step(dt:float) -> void:
 func _open_chapter() -> void:
 	ready_told=false
 	if not busy_chapter(): return
-	hud.title_card("%d장" % chapter,CHAPTERS[chapter].name)
-	hud.line(CHAPTERS[chapter].line,6.5)
+	hud.title_card("%d장" % chapter,chapters[chapter].name)
+	hud.line(chapters[chapter].line,6.5)
 
 func _chapter_won() -> void:
-	hud.line(CHAPTERS[chapter].won,4.5)
+	hud.line(chapters[chapter].won,4.5)
 	chapter+=1
 	tries=0
 	_apply_growth()
@@ -435,26 +504,40 @@ func _chapter_won() -> void:
 
 func _save_finished() -> void:
 	growth.save()
+	_mark_cleared()
 	if save_path!="" and FileAccess.file_exists(save_path): DirAccess.remove_absolute(save_path)
+
+const CLEARED := "user://eras.save"
+
+static func cleared() -> Array:
+	if not FileAccess.file_exists(CLEARED): return []
+	var data=JSON.parse_string(FileAccess.get_file_as_string(CLEARED))
+	return data if data is Array else []
+
+func _mark_cleared() -> void:
+	if save_path=="" or era in cleared(): return
+	var all:=cleared()+[era]
+	var file:=FileAccess.open(CLEARED,FileAccess.WRITE)
+	if file!=null: file.store_string(JSON.stringify(all))
 
 func goal_text() -> String:
 	if scene!="": return ""
 	if lesson>=0:
-		var l:Dictionary=LESSONS[lesson]
+		var l:Dictionary=lessons[lesson]
 		return l.goal+("   %d / %d" % [did,l.need] if int(l.need)>1 else "")
 	if not busy_chapter() or chapter==0: return ""
-	var c:Dictionary=CHAPTERS[chapter]
+	var c:Dictionary=chapters[chapter]
 	var left:=targets().size()
 	if not ready_told: return "먹고 부수며 커지기   %s / %s" % [hud.weight(hero.mass),hud.weight(c.ready)]
 	if int(c.count)>1: return "%s   %d / %d" % [c.goal,int(c.count)-left,int(c.count)]
 	return c.goal
 
 func goal_keys() -> Array:
-	return LESSONS[lesson].keys if lesson>=0 and scene=="" else []
+	return lessons[lesson].keys if lesson>=0 and scene=="" else []
 
 func goal_share() -> float:
 	if lesson>=0 or not busy_chapter() or chapter==0: return -1.
-	var c:Dictionary=CHAPTERS[chapter]
+	var c:Dictionary=chapters[chapter]
 	return clampf(log(hero.mass/c.floor)/log(c.ready/c.floor),0.,1.) if not ready_told else -1.
 
 # --- lessons ---------------------------------------------------------------------------------
@@ -468,7 +551,7 @@ func _begin_lessons() -> void:
 	_next_lesson(0)
 
 func _next_lesson(i:int) -> void:
-	if i>=LESSONS.size():
+	if i>=lessons.size():
 		lesson=-1
 		chapter=1
 		for m in minds: m.calm=m.me.get_meta("role") in ["boss","rat"]
@@ -480,8 +563,8 @@ func _next_lesson(i:int) -> void:
 	walked=0.
 	brace_t=0.
 	hud.clear_lines(false)
-	hud.line(LESSONS[i].line,5.)
-	match LESSONS[i].id:
+	hud.line(lessons[i].line,5.)
+	match lessons[i].id:
 		"eat":
 			for k in 6: _treat("berry",.07,(.9+.35*k),k*.9-2.)
 		"hit":
@@ -497,7 +580,7 @@ func _treat(kind:String,size:float,ahead:float,turn:float) -> void:
 	p.wake()
 
 func _teach(dt:float) -> void:
-	var l:Dictionary=LESSONS[lesson]
+	var l:Dictionary=lessons[lesson]
 	match l.id:
 		"move":
 			walked+=hero.vel.length()*dt
@@ -529,7 +612,7 @@ func _near_food(reach:float,low:float,high:float) -> int:
 	return n
 
 func cracked() -> void:
-	if lesson>=0 and LESSONS[lesson].id=="hit": did+=1
+	if lesson>=0 and lessons[lesson].id=="hit": did+=1
 
 # --- eating ------------------------------------------------------------------------------------
 
@@ -540,10 +623,10 @@ func absorb(worth:float,material:String,special:float,by_hand:bool,own:=false) -
 		hero.say("되찾았다","good")
 		sound.play("pop",hero.position,1.,.5)
 		return
-	var share:=minf(worth/hero.prime,.22)
+	var share:=minf(worth/hero.prime,.22)*rich
 	# Being much heavier than the next rival slows growth instead of ending the challenge.
 	if busy_chapter() and chapter>0:
-		var fair:float=CHAPTERS[chapter].ready*2.2
+		var fair:float=chapters[chapter].ready*2.2
 		if hero.prime>fair: share*=pow(fair/hero.prime,2.)
 	take_in(share*hero.prime)
 	hero_hp=maxf(hero_hp,hero.hp)
@@ -554,7 +637,7 @@ func absorb(worth:float,material:String,special:float,by_hand:bool,own:=false) -
 		hero.say("특수광물!","good")
 	gained+=share*hero.prime
 	eaten+=1
-	if lesson>=0 and LESSONS[lesson].id=="eat": did+=1
+	if lesson>=0 and lessons[lesson].id=="eat": did+=1
 	sound.play("bite" if by_hand else "pop",hero.position,1.,.5)
 
 # Small things within a step of the giant fly to it.
@@ -581,9 +664,9 @@ func _harvest(_dt:float) -> void:
 		var b=beasts[i]
 		if b.state!="ko": continue
 		var swallowed:bool=not b.visible
-		if not swallowed and b.t<(1.6 if b.kind!="brachiosaurus" else 4.): continue
+		if not swallowed and b.t<(1.6 if b.get_meta("role")!="boss" else 4.): continue
 		if not swallowed:
-			var total:float=minf(.5*b.prime,.55*hero.prime)
+			var total:float=minf(.5*b.prime,feast*hero.prime)
 			var line:Array=b.lying_line()
 			for k in 7:
 				var q:Vector2=line[0].lerp(line[1],(k+.5)/7.)
@@ -662,7 +745,7 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 		if stats.time-last_slow<5. or scene!="": slow=before
 		else: last_slow=stats.time
 	if kind=="bite" and who==hero: growth.add("protein",.6)
-	if kind=="throw" and who==hero and lesson>=0 and LESSONS[lesson].id=="throw": did+=1
+	if kind=="throw" and who==hero and lesson>=0 and lessons[lesson].id=="throw": did+=1
 
 func hint() -> String:
 	if not hero.alive() or result!="": return ""
@@ -788,7 +871,7 @@ func _apply_growth() -> void:
 	hero.quake=growth.quake_radius_scale()
 	hero.breath=growth.inhale_range_scale()
 	hero.glare=growth.laser_power()
-	hero.hide=1.0*growth.wear_scale()*pow(.86,mini(tries,4))
+	hero.hide=fierce*growth.wear_scale()*pow(.86,mini(tries,4))
 	hero.brow=(1.35 if growth.has_skill("headbutt") else 1.)*growth.headbutt_power()
 	hero.skills=[]
 	if growth.has_skill("inhale"): hero.skills.append("inhale")
@@ -830,6 +913,9 @@ func _unhandled_input(e:InputEvent) -> void:
 		if code in [KEY_ENTER,KEY_KP_ENTER,KEY_SPACE]:
 			if scene!="" and playing:
 				skip_scene()
+				return
+			if hud.card_open and code!=KEY_SPACE:
+				hud.go_on()
 				return
 			if not playing and hud.menu.visible and code!=KEY_SPACE:
 				hud.begin()
@@ -957,7 +1043,7 @@ func skip_scene() -> void:
 	_begin_lessons()
 
 func _send_home(b) -> void:
-	for a in ANIMALS:
+	for a in animals:
 		if a.role==b.get_meta("role") and a.title==b.title: b.position=Vector3(a.at.x,0,a.at.y)
 	b.enter("move")
 	b.vel=Vector2.ZERO
@@ -1036,8 +1122,8 @@ func _play_scene(step:float,dt:float) -> void:
 						p.hide()
 				if role("boss")!=null: _send_home(role("boss"))
 				if rat!=null:
-					mind_of(rat).home=ANIMALS[0].at
-					mind_of(rat).target=ANIMALS[0].at
+					mind_of(rat).home=animals[0].at
+					mind_of(rat).target=animals[0].at
 				_begin_lessons()
 
 func _fling(rat,dir:Vector2) -> void:

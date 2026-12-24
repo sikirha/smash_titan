@@ -751,7 +751,7 @@ func _act_full() -> bool:
 		if not climbers.is_empty():
 			start_pluck()
 			return true
-		return start_reach()
+		return arena.catch_charge(self) or start_reach()
 	if press("eat") and arena.eat_near(self): return true
 	if press("jump"):
 		if not climbers.is_empty(): flop()
@@ -1666,6 +1666,9 @@ func _lock(_dt:float,own:float) -> void:
 		counter=1.
 		say("힘으로 이겼다!","good")
 		arena.note("heavy",foe)
+		# Animals lose and win this their own way.
+		if foe.has_method("outmuscled"): foe.outmuscled(self,toward)
+		if has_method("overran"): call("overran",foe)
 
 # --- climbing ------------------------------------------------------------------------------
 

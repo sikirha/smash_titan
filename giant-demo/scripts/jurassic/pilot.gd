@@ -113,7 +113,7 @@ func _pick() -> void:
 	if me.climb_on!=null:
 		foe=me.climb_on
 		return
-	var c:Dictionary=stage.CHAPTERS[mini(stage.chapter,stage.CHAPTERS.size()-1)]
+	var c:Dictionary=stage.chapters[mini(stage.chapter,stage.chapters.size()-1)]
 	var best:=INF
 	if stage.busy_chapter() and me.mass>=c.ready*brave and (me.hp>45. or not stage.rivals.is_empty()):
 		for b in stage.targets():
@@ -136,7 +136,7 @@ func _forage(dt:float) -> void:
 		return
 	# Run from anything hunting that is too big to fight.
 	for r in stage.rivals:
-		if r.mass>me.mass*2.5 and r.alive():
+		if r.alive() and _dreads(r):
 			i.move=(me.at()-r.at()).normalized()
 			_unstick(dt)
 			return
@@ -151,6 +151,9 @@ func _forage(dt:float) -> void:
 		return
 	if trying is Dictionary: _go_break(trying,dt)
 	else: _go_eat(trying,dt)
+
+func _dreads(r) -> bool:
+	return r.mass>stage.hero.mass*2.5
 
 func _wanted(thing) -> bool:
 	if thing is Dictionary: return not thing.down and thing.fall<0.
@@ -216,7 +219,7 @@ func _lesson(dt:float) -> void:
 	var me=stage.hero
 	var i=me.intent
 	i.aim=me.position+Vector3(me.facing.x,0,me.facing.y)*me.h*3.
-	match stage.LESSONS[stage.lesson].id:
+	match stage.lessons[stage.lesson].id:
 		"move": i.move=Vector2(0,-1)
 		"eat":
 			if me.state=="hold": _forage(dt)

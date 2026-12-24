@@ -145,7 +145,7 @@ func _hunt(dt:float) -> void:
 	var off:float=absf(me.facing.angle_to(to))
 	var ready:bool=rest<=0. and foe.state!="held" and _others_busy()==0 and foe.fresh<=0.
 	# Whoever is on the ground gets a moment before the next bite.
-	if foe.state in ["fall","down","thrown","rise"] and me.kind!="brachiosaurus": ready=ready and foe.state=="down" and foe.t>1.3
+	if foe.state in ["fall","down","thrown","rise"] and not me.body.get("huge",false): ready=ready and foe.state=="down" and foe.t>1.3
 	breath-=dt*me.tempo
 	if breath<-3.5: breath=4.5
 	if _flees():
@@ -155,6 +155,11 @@ func _hunt(dt:float) -> void:
 	if retreat>0.:
 		i.move=(-dir).rotated(.9*circle)
 		return
+	_attack(dir,gap,off,ready)
+
+# How each kind goes about it. gap: skin to skin in own heights, off: angle to the nose.
+func _attack(dir:Vector2,gap:float,off:float,ready:bool) -> void:
+	var i=me.intent
 	match me.kind:
 		"repenomamus":
 			if ready and gap>.7 and gap<2.6 and off<.35 and last_move!="charge": return _go("charge",1.9)
@@ -183,7 +188,7 @@ func _hunt(dt:float) -> void:
 			if ready and gap<.5 and off<.65: return _go("chomp" if rng.randf()<.4 else "bite",1.6)
 			_close(dir,gap,.3)
 		"brachiosaurus":
-			var d:float=to.length()/me.h
+			var d:float=foe.at().distance_to(me.at())/me.h
 			if ready and d<.46 and off<1.4:
 				if me.cooldown.slam<=0. and rng.randf()<.35:
 					me.cooldown.slam=9.
@@ -196,7 +201,7 @@ func _hunt(dt:float) -> void:
 			if d>.34: i.move=dir
 
 func _flees() -> bool:
-	return me.kind=="compsognathus" and me.mass<.68*me.prime and breath>0.
+	return me.body.get("timid",false) and me.mass<.68*me.prime and breath>0.
 
 func _close(dir:Vector2,gap:float,near:float) -> void:
 	if gap>near: me.intent.move=dir

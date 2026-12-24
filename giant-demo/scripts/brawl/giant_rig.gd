@@ -920,7 +920,11 @@ func _hands(f,_size:float) -> void:
 				for s in [["_l",-.05],["_r",.05]]: _arm(s[0],hold_at-global_transform.basis.x.normalized()*s[1]*f.h,smoothstep(0.,.08,t))
 		"lock":
 			var foe=f.lock_with
-			for s in [["_l",-.15],["_r",.15]]: _arm(s[0],_local(f,s[1],.80+.02*sin(clock*17.),.30),1.)
+			for s in [["_l",-.15],["_r",.15]]:
+				var hand:=_local(f,s[1],.80+.02*sin(clock*17.),.30)
+				# An animal is held by the head: horn in one hand, jaw in the other.
+				if foe!=null and foe.has_method("grip_spot"): hand=foe.grip_spot(s[1]>0.)
+				_arm(s[0],hand,1.)
 			if foe!=null: _twist("spine_01",global_transform.basis.x.normalized(),.25)
 		"brace" when f.full():
 			# Forearms over the head, down low.

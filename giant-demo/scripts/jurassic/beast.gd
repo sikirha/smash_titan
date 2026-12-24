@@ -8,11 +8,11 @@ extends "res://scripts/brawl/brawler.gd"
 # middle, girth: half width, all in body heights. speed: [stroll, chase].
 const KINDS := {
 	"repenomamus":   {"stature":1.,"long":[.55,.75],"girth":.27,"speed":[.55,1.75],"keen":0.85,"turn":9.,"hp":62.,"upper":.52,"frail":2.6,"moves":["nip","charge"]},
-	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"keen":0.92,"turn":12.,"hp":34.,"upper":.52,"frail":5.,"moves":["nip"]},
+	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"keen":0.92,"turn":12.,"hp":34.,"upper":.52,"frail":5.,"timid":true,"moves":["nip"]},
 	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"keen":0.95,"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
 	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"keen":0.82,"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
 	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"keen":0.85,"turn":4.6,"hp":200.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
-	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"keen":0.8,"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"moves":["tail"]},
+	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"keen":0.8,"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"huge":true,"moves":["tail"]},
 }
 const WINDUP := {"charge":.62,"pounce":.42,"spit":.5,"tail":.0}
 
@@ -31,9 +31,13 @@ var tail_side := 1.             # which way the tail whips
 var turn_rate := 0.             # radians per own second, smoothed
 var flat := false               # trodden into the ground
 
+# Every kind of this era.
+func kinds() -> Dictionary:
+	return KINDS
+
 func set_kind(name:String) -> void:
 	kind=name
-	body=KINDS[name]
+	body=kinds()[name]
 	upper_share=body.upper
 	max_hp=body.hp
 	hp=max_hp
@@ -61,7 +65,7 @@ func core(from:Vector2) -> Vector2:
 	return Geometry2D.get_closest_point_to_segment(from,ahead(-body.long[0]*.5),ahead(body.long[1]*.5))
 
 func feet() -> Array:
-	return ["foot_l","foot_r","fore_l","fore_r"] if kind=="brachiosaurus" else ["foot_l","foot_r"]
+	return ["foot_l","foot_r","fore_l","fore_r"] if body.get("four",body.get("huge",false)) else ["foot_l","foot_r"]
 
 # Animals keel over sideways: the body stays along its own axis.
 func lying_side() -> Vector2:
@@ -116,7 +120,7 @@ func tangle(amount:float) -> void:
 # Jaws and claws keep hands off from the front. Openings: after a bite, off balance,
 # or from the side and behind.
 func guards(who) -> bool:
-	if kind=="brachiosaurus" or mass<.7*who.mass or h>1.9*who.h: return false
+	if body.get("huge",false) or mass<.7*who.mass or h>1.9*who.h: return false
 	if not (state in ["move","brace","windup","charge","punch"]) or state=="punch" and t>data().until: return false
 	if tilt.length()>.35 or tugged_by!=null: return false
 	return facing.dot((who.at()-at()).normalized())>.60
@@ -160,7 +164,7 @@ func begin(move:String) -> void:
 	if state!="move": return
 	facing=facing.normalized()
 	match move:
-		"nip","bite","chomp","tail":
+		"nip","bite","chomp","tail","toss","swipe":
 			enter("punch",move)
 			var foe=arena.aimed_at(self,-facing if move=="tail" else facing,2.)
 			if move=="tail" and foe!=null: tail_side=1. if facing.cross(foe.at()-at())>0. else -1.
@@ -263,13 +267,17 @@ func _hold(_dt:float,own:float) -> void:
 
 # --- moves of its own ------------------------------------------------------------------
 
+# Seconds a big move is announced.
+func notice() -> float:
+	return body.get("notice",{}).get(planned,WINDUP.get(planned,.5))
+
 func _own_state(_dt:float,own:float) -> void:
 	match state:
 		"windup":
 			vel=vel.move_toward(-facing*.12*h*tempo if planned!="spit" else Vector2.ZERO,5.*h*tempo*own)
-			turn_to(aim_dir(),body.turn*(.8 if t<WINDUP[planned]*.7 else .15),own)
+			turn_to(aim_dir(),body.turn*(.8 if t<notice()*.7 else .15),own)
 			look=facing
-			if t<WINDUP[planned]: return
+			if t<notice(): return
 			match planned:
 				"charge":
 					enter("charge","charge")
@@ -284,7 +292,7 @@ func _own_state(_dt:float,own:float) -> void:
 		"charge":
 			vel=vel.move_toward(facing*2.75*h*tempo,11.*h*tempo*own)
 			# It cannot steer once it is moving: step aside or stand firm.
-			turn_to(aim_dir(),.45,own)
+			turn_to(aim_dir(),body.get("steer",.45),own)
 			look=facing
 			arena.sweep(self,data())
 			if state!="charge": return
@@ -292,9 +300,9 @@ func _own_state(_dt:float,own:float) -> void:
 				enter("hurt")
 				stun=.35
 				vel*=.45
-			elif t>=data().until:
+			elif t>=body.get("run_on",data().until):
 				enter("hurt")
-				stun=.55
+				stun=body.get("skid",.55)
 
 func _dive(_dt:float,_own:float) -> void:
 	var d:=data()

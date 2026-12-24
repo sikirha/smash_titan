@@ -7,9 +7,6 @@ signal node_bought(id:String)
 
 const GrowthTree := preload("res://scripts/growth_tree.gd")
 const Growth := preload("res://scripts/growth.gd")
-const SHORT := {"rat":"쥐","compy":"콤프","raptor":"랩터","dilophosaurus":"볏공룡","rex":"티라노","boss":"브라키오"}
-const RULER_LOW := .07
-const RULER_HIGH := 14.
 
 var stage
 var growth
@@ -99,6 +96,7 @@ func _draw_hud() -> void:
 	_goal(view)
 	_pointer(view)
 	_speech(view,view.y-112.)
+	if hero.state=="lock" and hero.lock_with!=null: _contest(view)
 	if hint!="":
 		var len_:=bold.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x
 		var box:=Rect2((view.x-len_)*.5-18,view.y-58,len_+36,36)
@@ -121,6 +119,17 @@ func map_marks() -> Array:
 	if best!=null: out.append({"kind":"goal","at":best.at(),"size":best.h/hero.h,"label":tall(best.at().distance_to(hero.at()))})
 	return out
 
+# Who is winning a contest of strength, and how far it still is.
+func _contest(view:Vector2) -> void:
+	var lead:float=clampf((hero.lock_meter-hero.lock_with.lock_meter)/.6,-1.,1.)
+	var w:=360.
+	var box:=Rect2((view.x-w)*.5,view.y*.70,w,20)
+	canvas.draw_rect(box.grow(4.),Color(INK,.85))
+	canvas.draw_rect(Rect2(box.position,Vector2(w*(.5+.5*lead),20)),Color("#4fbf9f"))
+	canvas.draw_rect(Rect2(box.position+Vector2(w*(.5+.5*lead),0),Vector2(w*(.5-.5*lead),20)),Color("#d4644c"))
+	canvas.draw_line(Vector2(view.x*.5,box.position.y-6),Vector2(view.x*.5,box.end.y+6),CREAM,2.)
+	_text(Vector2(0,box.position.y-12),"힘겨루기!",26,HIT,HORIZONTAL_ALIGNMENT_CENTER,view.x)
+
 func _bars_of_film(view:Vector2) -> void:
 	canvas.draw_rect(Rect2(0,0,view.x,view.y*.085),Color.BLACK)
 	canvas.draw_rect(Rect2(0,view.y*.915,view.x,view.y*.085),Color.BLACK)
@@ -128,6 +137,9 @@ func _bars_of_film(view:Vector2) -> void:
 func _speech(view:Vector2,y:float) -> void:
 	if speech=="": return
 	var a:=minf(clampf(speech_age*5.,0.,1.),clampf(speech_left*3.,0.,1.))
+	if stage.words.get("bright",false) and stage.scene=="":
+		var w:=bold.get_string_size(speech,HORIZONTAL_ALIGNMENT_LEFT,-1,23).x+36.
+		canvas.draw_rect(Rect2((view.x-w)*.5,y-27,w,39),Color(INK,.50*a))
 	_text(Vector2(0,y),speech,23,Color(CREAM,a),HORIZONTAL_ALIGNMENT_CENTER,view.x)
 
 func _goal(view:Vector2) -> void:
@@ -160,27 +172,28 @@ func _chip_width(k:String) -> float:
 	return maxf(28.,bold.get_string_size(k,HORIZONTAL_ALIGNMENT_LEFT,-1,17).x+18.)
 
 func _ruler_y(h:float,top:float,bottom:float) -> float:
-	return lerpf(bottom,top,clampf(log(h/RULER_LOW)/log(RULER_HIGH/RULER_LOW),0.,1.))
+	return lerpf(bottom,top,clampf(log(h/stage.ruler[0])/log(stage.ruler[1]/stage.ruler[0]),0.,1.))
 
 # Everybody's height on one line: the next rival above, the beaten ones below.
 func _ruler(view:Vector2) -> void:
 	var x:=view.x-34.
 	var top:=view.y*.34
 	var bottom:=view.y-46.
+	if stage.words.get("bright",false): canvas.draw_rect(Rect2(x-118,top-20,142,bottom-top+32),Color(INK,.42))
 	canvas.draw_line(Vector2(x,top),Vector2(x,bottom),Color(INK,.7),7.)
 	canvas.draw_line(Vector2(x,top),Vector2(x,bottom),Color(CREAM,.55),2.)
 	var tallest:={}
-	for a in stage.ANIMALS:
-		if a.role!="": tallest[a.role]=maxf(tallest.get(a.role,0.),a.mass)
+	for a in stage.animals:
+		if a.role!="": tallest[a.role]=maxf(tallest.get(a.role,0.),stage.stature(a.kind)*.1*pow(a.mass,.4))
 	for role in tallest:
-		var f:float=.1*pow(tallest[role],.4)*(1.47 if role=="boss" else 1.)
+		var f:float=tallest[role]
 		var y:=_ruler_y(f,top,bottom)
 		var i:int=stage._index(role)
 		var done:bool=i<stage.chapter
 		var now:bool=i==stage.chapter
 		var c:=Color(GOOD,.75) if done else (HIT if now else Color(CREAM,.6))
 		canvas.draw_circle(Vector2(x,y),5. if now else 4.,c)
-		_text(Vector2(x-172,y+5),("✓ " if done else "")+SHORT[role]+(" "+tall(f) if now else ""),17 if now else 15,c,HORIZONTAL_ALIGNMENT_RIGHT,160)
+		_text(Vector2(x-172,y+5),("✓ " if done else "")+stage.words.short[role]+(" "+tall(f) if now else ""),17 if now else 15,c,HORIZONTAL_ALIGNMENT_RIGHT,160)
 	var me:=_ruler_y(hero.h,top,bottom)
 	canvas.draw_colored_polygon(PackedVector2Array([Vector2(x+3,me),Vector2(x+17,me-9),Vector2(x+17,me+9)]),Color("#53ffd8"))
 	canvas.draw_line(Vector2(x-7,me),Vector2(x+6,me),Color("#53ffd8"),3.)
@@ -191,7 +204,7 @@ func _pointer(view:Vector2) -> void:
 	for b in stage.targets():
 		if best==null or b.at().distance_to(hero.at())<best.at().distance_to(hero.at()): best=b
 	if best==null or best in rivals: return
-	var ready_:bool=hero.mass>=stage.CHAPTERS[stage.chapter].ready
+	var ready_:bool=hero.mass>=stage.chapters[stage.chapter].ready
 	var c:=HIT if ready_ else Color(CREAM,.55)
 	var at:Vector3=best.position+Vector3.UP*best.h*1.25
 	var p:=camera.unproject_position(at)
@@ -210,7 +223,7 @@ func _pointer(view:Vector2) -> void:
 		p.y-=10.+4.*sin(time*4.)
 		canvas.draw_colored_polygon(PackedVector2Array([p+Vector2(0,12),p+Vector2(11,-6),p+Vector2(-11,-6)]),c)
 		p.y-=16
-	_text(p+Vector2(-120,0),"%s  %s" % [SHORT[stage.CHAPTERS[stage.chapter].id],tall(best.at().distance_to(hero.at()))],15,c,HORIZONTAL_ALIGNMENT_CENTER,240)
+	_text(p+Vector2(-120,0),"%s  %s" % [stage.words.short[stage.chapters[stage.chapter].id],tall(best.at().distance_to(hero.at()))],15,c,HORIZONTAL_ALIGNMENT_CENTER,240)
 
 # --- menus ------------------------------------------------------------------------------------------
 
@@ -240,10 +253,20 @@ func _cover() -> ColorRect:
 func _build_menu() -> void:
 	menu=_cover()
 	var rows:=_panel(menu)
-	menu_title=_label("쥬라기 시대",32,CREAM)
+	menu_title=_label(stage.words.title,32,CREAM)
 	rows.add_child(menu_title)
-	rows.add_child(_label("10 cm로 떨어진 거인이 먹고 부수며 자라, 12 m 공룡을 무너뜨릴 때까지.",17,Color("#dfe6d2")))
-	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 주먹, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 달리는 중엔 태클\nR 잡기: 커서로 가리킨 곳. 꼬리는 손에 쥐고, 다리·허리·등·목에는 매달려요. 정면은 이빨에 막히니 옆이나 뒤로  ·  C 놓기\n꼬리를 쥐면 Q로 버티며 마우스를 좌우로 크게 당겨 넘어뜨리고, 우클릭을 누르고 있다가 떼면 돌려 던져요\nE 덮치기  ·  Q 막기  ·  F 먹기  ·  1 내려찍기  ·  2 3 스킬  ·  Tab 성장 노드\n질량이 곧 체력이에요. 맞으면 작아지고, 먹거나 살점을 흡수하면 다시 커져요. 훨씬 작은 공룡은 밟고 지나가요.",15,Color("#cfd6c4")))
+	rows.add_child(_label(stage.words.intro,17,Color("#dfe6d2")))
+	rows.add_child(_label("WASD 이동  ·  마우스 겨누기, 휠 거리  ·  좌클릭 주먹, 길게 밀기, 달리며 누르고 있기: 팔 뻗고 달리기  ·  우클릭 발차기, 달리는 중엔 태클\nR 잡기: 커서로 가리킨 곳. 꼬리는 손에 쥐고, 다리·허리·등·목에는 매달려요. 정면은 이빨에 막히니 옆이나 뒤로  ·  C 놓기\n꼬리를 쥐면 Q로 버티며 마우스를 좌우로 크게 당겨 넘어뜨리고, 우클릭을 누르고 있다가 떼면 돌려 던져요\nE 덮치기  ·  Q 막기  ·  F 먹기  ·  1 내려찍기  ·  2 3 스킬  ·  Tab 성장 노드\n질량이 곧 체력이에요. 맞으면 작아지고, 먹거나 살점을 흡수하면 다시 커져요. 훨씬 작은 상대는 밟고 지나가요."+stage.words.tips,15,Color("#cfd6c4")))
+	var eras:=HBoxContainer.new()
+	eras.add_theme_constant_override("separation",10)
+	rows.add_child(eras)
+	eras.add_child(_label("시대",17,CREAM))
+	var done:Array=stage.cleared()
+	for e in stage.ERAS:
+		var b:=_button(("✓ " if e.id in done else "")+e.name)
+		b.disabled=e.id==stage.era
+		b.pressed.connect(func(): get_tree().change_scene_to_file(e.scene))
+		eras.add_child(b)
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)
 	rows.add_child(foot)
@@ -281,20 +304,27 @@ func begin() -> void:
 	elif continue_btn.visible: start_requested.emit({})
 	else: start_requested.emit({"fresh":true})
 
+func go_on() -> void:
+	if card_open and stage.words.next_scene!="": get_tree().change_scene_to_file(stage.words.next_scene)
+
 func victory() -> void:
 	card_open=true
 	if end_card!=null: end_card.queue_free()
 	end_card=_cover()
 	var rows:=_panel(end_card)
-	rows.add_child(_label("쥬라기 시대를 끝냈다",34,CREAM))
-	rows.add_child(_label("10 cm로 떨어진 몸이 %s가 되었다." % tall(hero.h),19,HIT))
+	rows.add_child(_label(stage.words.end,34,CREAM))
+	rows.add_child(_label(stage.words.grown % tall(hero.h),19,HIT))
 	var minutes:=int(stage.stats.time/60.)
-	rows.add_child(_label("걸린 시간  %d분 %d초\n몸무게  %s\n쓰러뜨린 공룡  %d\n먹은 것  %d\n다시 일어난 횟수  %d" % [minutes,int(stage.stats.time)%60,weight(hero.mass),stage.kills,stage.eaten,stage.defeats],18,Color("#dfe6d2")))
-	rows.add_child(_label("다음 시대: 선사 시대 (준비 중)",16,Color("#a9c3b4")))
+	rows.add_child(_label("걸린 시간  %d분 %d초\n몸무게  %s\n%s  %d\n먹은 것  %d\n다시 일어난 횟수  %d" % [minutes,int(stage.stats.time)%60,weight(hero.mass),stage.words.kills,stage.kills,stage.eaten,stage.defeats],18,Color("#dfe6d2")))
+	rows.add_child(_label(stage.words.next_line,16,Color("#a9c3b4")))
 	var foot:=HBoxContainer.new()
 	foot.add_theme_constant_override("separation",10)
 	rows.add_child(foot)
-	var stay:=_button("숲에 남기   Esc")
+	if stage.words.next_scene!="":
+		var on:=_button(stage.words.next+"   Enter")
+		on.pressed.connect(go_on)
+		foot.add_child(on)
+	var stay:=_button(stage.words.stay+"   Esc")
 	stay.pressed.connect(func(): stage.roam_on())
 	foot.add_child(stay)
 	var again:=_button("처음부터 다시")

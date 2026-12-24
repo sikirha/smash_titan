@@ -8,6 +8,7 @@
 - `beast.gd`: 동물의 몸과 공격(`KINDS`). `beast_bot.gd`: 종류별 행동. `dino_rig.gd`, `sauropod_rig.gd`: 그림.
 - `forest.gd`: 숲. 단위는 미터이고 나무는 어디서나 실제 크기. 키 h인 몸에 맞는 먹이와 사물은 추락지에서 약 14h 거리에 있다.
 - `morsel.gd`: 먹이와 조각. `stage_hud.gd`: 목표, 대사, 키 비교 자, 성장 노드 화면.
+- 다른 시대는 이 스크립트를 상속한다(`scripts/iceage/README.md`). 끝 카드에서 Enter를 누르면 선사 시대로 이어지고, 메뉴의 "시대" 줄에서 만들어진 시대를 바로 고른다.
 - `pilot.gd`: 봇이 사람과 같은 입력으로 끝까지 플레이한다.
 
 ## 규칙
