@@ -367,7 +367,7 @@ func hint() -> String:
 			if b.state in ["windup","charge"] and (b.planned=="charge" if "planned" in b else false) and b.facing.dot((hero.at()-b.at()).normalized())>.7: return "창이 온다!  옆으로 피하거나 Q로 막기"
 			if "plate" in b and b.covered()>0 and b.alive() and b.on_feet() and hero.climbers.is_empty() and reach_part=="": return "집을 뽑아 던지거나 같은 곳을 거듭 때려 갑옷 벗기기"
 	if hero.state=="hold" and hero.carry!=null and "wide" in hero.carry: return "좌클릭 휘둘러 치기   R 던지기   우클릭 누르면 돌려 던지기   C 내려놓기"
-	return super.hint()
+	return super.hint().replace("이빨에","창과 방패에").replace("물고 난 틈에","찌르고 난 틈에")
 
 func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	if kind=="throw_burst":
