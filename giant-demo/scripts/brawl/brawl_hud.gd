@@ -174,6 +174,33 @@ func _grapple() -> void:
 	var color:=(GOOD if mine else (BAD if free_>.7 else Color("#e8c25a")))
 	_bar(Rect2(p+Vector2(-80,0),Vector2(160,13)),free_,0.,color)
 	_text(p+Vector2(-100,-8),text,16,CREAM,HORIZONTAL_ALIGNMENT_CENTER,200)
+	if hero.state=="mount": _answer(p)
+
+# What the animal under the knees is up to, and the one key that answers it.
+func _answer(p:Vector2) -> void:
+	var prey=hero.pinning
+	if not "tussle" in prey or prey.tussle==null or prey.tussle.what=="" or prey.limp>0.: return
+	var fight=prey.tussle
+	var at:=p+Vector2(0,-62)
+	if fight.what=="buck":
+		var key:String=camera.key_against(fight.dir)
+		var done:=clampf(fight.leaned/fight.LEAN,0.,1.)
+		var way:Vector2={"A":Vector2.LEFT,"D":Vector2.RIGHT,"W":Vector2.UP,"S":Vector2.DOWN}[key]
+		at+=way*(5.+5.*sin(Time.get_ticks_msec()*.02))
+		canvas.draw_arc(at,34.,-PI*.5,-PI*.5+TAU*done,32,GOOD,6.,true)
+		_cap(at,key,GOOD if done>=1. else CREAM)
+		canvas.draw_colored_polygon(PackedVector2Array([at+way*60.,at+way*42.+way.orthogonal()*12.,at+way*42.-way.orthogonal()*12.]),CREAM)
+	else:
+		# The ring closes on the mark; from there on a fist stops the jaws.
+		var ready:bool=fight.open_to_fist()
+		canvas.draw_arc(at,lerpf(66.,30.,clampf(fight.t/fight.OPEN,0.,1.)),0.,TAU,40,BAD if not ready else HIT,5.,true)
+		_cap(at,"좌클릭",HIT if ready else CREAM)
+
+func _cap(at:Vector2,key:String,color:Color) -> void:
+	var w:=maxf(44.,bold.get_string_size(key,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+18.)
+	canvas.draw_rect(Rect2(at-Vector2(w*.5,22),Vector2(w,44)),Color(INK,.9))
+	canvas.draw_rect(Rect2(at-Vector2(w*.5,22),Vector2(w,44)),color,false,3.)
+	canvas.draw_string(bold,at+Vector2(-w*.5,8),key,HORIZONTAL_ALIGNMENT_CENTER,w,22,color)
 
 func _star(at:Vector2,r:float,color:Color) -> void:
 	var pts:=PackedVector2Array()

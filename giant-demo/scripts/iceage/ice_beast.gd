@@ -24,9 +24,7 @@ const PEOPLE := ["hunter","archer","shaman"]
 const RAMS := ["rhino","elasmotherium","mammoth"]
 const EVEN := .74               # this share of its height and it can be wrestled
 
-var run_data := {}
 var bled := 0.                  # time between two bites of a clinging cat
-var dazed := false              # stunned by its own charge: wide open
 var drumming := 0.
 
 func kinds() -> Dictionary:
@@ -34,14 +32,6 @@ func kinds() -> Dictionary:
 
 func person() -> bool:
 	return kind in PEOPLE
-
-# Runs with the head down and pays for what it runs into.
-# A long run stays dangerous to its last step.
-func data() -> Dictionary:
-	var d:Dictionary=super.data()
-	if state!="charge" or not body.has("run_on"): return d
-	if run_data.is_empty(): run_data=d.merged({"until":body.run_on,"end":body.run_on+.25},true)
-	return run_data
 
 func rams() -> bool:
 	return kind in RAMS
@@ -54,9 +44,7 @@ func swat(who) -> void:
 	super.swat(who)
 
 func tick(dt:float) -> void:
-	if dazed and state!="hurt": dazed=false
 	super.tick(dt)
-	if state=="charge" and rams(): _butt()
 
 # --- a cat on the back ------------------------------------------------------------------
 
@@ -77,35 +65,6 @@ func _dive(dt:float,own:float) -> void:
 
 func _climb(dt:float,own:float) -> void:
 	super._climb(dt,own)
-
-# --- running into things ----------------------------------------------------------------
-
-# The skull arrives long before the middle of the body does.
-func _butt() -> void:
-	if not arena.world.has_method("near"): return
-	var nose:Vector2=ahead(body.long[1]*.88)
-	for thing in arena.world.near(nose,2.6):
-		if thing.down or thing.fall>=0. or thing.soft or h>thing.tough*1.9 or h>7.: continue
-		var off:Vector2=arena.world.offset(thing,nose)
-		if off.length()>thing.r+.06*h or facing.dot(-off)<0.: continue
-		var broke:bool=arena.world.hurt(thing,1.1*pow(h/thing.tough,2.),facing,self)
-		crashed(thing,broke)
-		return
-
-# The world stopped a charge (Forest.collide). broke: the thing gave way.
-func crashed(thing:Dictionary,broke:bool) -> void:
-	if state!="charge" or not rams(): return
-	if thing.tough<.42*h: return
-	daze(1.3 if broke else 2.3)
-	hurt_by(null,(7. if broke else 13.),-facing)
-	arena.note("heavy",self,1.3,position+dir3(facing)*body.long[1]*h+Vector3.UP*.4*h)
-	say("머리를 박았다! 지금이다","good")
-
-func daze(time:float) -> void:
-	enter("hurt")
-	stun=time
-	dazed=true
-	vel*=-.12
 
 # --- a contest of strength -----------------------------------------------------------------
 

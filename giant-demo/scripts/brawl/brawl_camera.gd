@@ -43,6 +43,17 @@ func to_world(stick:Vector2) -> Vector2:
 	var f:=forward()
 	return Vector2(-f.y,f.x)*stick.x+f*stick.y
 
+# The key that leans away from `lean`.
+func key_against(lean:Vector2) -> String:
+	var best:="S"
+	var score:=-INF
+	for k in [["W",Vector2(0,1)],["S",Vector2(0,-1)],["A",Vector2(-1,0)],["D",Vector2(1,0)]]:
+		var s:float=to_world(k[1]).dot(-lean)
+		if s>score:
+			score=s
+			best=k[0]
+	return best
+
 func follow(dt:float) -> void:
 	if hero==null: return
 	var h:float=hero.h

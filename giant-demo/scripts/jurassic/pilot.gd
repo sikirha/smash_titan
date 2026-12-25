@@ -41,6 +41,53 @@ class Hunter extends Bot:
 		i.aim=me.position+me.dir3(me.facing.rotated(1.1*pull))*me.h*3.
 		if big.state in ["windup","punch"] and rng.randf()<dt*6.*skill: _tap("punch")
 
+	# The Brachiosaurus gives at one part at a time.
+	func _climber(dt:float) -> void:
+		var big=foe
+		if not "part" in big:
+			super._climber(dt)
+			return
+		var i=me.intent
+		if me.state!="climb":
+			if big.state in ["down","fall","rise"] or me.stamina<60. and big.state!="bow":
+				super._climber(dt)
+				return
+			var spot:Vector3
+			if big.part==big.FORE: spot=_nearer(big,["fore_l","fore_r"])
+			elif big.part==big.HIND: spot=_nearer(big,["foot_l","foot_r"])
+			else: spot=big.rig.point("head") if big.state=="bow" else big.position+big.dir3(big.facing)*.72*big.h
+			var to:=Vector2(spot.x-me.position.x,spot.z-me.position.z)
+			if to.length()>.35*me.h: i.move=to.normalized()
+			if big.state=="punch" and big.move_name=="sweep" and big.t>.55 and big.t<1.3 and me.state=="move" and rng.randf()<dt*6.*skill: _tap("jump")
+			for m in me.arena.stomp_marks:
+				var off:Vector2=me.at()-Vector2(m.at.x,m.at.z)
+				if off.length()<m.r*1.5: i.move=(off.normalized() if off.length()>.1 else to.normalized().orthogonal())
+			if (big.part<big.NECK or big.state=="bow") and to.length()<1.5*me.h and me.state=="move" and rng.randf()<dt*8.:
+				var at:Vector3=spot+(Vector3.UP*.08*big.h if big.part<big.NECK else Vector3.ZERO)
+				i.aim=at
+				i.ray_from=at+Vector3(0,3.,5.)*me.h
+				i.ray=(at-i.ray_from).normalized()
+				_tap("grab")
+			return
+		if big.state=="shake" or big.state=="fall" or me.stamina<14.:
+			super._climber(dt)
+			return
+		if big.part>=big.NECK:
+			if me.climb_s<.80: i.stick.y=1.
+			elif rng.randf()<dt*9.: _tap("punch")
+			return
+		if not big.weak_here(me):
+			_tap("jump")
+			return
+		climb_plan="ankle"
+		super._climber(dt)
+		climb_plan="ankle"
+
+	func _nearer(big,names:Array) -> Vector3:
+		var a:Vector3=big.rig.point(names[0])
+		var b:Vector3=big.rig.point(names[1])
+		return a if a.distance_to(me.position)<b.distance_to(me.position) else b
+
 	func _on_back(dt:float) -> void:
 		var i=me.intent
 		var big=me.climb_on

@@ -530,6 +530,7 @@ func _touches() -> void:
 			if who.struck.has(id) or f.team==who.team or f.climb_on!=null or f.state in ["ko","held","thrown"] or not touchable(who,f): continue
 			if who.state=="dive" and (f.lying() and who.move_name!="smash" or full and f.bracing()): continue
 			if who.state=="arm" and f.lying(): continue
+			if who.move_name=="sweep" and f.lift>.12*f.h: continue
 			var c:=_meet(before,limb,f,d)
 			if c.is_empty(): continue
 			who.struck[id]=true
@@ -655,7 +656,9 @@ func finish(who,prey,at:Vector3) -> void:
 	last_blow={}
 	note("finish",who,1.2,at)
 	who.say("박살!","good")
-	prey.hurt_by(who,.26*prey.max_hp*power+6.,Vector2.ZERO)
+	var harm:float=.26*prey.max_hp*power+6.
+	if prey.has_method("spend_pin") and prey.state=="down": prey.spend_pin(who,harm,.10)
+	else: prey.hurt_by(who,harm,Vector2.ZERO)
 	for f in foes(who):
 		if f==prey or not f.on_feet(): continue
 		var off:Vector2=f.at()-who.at()
@@ -812,11 +815,14 @@ func climb_hit(who,big,kind:String) -> void:
 	match zone:
 		"ankle","leg":
 			var worn:float=.105 if zone=="ankle" else .045
+			if big.has_method("leg_share"): worn*=big.leg_share(who)
 			big.leg_wear=minf(1.,big.leg_wear+worn/(1.+.45*big.leg_falls)*pow(big.upper_share/(1.-big.upper_share),.6))
 			big.hurt_by(who,.9*heft,Vector2.ZERO)
 			var out:Vector2=Vector2(sin(big.t*7.),cos(big.t*7.))
 			big.unbalance(out*.5)
-			if big.leg_wear>=1.:
+			if big.leg_wear>=1. and big.has_method("give_way"):
+				big.give_way(who)
+			elif big.leg_wear>=1.:
 				# The leg gives way.
 				big.leg_wear=.2
 				big.leg_falls+=1
@@ -826,9 +832,11 @@ func climb_hit(who,big,kind:String) -> void:
 		"back","tail":
 			big.hurt_by(who,1.5*heft,Vector2.ZERO)
 			big.take_blow("chest" if zone=="back" else "tail",who.facing,.3*heft,at)
+			if big.has_method("neck_struck") and big.place_of(who)==big.NECK: big.neck_struck(who,.8*heft)
 		"head":
 			big.hurt_by(who,3.0*lerpf(1.,heft,.6),Vector2.ZERO)
 			big.unbalance(-who.facing.rotated(0.)*-.7)
+			if big.has_method("neck_struck"): big.neck_struck(who,heft)
 	note("hit",who,.6,at)
 
 func headbutt(who,prey) -> void:
@@ -861,6 +869,11 @@ func face_hit(who,prey) -> void:
 func pound(who,prey,scale_:float) -> void:
 	var d:Dictionary=Moves.TABLE.pound
 	var power:=clampf(strength(who,prey,"upper"),.3,1.8)*scale_
+	var fights:bool="tussle" in prey and prey.tussle!=null and who.state=="mount" and scale_>.9
+	if fights and prey.tussle.open_to_fist(): prey.tussle.foiled()
+	if who.harder>0 and who.state=="mount":
+		who.harder-=1
+		power*=prey.tussle.HARDER if fights else 1.
 	var at:Vector3=prey.seat().mark if who.state=="mount" and scale_>.9 else (who.aim_spot if who.state=="hammer" else prey.chest_point())
 	who.freeze=.045
 	prey.freeze=.045
@@ -874,7 +887,13 @@ func pound(who,prey,scale_:float) -> void:
 		prey.pin_escape=maxf(0.,prey.pin_escape-.05*power)
 		prey.pummel+=.20*power/(1.+.35*prey.dazes)
 		if prey.pummel>=1.: prey.start_daze()
-	prey.hurt_by(who,d.damage*power,Vector2.ZERO)
+	var harm:float=d.damage*power
+	if not prey.has_method("pin_room"):
+		prey.hurt_by(who,harm,Vector2.ZERO)
+		return
+	# The big ones take only so much on the ground before they heave whoever it is off.
+	prey.spend_pin(who,harm,0.)
+	if prey.alive() and prey.pin_room()<=0. and prey.pinned_by!=null: prey.break_out()
 
 # Whatever is in the hands makes a club.
 func club(who,d:Dictionary) -> void:
@@ -1371,7 +1390,7 @@ func _pounce_on_fallen() -> void:
 		if not who.keen or not who.alive() or not who.state in ["move","brace"] or who.carry!=null or not who.climbers.is_empty() or who.lift>0.: continue
 		if who.intent.held("kick") or who.intent.held("brace"): continue
 		for f in foes(who):
-			if f.state!="down" or f.hit_by!=who or clock-f.hit_at>3.2 or f.pinned_by!=null or not f.alive() or f.down_left<.25: continue
+			if f.state!="down" or f.hit_by!=who or clock-f.hit_at>3.2 or f.pinned_by!=null or not f.alive() or f.down_left<.25 or "roused" in f and f.roused>clock: continue
 			if f.h>who.h*Moves.CLIMB_RATIO or f.h*2.<who.h: continue
 			if nearest_skin(who,f).gap>1.2*who.h: continue
 			var to:Vector2=f.lying_spot()-who.at()
@@ -1456,7 +1475,7 @@ func _crash(f,g,dir:Vector2,closing:float) -> void:
 
 # Walking over an animal many times lighter, or landing on it, squashes it.
 func _tread(big,small) -> bool:
-	if big.team==small.team or big.mass<5.*small.mass or not small.alive() or small.grace>0.: return false
+	if big.team==small.team or big.mass<5.*small.mass or not small.alive() or small.grace>0. or small.has_method("spared_by") and small.spared_by(big): return false
 	var under:=false
 	if big.state=="dive": under=big.lift_vel<0. and big.lift<.45*small.h and small.at().distance_to(big.at()+big.facing*.2*big.h)<.32*big.h+small.radius()
 	elif big.state in ["move","arm"] and big.pace()>.3:

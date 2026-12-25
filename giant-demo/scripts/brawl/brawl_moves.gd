@@ -43,6 +43,7 @@ const TABLE := {
 	"charge":   {"hit":.0,"until":1.15,"end":1.4,"reach":.26,"power":4.9,"knock":2.0,"damage":11.,"stun":.4,"limb":"all","at":.45,"blockable":true,"touch":"ram"},
 	"pounce":   {"hit":.06,"until":.70,"end":.90,"reach":.24,"power":4.6,"knock":1.4,"damage":10.,"stun":.4,"limb":"all","at":.70,"blockable":true,"touch":"ram"},
 	"tail":     {"hit":.50,"until":.70,"end":1.10,"reach":1.15,"power":3.6,"knock":1.5,"damage":9.,"stun":.35,"limb":"lower","at":.18,"behind":true,"arc":1.75,"hop":true,"touch":"tail"},
+	"sweep":    {"hit":.70,"until":1.36,"end":1.45,"reach":.2,"power":3.4,"knock":1.6,"damage":9.,"stun":.4,"limb":"upper","at":.10,"touch":"neck","hop":true},
 	"swipe":    {"hit":.40,"until":.58,"end":1.05,"reach":.62,"power":3.2,"knock":1.5,"damage":10.,"stun":.40,"limb":"upper","at":.55,"touch":"paw","side":.5},
 	"toss":     {"hit":.36,"until":.52,"end":1.00,"reach":.55,"power":3.6,"knock":1.1,"damage":10.,"stun":.40,"limb":"upper","at":.50,"touch":"horn"},
 	"jab_spear": {"hit":.30,"until":.42,"end":.80,"reach":.70,"power":1.6,"knock":.5,"damage":9.,"stun":.2,"limb":"upper","at":.55},

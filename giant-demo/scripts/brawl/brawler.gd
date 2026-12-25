@@ -148,6 +148,8 @@ var wiggle_dir := Vector2.ZERO
 var pinning = null
 var pinned_by = null
 var pin_escape := 0.
+var rocked := Vector2.ZERO        # thrown about on the back of something that bucks (Tussle)
+var harder := 0                 # blows that land harder after riding that out
 var lock_with = null
 var lock_meter := 0.
 
@@ -410,7 +412,10 @@ func say(word:String,tone:="plain") -> void:
 	if arena!=null: arena.word(self,word,tone)
 
 func enter(next:String,name:="") -> void:
-	if state in ["stomp","mount"] and next!=state: _unpin()
+	if state in ["stomp","mount"] and next!=state:
+		_unpin()
+		rocked=Vector2.ZERO
+		harder=0
 	if state=="tug" and next!="tug": _let_tail()
 	if next!="mount": ending=false
 	state=next
@@ -654,7 +659,7 @@ func _down(_dt:float,own:float) -> void:
 	if pinned_by!=null:
 		var share:float=pinned_by.mass/mass
 		if stays_pinned(share):
-			pin_escape+=own*.22+(.11/share if shook else 0.)
+			pin_escape+=pin_strain(own,share,shook)
 			if pin_escape<1.: return
 		var top=pinned_by
 		top._unpin()
@@ -665,6 +670,10 @@ func _down(_dt:float,own:float) -> void:
 		down_left=0.
 	down_left-=own/nimble+(.09 if shook else 0.)
 	if down_left<=0.: enter("rise")
+
+# How fast someone held down works loose.
+func pin_strain(own:float,share:float,shook:bool) -> float:
+	return own*.22+(.11/share if shook else 0.)
 
 func _rise(_dt:float,_own:float) -> void:
 	vel=Vector2.ZERO
@@ -907,6 +916,7 @@ func _mount(dt:float,_own:float) -> void:
 	var flat:=Vector2(leap_from.x,leap_from.z).lerp(spot,k)
 	position=Vector3(flat.x,0.,flat.y)
 	position.y=arena.ground(position)+sin(PI*k)*mount_hop*h+place.high*k
+	position+=dir3(rocked)*.12*h+Vector3.UP*.05*h*rocked.length()
 	facing=facing.slerp(place.dir,1.-exp(-14.*dt)).normalized() if facing.dot(place.dir)>-.95 else facing.rotated(.2)
 	look=facing
 	lift=0.
@@ -944,7 +954,9 @@ func _mount(dt:float,_own:float) -> void:
 		hand=1-hand
 		struck.clear()
 		arena.note("swing",self)
-	off_left=off_left+dt if intent.move.length()>.6 else 0.
+	off_left=off_left+dt if intent.move.length()>.6 else minf(0.,off_left)
+	# Leaning against a buck is no wish to get off, nor is letting go of the key a little late.
+	if "tussle" in prey and prey.tussle!=null and (prey.tussle.what!="" or prey.tussle.after>0.): off_left=-.45
 	if prey.limp>0. and press("jump"):
 		ending=true
 		t=0.

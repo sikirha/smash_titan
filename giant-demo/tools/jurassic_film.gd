@@ -155,6 +155,27 @@ func mount(n:int) -> void:
 		tap("grab")
 	if n>70 and n%16==0: tap("punch")
 
+# Astride a fresh fall; it bucks (answered or not) or bends round to bite.
+func _astride(what:String,n:int,answer:bool) -> void:
+	if n<0:
+		place(me.at(),.2*foe.h,1.)
+		foe.start_fall(Vector2(0,-1))
+	if n==0:
+		foe.enter("down")
+		foe.down_left=9.
+		me.start_mount(foe)
+	if n==40:
+		foe.tussle._start()
+		foe.tussle.what=what
+		foe.tussle.dir=Vector2(1,0) if what=="buck" else Vector2.ZERO
+	me.intent.move=-foe.tussle.dir if answer and foe.tussle.what=="buck" else Vector2.ZERO
+
+func buck(n:int) -> void: _astride("buck",n,false)
+
+func buckheld(n:int) -> void: _astride("buck",n,true)
+
+func snap(n:int) -> void: _astride("snap",n,false)
+
 func tread(n:int) -> void:
 	if n<0: place(me.at(),.8*me.h,1.)
 	me.intent.move=Vector2(1,0)

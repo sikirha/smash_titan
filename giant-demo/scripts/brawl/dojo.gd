@@ -280,6 +280,10 @@ func hint() -> String:
 			if hero.pinning!=null: return "우클릭을 누르고 있으면 계속 밟아 눌러요"
 		"mount":
 			if hero.pinning!=null and is_instance_valid(hero.pinning) and hero.pinning.limp>0.: return "기절!   E 두 주먹으로 끝내기"
+			if hero.pinning!=null and "tussle" in hero.pinning and hero.pinning.tussle!=null:
+				var fight=hero.pinning.tussle
+				if fight.what=="buck": return "%s 누르고 버티기!  주먹은 잠깐 멈추기" % _against(fight.dir)
+				if fight.what=="snap": return "물려고 한다!  입이 벌어지면 좌클릭"
 			return "좌클릭 연타로 기절시키기   E 일어나기"
 		"coil": return "누르고 있으면 더 높이"
 		"dive":
@@ -312,14 +316,7 @@ func hands_hint(p) -> String:
 	return "F 훔쳐 먹기   R 집기" if p.has_meta("good") else "R 집기"
 
 func _against(lean:Vector2) -> String:
-	var best:="S"
-	var score:=-INF
-	for k in [["W",Vector2(0,1)],["S",Vector2(0,-1)],["A",Vector2(-1,0)],["D",Vector2(1,0)]]:
-		var s:float=camera.to_world(k[1]).dot(-lean)
-		if s>score:
-			score=s
-			best=k[0]
-	return best
+	return camera.key_against(lean)
 
 # Spark, camera push and sound of a blow, all from its force, place and direction.
 func _blow_landed(b:Dictionary,at:Vector3,force:float,near:float) -> String:

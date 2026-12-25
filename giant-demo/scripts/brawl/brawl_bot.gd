@@ -97,6 +97,7 @@ func _emergency(dt:float) -> bool:
 			return true
 		"mount":
 			if me.pinning!=null and me.pinning.limp>0. and not me.ending: _tap("jump")
+			elif _ridden(dt): pass
 			elif me.spent and rng.randf()<dt*lerpf(4.,9.,skill): _tap("punch")
 			return true
 		"leap": return true
@@ -104,6 +105,21 @@ func _emergency(dt:float) -> bool:
 			_carrying(dt)
 			return true
 	return false
+
+# Answers what the animal under it does, as late and as unsure as it is skilled.
+var misread := false
+var read_of := ""
+
+func _ridden(_dt:float) -> bool:
+	if me.pinning==null or not "tussle" in me.pinning or me.pinning.tussle==null: return false
+	var fight=me.pinning.tussle
+	if fight.what!=read_of:
+		read_of=fight.what
+		misread=rng.randf()>.55+.45*skill
+	if fight.what=="" or misread or fight.t<reaction(): return false
+	if fight.what=="buck": me.intent.move=-fight.dir
+	elif fight.open_to_fist(): _tap("punch")
+	return true
 
 func _carrying(_dt:float) -> void:
 	var i=me.intent

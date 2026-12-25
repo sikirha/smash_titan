@@ -7,6 +7,7 @@ extends "res://scripts/brawl/dojo.gd"
 #   godot --path giant-demo res://jurassic.tscn
 
 const Beast := preload("res://scripts/jurassic/beast.gd")
+const Colossal := preload("res://scripts/jurassic/colossal.gd")
 const BeastBot := preload("res://scripts/jurassic/beast_bot.gd")
 const DinoRig := preload("res://scripts/jurassic/dino_rig.gd")
 const SauropodRig := preload("res://scripts/jurassic/sauropod_rig.gd")
@@ -30,13 +31,13 @@ const CHAPTERS := [
 	{"id":"compy","name":"콤프소그나투스 무리","goal":"콤프 무리 사냥","kind":"compsognathus","floor":3.4,"ready":9.5,"count":3,
 		"line":"풀숲에서 세 마리가 몰려다닌다. 하나씩 떼어 놓아야 한다.","go":"무리 사냥을 시작하자. 하나를 집어 던지면 나머지도 맞는다.","won":"무리가 흩어졌다."},
 	{"id":"raptor","name":"랩터 한 쌍","goal":"랩터 한 쌍 쓰러뜨리기","kind":"raptor","floor":13.,"ready":72.,"count":2,
-		"line":"저 둘은 뛰어올라 덮친다. 나무만큼 커진 다음에 만나자.","go":"랩터가 웅크리면 Q. 막으면 랩터가 나뒹군다.","won":"이제 숲이 허리 아래로 보인다."},
+		"line":"저 둘은 뛰어올라 덮친다. 나무만큼 커진 다음에 만나자.","go":"한 마리가 앞에서 약 올리면 다른 하나는 뒤에 있다. 돌아서서 Q로 막자.","won":"이제 숲이 허리 아래로 보인다."},
 	{"id":"dilophosaurus","name":"딜로포사우루스","goal":"볏공룡 쓰러뜨리기","kind":"dilophosaurus","floor":90.,"ready":520.,"count":1,
 		"line":"볏 달린 사냥꾼은 멀리서 독침을 뱉는다. 소철과 통나무를 부수며 커지자.","go":"독침은 옆으로 피하고, 꼬리를 잡아 Q로 버티며 당기자.","won":"볏공룡이 쓰러졌다."},
 	{"id":"rex","name":"티라노사우루스","goal":"티라노 쓰러뜨리기","kind":"rex","floor":640.,"ready":4600.,"count":1,
-		"line":"땅이 울린다. 이 숲의 왕이다. 둥지와 큰 바위까지 먹어 치우자.","go":"물리면 WASD를 흔들어 빠져나와라. 물고 난 뒤가 등에 올라탈 틈이다.","won":"숲의 왕이 바뀌었다."},
+		"line":"땅이 울린다. 이 숲의 왕이다. 둥지와 큰 바위까지 먹어 치우자.","go":"달려들면 큰 나무나 바위 앞에서 비켜라. 머리를 박으면 그때가 기회다.","won":"숲의 왕이 바뀌었다."},
 	{"id":"boss","name":"브라키오사우루스","goal":"브라키오에 매달려 무너뜨리기","kind":"brachiosaurus","floor":5200.,"ready":6200.,"count":1,
-		"line":"처음 눈떴을 때 나를 넘어간 그 발. 이제 올려다볼 만하다.","go":"다리나 꼬리를 가리키고 R로 매달려라. 걷는 다리에 Q로 버티면 걸려 넘어진다.","won":"가장 큰 것이 무너졌다."},
+		"line":"처음 눈떴을 때 나를 넘어간 그 발. 이제 올려다볼 만하다.","go":"빛나는 앞다리를 가리키고 R. 때리거나, 걸을 때 Q로 버티면 꺾인다.","won":"가장 큰 것이 무너졌다."},
 ]
 
 # Who lives where, in metres from the crater. role: the chapter it answers for.
@@ -135,6 +136,10 @@ var tries := 0                  # defeats in this chapter: each one makes the ne
 var brace_t := 0.
 var free_roam := false
 var far_tick := 0
+var feuds := false              # animals hunt one another as well
+var quiet := 0.                 # seconds without anything going on
+var hunts := 0                  # chases seen so far
+var weak_marks := []
 var edge := Forest.EDGE         # how far from the middle the world goes
 
 func _ready() -> void:
@@ -208,8 +213,8 @@ func make_world():
 func make_match():
 	return Match.new()
 
-func make_beast(_kind:String):
-	return Beast.new()
+func make_beast(kind:String):
+	return Colossal.new() if kind=="brachiosaurus" else Beast.new()
 
 func make_rig(kind:String):
 	return SauropodRig.new() if kind=="brachiosaurus" else DinoRig.new()
@@ -260,6 +265,9 @@ func _save() -> void:
 
 func start(c:Dictionary) -> void:
 	clear()
+	feuds=era=="jurassic"
+	quiet=0.
+	hunts=0
 	minds.clear()
 	beasts.clear()
 	choice=c
@@ -342,7 +350,8 @@ func _animal(a:Dictionary,index:int):
 	f.set_kind(a.kind)
 	f.setup(a.mass,hero.ref_height)
 	f.title=a.title
-	f.team=1
+	f.team=1 if not feuds else 1+Beast.KINDS.keys().find(a.kind)
+	f.kept=.35 if feuds and a.role!="" else 0.
 	f.set_meta("role",a.role)
 	f.position=Vector3(a.at.x,0,a.at.y)
 	f.facing=Vector2.from_angle(index*1.7)
@@ -424,6 +433,7 @@ func _physics_process(dt:float) -> void:
 	_harvest(step)
 	_feed_the_land(step)
 	_engaged()
+	if feuds: _stir(step)
 	if scene!="": _play_scene(step,dt)
 	else:
 		camera.follow(dt)
@@ -435,6 +445,7 @@ func _physics_process(dt:float) -> void:
 		if r[1]!=hero and not r[1] in rivals: r[0].hide()
 	_show_marks()
 	_show_reach()
+	_show_weak()
 	hud.hint_text="" if locked or scene!="" else hint()
 	hud.refresh(dt)
 	_judge(dt)
@@ -545,6 +556,7 @@ func goal_text() -> String:
 	var c:Dictionary=chapters[chapter]
 	var left:=targets().size()
 	if not ready_told: return "먹고 부수며 커지기   %s / %s" % [hud.weight(hero.mass),hud.weight(c.ready)]
+	if c.id=="boss" and feuds: return _stage_text()
 	if int(c.count)>1: return "%s   %d / %d" % [c.goal,int(c.count)-left,int(c.count)]
 	return c.goal
 
@@ -692,7 +704,7 @@ func _harvest(_dt:float) -> void:
 		var swallowed:bool=not b.visible
 		if not swallowed and b.t<(1.6 if b.get_meta("role")!="boss" else 4.): continue
 		if not swallowed:
-			var total:float=minf(.5*b.prime,feast*hero.prime)
+			var total:float=minf(.5*b.prime,feast*hero.prime)*(.6 if b.get("slain") else 1.)
 			var line:Array=b.lying_line()
 			var leaves:=remains(b)
 			for k in 7:
@@ -702,7 +714,7 @@ func _harvest(_dt:float) -> void:
 				p.kick(Vector2.from_angle(k*2.4)*.7*hero.h,1.6*hero.h)
 			world.dust(b.position+Vector3.UP*.1*b.h,.5*b.h,Color("#e8d3a8"))
 		if b.get_meta("role")=="boss" and not swallowed: growth.add("special",2.)
-		kills+=1
+		if not b.get("slain"): kills+=1
 		_remove(b)
 
 func _remove(b) -> void:
@@ -714,7 +726,12 @@ func _remove(b) -> void:
 	var i:=beasts.find(b)
 	beasts.remove_at(i)
 	minds.remove_at(i)
-	for m in minds: m.pack=m.pack.filter(func(o): return o.me!=b)
+	for m in minds:
+		m.pack=m.pack.filter(func(o): return o.me!=b)
+		if "feared" in m and m.feared==b: m.feared=null
+		if m.foe==b:
+			if not b.alive(): m._won(b)
+			else: m.foe=hero
 	game.fighters.erase(b)
 	rivals.erase(b)
 	for r in rings.duplicate():
@@ -756,7 +773,7 @@ func _engaged() -> void:
 		var b=beasts[i]
 		if b.state=="ko" and b.t>1.: continue
 		var d:float=b.at().distance_to(hero.at())
-		var on:bool=minds[i].hunting() and d<maxf(7.*b.h,8.*hero.h) or hero.climb_on==b or hero.carry==b or b.carry==hero or hero.tail_of==b
+		var on:bool=minds[i].hunting() and minds[i].foe==hero and d<maxf(7.*b.h,8.*hero.h) or hero.climb_on==b or hero.carry==b or b.carry==hero or hero.tail_of==b
 		on=on or b.hp<b.max_hp and d<3.*maxf(b.h,hero.h)
 		if on: near.append([d,b])
 	near.sort_custom(func(a,b): return a[0]<b[0])
@@ -771,6 +788,10 @@ func _happened(kind:String,who,at:Vector3,force:float) -> void:
 	if slow>before:
 		if stats.time-last_slow<5. and kind!="finish" or scene!="": slow=before
 		else: last_slow=stats.time
+	if kind=="stage":
+		slow=.9
+		camera.kick(1.2)
+		hud.line(STAGE_LINES[clampi(who.part-1,0,2)],5.)
 	if kind=="bite" and who==hero: growth.add("protein",.6)
 	if kind=="throw" and who==hero and lesson>=0 and lessons[lesson].id=="throw": did+=1
 
@@ -786,6 +807,7 @@ func hint() -> String:
 			var on=hero.climb_on
 			if on.state in ["shake","fall"]: return super.hint()
 			match hero.climb_zone():
+				_ when "part" in on and on.part>=on.NECK: return "좌클릭 목 때리기   W 머리로 오르기   흔들면 Q"
 				"ankle","leg": return "Q 버티기: 걸을 때 발 걸기   좌클릭 때리기   W 오르기   E 뛰어내리기"
 				"tail": return "Q 버티기: 움직일 때 넘어뜨리기   W 등으로 오르기   좌클릭 때리기"
 				"back": return "좌클릭 때리기   F 뜯어 먹기   W 목으로   흔들면 Q"
@@ -828,6 +850,116 @@ func _show_reach() -> void:
 	reach_mark.position=at
 	reach_mark.scale=Vector3.ONE*.055*hero.h*(1.+.15*sin(stats.time*9.))
 	reach_mark.material_override.albedo_color=Color(1.,.3,.2,.85) if shut else Color(.35,1.,.85,.85)
+
+# --- animals among themselves -----------------------------------------------------------------------
+
+# When nothing has happened for a while something runs by with something bigger behind it.
+const KIND_BY_WEIGHT := [["repenomamus",5.],["compsognathus",26.],["raptor",240.],["dilophosaurus",1300.],["rex",INF]]
+const YOUNG := {"repenomamus":"레페노마무스","compsognathus":"콤프소그나투스","raptor":"어린 랩터","dilophosaurus":"어린 딜로포사우루스","rex":"어린 티라노사우루스"}
+
+func _kind_for(kilos:float) -> int:
+	for i in KIND_BY_WEIGHT.size():
+		if kilos<KIND_BY_WEIGHT[i][1]: return i
+	return KIND_BY_WEIGHT.size()-1
+
+func _stir(dt:float) -> void:
+	for i in range(beasts.size()-1,-1,-1):
+		# Passers-by leave for good once they are out of sight.
+		var b=beasts[i]
+		if b.has_meta("passing") and b.state=="move" and minds[i].feeding<=0. and b.at().distance_to(hero.at())>24.*hero.h+3.*b.h and minds[i].foe==hero and not minds[i].hunting(): _remove(b)
+	if scene!="" or lesson>=0 or not hero.alive() or chapter<1 or chapter>5 or result!="": return
+	var busy:bool=not rivals.is_empty() or beasts.any(func(b): return b.has_meta("passing"))
+	quiet=0. if busy else quiet+dt
+	# Not on the doorstep of the fight that is to come.
+	if quiet<(8. if hunts==0 else 13.): return
+	if ready_told and targets().any(func(b): return b.at().distance_to(hero.at())<14.*hero.h): return
+	if _start_chase(): quiet=0.
+	else: quiet-=1.5
+
+func _start_chase() -> bool:
+	var h:float=hero.h
+	var small:float=hero.prime*world.rng.randf_range(.38,.6)
+	var large:float=hero.prime*world.rng.randf_range(1.15,1.6)
+	var low:=_kind_for(small)
+	var high:=_kind_for(large)
+	if high==0: high=1
+	if low>=high: low=high-1
+	if not KIND_BY_WEIGHT[low][0] in BeastBot.DIET.get(KIND_BY_WEIGHT[high][0],[]): return false
+	# Across the picture from one side to the other, a few steps up the screen from the giant.
+	var side:=1. if world.rng.randf()<.5 else -1.
+	for tries_ in 14:
+		var row:float=world.rng.randf_range(-3.6,1.8)*h
+		var from:Vector2=hero.at()+Vector2(side*12.*h,row)
+		var to:Vector2=hero.at()+Vector2(-side*26.*h,row)
+		if from.length()>edge-3.*h or not world.free_spot(from,.12*h) or not world.free_spot(from+Vector2(side*2.6*h,0),.2*h): continue
+		var prey=_passer(KIND_BY_WEIGHT[low][0],small,from,Vector2(-side,0))
+		var hunter=_passer(KIND_BY_WEIGHT[high][0],large,from+Vector2(side*2.6*h,0),Vector2(-side,0))
+		prey.spur=.80
+		hunter.spur=1.02
+		mind_of(prey).haven=to
+		mind_of(prey).feared=hunter
+		mind_of(hunter)._after(prey)
+		for b in [prey,hunter]:
+			mind_of(b).home=to
+			mind_of(b).target=to
+		sound.play("growl",hunter.position,hunter.h/ref,.8)
+		hunts+=1
+		if hunts==1: hud.line("저 녀석들도 서로 잡아먹는다. 끼어들까, 남은 걸 노릴까.",5.)
+		return true
+	return false
+
+func _passer(kind:String,kilos:float,at:Vector2,dir:Vector2):
+	var f=_animal({"kind":kind,"mass":kilos,"at":at,"role":"","title":YOUNG[kind],"ignore":.45},100+hunts*2+beasts.size())
+	f.set_meta("passing",true)
+	f.facing=dir
+	f.look=dir
+	mind_of(f).see=2.6
+	return f
+
+# A mouthful from the kill: the meat lying nearest is gone.
+func bite_off(who,at:Vector2) -> void:
+	sound.play("bite",who.position,who.h/ref,.5)
+	world.dust(Vector3(at.x,.1*who.h,at.y),.08*who.h,Color("#c8654c"))
+	for p in game.props:
+		if p.gone or p.held_by!=null or not p.bit or p.pulled>0. or Vector2(p.position.x,p.position.z).distance_to(at)>1.1*who.h: continue
+		p.gone=true
+		p.hide()
+		return
+
+# --- the last one, step by step -----------------------------------------------------------------------
+
+const STAGE_LINES := ["앞다리가 꺾였다! 머리로 달려가자. 다음은 뒷다리, 꼬리를 조심.","뒷다리도 끝났다! 이제 목을 땅에 휘두른다. 뛰어넘고, 머리가 땅에 닿아 있을 때 R.","목이 꺾였다! 머리를 끝장내자!"]
+
+func colossus():
+	for b in beasts:
+		if "part" in b and b.alive(): return b
+	return null
+
+func _stage_text() -> String:
+	var big=colossus()
+	if big==null: return chapters[chapter].goal
+	return ["1/3  앞다리에 매달려 꺾기","2/3  뒷다리에 매달려 꺾기","3/3  땅에 닿은 머리를 R로 잡고 목 꺾기","쓰러진 머리를 때려 끝내기"][big.part]
+
+# Where it gives: a pulsing light on both legs, or on the neck.
+func _show_weak() -> void:
+	var big=colossus() if feuds and chapter==chapters.size()-1 and scene=="" else null
+	var spots:=[]
+	if big!=null and big in rivals and big.on_feet():
+		match big.part:
+			big.FORE: spots=[big.rig.point("fore_l"),big.rig.point("fore_r")]
+			big.HIND: spots=[big.rig.point("foot_l"),big.rig.point("foot_r")]
+			_: spots=[big.rig.point("head")]
+	while weak_marks.size()<2:
+		var m:=reach_mark.duplicate()
+		m.material_override=reach_mark.material_override.duplicate()
+		add_child(m)
+		weak_marks.append(m)
+	for i in 2:
+		weak_marks[i].visible=i<spots.size()
+		if i>=spots.size(): continue
+		weak_marks[i].position=spots[i]+Vector3.UP*.05*big.h
+		weak_marks[i].scale=Vector3.ONE*.075*big.h*(1.+.15*sin(stats.time*5.))
+		weak_marks[i].material_override.albedo_color=Color(1.,.62,.15,.30+.12*sin(stats.time*5.))
 
 # --- losing and winning ------------------------------------------------------------------------------
 

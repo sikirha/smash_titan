@@ -526,6 +526,9 @@ func _pose(f,own:float,pace:float) -> void:
 	_swing_nose(f,curl)
 	for i in 4: _step_leg(i,f,pace,rear,scrape,lift_paw,reach_paw)
 
+func _gape(wide:float) -> void:
+	jawbone.rotation.x+=wide
+
 func _aim_jaws(f,out:float) -> void:
 	for pass_ in 2:
 		var goal:=to_local(f.bite_at)

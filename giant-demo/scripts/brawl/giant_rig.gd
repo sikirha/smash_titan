@@ -589,6 +589,8 @@ func _footing(f,size:float,turn:Basis) -> Transform3D:
 		var k:=smoothstep(0.,1.,clampf(f.t/f.leap_time,0.,1.)) if not f.spent else 1.
 		var both:float=0. if not f.ending else -.45*smoothstep(0.,.22,f.t)*(1.-smoothstep(.26,.38,f.t))+.55*smoothstep(.26,.38,f.t)*(1.-smoothstep(.55,.80,f.t))
 		b=Basis(turn.x,.30*k+.12*_pound_down(f)+both)*turn
+		# Thrown over by a buck, or leaning against it.
+		if f.rocked.length()>.01: b=Basis(Vector3(f.rocked.y,0,-f.rocked.x).normalized(),.55*f.rocked.length())*b
 		return Transform3D(b,at+Vector3.DOWN*.27*f.h*k)
 	var amount:float=f.lying_amount()
 	if amount>0.:

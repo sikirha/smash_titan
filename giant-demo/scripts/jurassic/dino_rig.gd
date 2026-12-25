@@ -199,6 +199,7 @@ func sync(f,dt:float) -> void:
 	_feel(f,dt)
 	_place(f)
 	_pose(f,own,pace)
+	_writhe(f)
 	if f.state=="held": _settle(f)
 	_flatten(f)
 	_look(f,dt)
@@ -254,6 +255,25 @@ func _feel(f,dt:float) -> void:
 		var to:Vector2=(f.tugged_by.at()-f.ahead(-.3)).normalized()
 		goal=clampf((-f.facing).angle_to(to),-1.3,1.3)
 	tail_aim=lerpf(tail_aim,goal,1.-exp(-9.*dt))
+
+# Under somebody's knees: throws itself over to one side, or bends round to bite.
+func _writhe(f) -> void:
+	if not "tussle" in f or f.tussle==null or f.pinned_by==null or f.tussle.what=="": return
+	var k:float=f.tussle.heave()
+	if k!=0.:
+		var way:Vector2=f.tussle.dir
+		var turn:=Basis(Vector3(way.y,0,-way.x),.42*k)
+		var low:Vector3=f.position
+		global_transform=Transform3D(Basis.IDENTITY,low+Vector3.UP*.07*f.h*absf(k))*Transform3D(turn,Vector3.ZERO)*Transform3D(Basis.IDENTITY,-low)*global_transform
+	var out:float=f.tussle.reach()
+	if out>0.:
+		f.bite_at=f.pinned_by.chest_point()
+		_gape(.75*smoothstep(.1,.8,out)*(1.-smoothstep(.93,1.,out)))
+		_aim_jaws(f,out)
+		_aim_jaws(f,out)
+
+func _gape(wide:float) -> void:
+	v.mandible.rotation.x+=wide
 
 # Trodden on: pressed into the ground.
 func _flatten(f) -> void:

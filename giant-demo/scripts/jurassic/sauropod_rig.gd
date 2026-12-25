@@ -145,6 +145,7 @@ func shapes() -> Array:
 	return out
 
 func limb(name:String) -> Array:
+	if name=="neck": return [neck[1].global_position,point("jaw"),.045*who_h]
 	if name=="tail": return [tail[1].global_position,tail[-1].to_global(Vector3(0,0,-.13)),.03*who_h]
 	return [neck[3].global_position,point("jaw"),.04*who_h]
 
@@ -208,12 +209,23 @@ func _pose(f,own:float,pace:float) -> void:
 		var low:float=gaze.y*[.42,.16,.10,.08,.06][i] if f.hunting else -.05*graze
 		neck[i].rotation=Vector3(lerpf(up+low+bow*.10-rear*.05-tip_ahead*.25,[-.20,-.05,.0,.05,.05][i],down)+.015*sin(clock*.9-i*.6),
 			gaze.x*.20+tip_side*.30+shake_*.22+.02*sin(clock*.7-i*.5)-yaw_rate*.03+sin(clock*7.-i)*.08*struggle,side*down*.06)
+	_lay_neck(f)
 	skull.rotation=Vector3(lerpf(.72-gaze.y*.25+rear*.2,.1,down),gaze.x*.15-shake_*.3,0)
+	if "laid" in f: skull.rotation.x=lerpf(skull.rotation.x,-.35,f.laid*(1.-down))
 	jawbone.rotation.x=.05+.03*maxf(0.,sin(clock*2.3))+(.35 if f.state in ["windup","slam","teeter","shake"] else 0.)+.3*down*float(f.state=="ko")
 	for i in 6:
 		var k:float=1./(1.+.3*i)
 		tail[i].rotation=Vector3((-.13 if i<3 else .05)*(1.-down)-rear*.05,.05*sin(clock*.9-i*.7)+.05*sin(phase-i*.5)*walk+(wind*.28-whip*.62)*(.7+.12*i)*-f.tail_side-tail_flinch*.12+tip_side*.25*k+shake_*.28+sin(clock*6.-i)*.08*struggle,0)
 	for i in 4: _pillar(i,f,pace,rear)
+
+# The neck brought down to the ground in front, and swung across it.
+func _lay_neck(f) -> void:
+	if not "laid" in f or f.laid<=.001: return
+	var k:float=smoothstep(0.,1.,f.laid)*(1.-down)
+	for i in 5:
+		var flat:=Vector3([.50,.30,.12,-.12,-.20][i],f.swept*[.38,.26,.18,.12,.08][i],0)
+		neck[i].rotation=neck[i].rotation.lerp(flat,k)
+	trunk.rotation.x+=.10*k
 
 func _pillar(i:int,f,pace:float,rear:float) -> void:
 	var name:String=LEGS[i][0]

@@ -9,11 +9,12 @@ extends "res://scripts/brawl/brawler.gd"
 const KINDS := {
 	"repenomamus":   {"stature":1.,"long":[.55,.75],"girth":.27,"speed":[.55,1.75],"keen":0.85,"turn":9.,"hp":62.,"upper":.52,"frail":2.6,"moves":["nip","charge"]},
 	"compsognathus": {"stature":1.,"long":[.45,.55],"girth":.14,"speed":[.7,2.05],"keen":0.92,"turn":12.,"hp":34.,"upper":.52,"frail":5.,"timid":true,"moves":["nip"]},
-	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"keen":0.95,"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"moves":["bite","pounce"]},
-	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"keen":0.82,"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"moves":["bite","spit","tail"]},
-	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"keen":0.85,"turn":4.6,"hp":200.,"upper":.64,"frail":1.6,"moves":["bite","chomp","charge","tail"]},
+	"raptor":        {"stature":1.,"long":[.50,.60],"girth":.16,"speed":[.6,1.95],"keen":0.95,"turn":9.,"hp":80.,"upper":.55,"frail":3.4,"notice":{"pounce":.52},"moves":["bite","pounce"]},
+	"dilophosaurus": {"stature":1.,"long":[.45,.55],"girth":.16,"speed":[.5,1.6],"keen":0.82,"turn":6.,"hp":120.,"upper":.58,"frail":2.4,"sturdy":.32,"moves":["bite","spit","tail"]},
+	"rex":           {"stature":1.,"long":[.45,.60],"girth":.19,"speed":[.42,1.45],"keen":0.85,"turn":4.6,"hp":240.,"upper":.64,"frail":1.6,"sturdy":.20,"rams":true,"steer":.32,"run_on":1.55,"skid":.75,"moves":["bite","chomp","charge","tail"]},
 	"brachiosaurus": {"stature":1.47,"long":[.42,.42],"girth":.15,"speed":[.24,.40],"keen":0.8,"turn":2.2,"hp":420.,"upper":.60,"frail":1.,"huge":true,"moves":["tail"]},
 }
+const Tussle := preload("res://scripts/brawl/tussle.gd")
 const WINDUP := {"charge":.62,"pounce":.42,"spit":.5,"tail":.0}
 
 var kind := "raptor"
@@ -30,6 +31,15 @@ var bite_at := Vector3.ZERO     # where the jaws are going
 var tail_side := 1.             # which way the tail whips
 var turn_rate := 0.             # radians per own second, smoothed
 var flat := false               # trodden into the ground
+var tussle = null               # fights back while someone kneels on it (Tussle)
+var pin_lost := 0.              # health lost to fists on the ground lately (body.sturdy)
+var pin_at := -99.
+var kept := 0.                  # health share other animals cannot take: that one is the giant's
+var slain := false              # finished by another animal
+var spur := 1.                  # runs this much faster or slower than its kind
+var roused := -9.               # just threw somebody off: not pinned again before this time
+var run_data := {}
+var dazed := false              # stunned by its own charge: wide open
 
 # Every kind of this era.
 func kinds() -> Dictionary:
@@ -44,10 +54,14 @@ func set_kind(name:String) -> void:
 	frail=body.frail
 	skills=[]
 	own_scale=true
+	tussle=Tussle.new(self) if not body.get("light",false) and not body.get("huge",false) else null
 
 func tick(dt:float) -> void:
 	var before:=facing
+	if dazed and state!="hurt": dazed=false
 	super.tick(dt)
+	if state=="charge" and rams(): _butt()
+	if tussle!=null and pinned_by!=null and freeze<=0.: tussle.tick(dt)
 	if freeze>0. or dt<=0.: return
 	turn_rate=lerpf(turn_rate,before.angle_to(facing)/(dt*tempo),1.-exp(-8.*dt))
 	trip_load=maxf(0.,trip_load-.10*dt*tempo)
@@ -85,6 +99,31 @@ func seat() -> Dictionary:
 func girth_up() -> float:
 	return body.girth*h*.8
 
+# It gets loose by what it does (Tussle), hardly by waiting.
+func pin_strain(own:float,share:float,shook:bool) -> float:
+	return own*.05 if tussle!=null and pinned_by.state=="mount" else super.pin_strain(own,share,shook)
+
+# Health the fists may still take while it lies there: a tyrannosaur is not beaten in one go.
+func pin_room() -> float:
+	if not body.has("sturdy"): return INF
+	if arena.clock-pin_at>9.: pin_lost=0.
+	return body.sturdy*max_hp-pin_lost
+
+func spend_pin(who,harm:float,extra:float) -> void:
+	var amount:=minf(harm,pin_room()+extra*max_hp)
+	if amount>0.:
+		pin_lost+=amount
+		pin_at=arena.clock
+		hurt_by(who,amount,Vector2.ZERO)
+	if extra>0. and body.has("sturdy") and alive():
+		# Two fists on the skull end it for now: it comes to and gets up.
+		roused=arena.clock+4.
+		down_left=.9
+
+func break_out() -> void:
+	limp=0.
+	if tussle!=null and pinned_by!=null: tussle.throw_off(facing.orthogonal()*(1. if tussle.rng.randf()<.5 else -1.))
+
 # Even a lighter giant keeps an animal on its side for a few blows.
 func stays_pinned(share:float) -> bool:
 	return share>=.22
@@ -109,10 +148,25 @@ func chase_pace() -> float:
 	var natural:float=body.speed[1]
 	var fast:=natural*HASTE
 	if prey_speed>0.: fast=clampf(float(body.keen)*prey_speed/(h*tempo),.5*natural,fast)
-	return fast
+	return fast*spur
 
 func zeal() -> float:
 	return minf(1.3,pace()/maxf(.1,swift()*RUN))
+
+func _is_beast(who) -> bool:
+	return who!=null and is_instance_valid(who) and who!=self and who.has_method("guards")
+
+# Teeth and falls among animals never take what the giant has come for.
+func spared_by(who) -> bool:
+	return kept>0. and _is_beast(who)
+
+func hurt_by(by,amount:float,dir:Vector2) -> void:
+	var other:bool=_is_beast(by) or by==null and arena.clock-hit_at<3. and _is_beast(hit_by)
+	if other and kept>0.:
+		amount=minf(amount,hp-kept*max_hp)
+		if amount<=0.: return
+	super.hurt_by(by,amount,dir)
+	if other and hp<=0.: slain=true
 
 func tangle(amount:float) -> void:
 	trip_load+=amount/(1.+.5*trips)
@@ -120,7 +174,7 @@ func tangle(amount:float) -> void:
 # Jaws and claws keep hands off from the front. Openings: after a bite, off balance,
 # or from the side and behind.
 func guards(who) -> bool:
-	if body.get("huge",false) or mass<.7*who.mass or h>1.9*who.h: return false
+	if dazed or body.get("huge",false) or mass<.7*who.mass or h>1.9*who.h: return false
 	if not (state in ["move","brace","windup","charge","punch"]) or state=="punch" and t>data().until: return false
 	if tilt.length()>.35 or tugged_by!=null: return false
 	return facing.dot((who.at()-at()).normalized())>.60
@@ -265,7 +319,7 @@ func _snatch(d:Dictionary) -> bool:
 		chew=0.
 		f.hurt_by(self,6.*clampf(arena.strength(self,f,"upper"),.5,1.4),facing)
 		if carry==f:
-			f.say("물렸다! WASD를 흔들어!","bad")
+			if f.team==0: f.say("물렸다! WASD를 흔들어!","bad")
 			arena.note("bite",self)
 			return true
 	return false
@@ -284,7 +338,7 @@ func _hold(_dt:float,own:float) -> void:
 	grip-=own*.16
 	if grip<=0.:
 		_drop()
-		prey.say("빠져나왔다!","good")
+		if prey.team==0: prey.say("빠져나왔다!","good")
 		enter("hurt")
 		stun=.5
 		unbalance(-facing*1.4)
@@ -293,6 +347,46 @@ func _hold(_dt:float,own:float) -> void:
 		spent=true
 		prey.hurt_by(self,5.,facing)
 	if chew>1.25: _throw(facing.rotated(.5*signf(sin(prey.position.x*7.))))
+
+# --- running into things ----------------------------------------------------------------
+
+# A long run stays dangerous to its last step.
+func data() -> Dictionary:
+	var d:Dictionary=super.data()
+	if state!="charge" or not body.has("run_on"): return d
+	if run_data.is_empty(): run_data=d.merged({"until":body.run_on,"end":body.run_on+.25},true)
+	return run_data
+
+# Runs with the head down and pays for what it runs into.
+func rams() -> bool:
+	return body.get("rams",false)
+
+# The skull arrives long before the middle of the body does.
+func _butt() -> void:
+	if not arena.world.has_method("near"): return
+	var nose:Vector2=ahead(body.long[1]*.88)
+	for thing in arena.world.near(nose,2.6):
+		if thing.down or thing.fall>=0. or thing.soft or h>thing.tough*1.9 or h>7.: continue
+		var off:Vector2=arena.world.offset(thing,nose)
+		if off.length()>thing.r+.06*h or facing.dot(-off)<0.: continue
+		var broke:bool=arena.world.hurt(thing,1.1*pow(h/thing.tough,2.),facing,self)
+		crashed(thing,broke)
+		return
+
+# The world stopped a charge (Forest.collide). broke: the thing gave way.
+func crashed(thing:Dictionary,broke:bool) -> void:
+	if state!="charge" or not rams(): return
+	if thing.tough<.42*h: return
+	daze(1.3 if broke else 2.3)
+	hurt_by(null,(7. if broke else 13.),-facing)
+	arena.note("heavy",self,1.3,position+dir3(facing)*body.long[1]*h+Vector3.UP*.4*h)
+	say("머리를 박았다! 지금이다","good")
+
+func daze(time:float) -> void:
+	enter("hurt")
+	stun=time
+	dazed=true
+	vel*=-.12
 
 # --- moves of its own ------------------------------------------------------------------
 
