@@ -38,6 +38,7 @@ var sated := 0.                 # not hungry for this long
 var feeding := 0.
 var meal := Vector2.ZERO
 var feared = null               # something bigger is after it
+var winded := 0.                # seconds of running for its life
 var haven = null                # where it runs to, or just away
 var chasing := 0.
 var bait := false               # of a pair: this one shows itself, the other goes round
@@ -170,6 +171,8 @@ func _hunt(dt:float) -> void:
 	var dir:=to.normalized()
 	var gap:float=me.arena.nearest_skin(me,foe).gap/me.h
 	var off:float=absf(me.facing.angle_to(to))
+	# A chase that comes past is caught where the giant can see it.
+	if foe!=giant and me.has_meta("passing") and chasing<9. and foe.at().distance_to(giant.at())>4.2*giant.h: rest=maxf(rest,.1)
 	var ready:bool=rest<=0. and foe.state!="held" and _others_busy()==0 and foe.fresh<=0.
 	# Whoever is on the ground gets a moment before the next bite.
 	if foe.state in ["fall","down","thrown","rise"] and not me.body.get("huge",false): ready=ready and foe.state=="down" and foe.t>1.3
@@ -214,7 +217,7 @@ func _attack(dir:Vector2,gap:float,off:float,ready:bool) -> void:
 			else: _close(dir,gap,.3)
 		"rex":
 			if ready and off>1.8 and gap<.9: return _go("tail",1.6)
-			if ready and gap>1. and gap<4. and off<.3 and rng.randf()<.6: return _go("charge",2.2)
+			if ready and gap>(1. if foe==giant else 2.) and gap<4. and off<.3 and rng.randf()<.6: return _go("charge",2.2)
 			if ready and gap<.5 and off<.65: return _go("chomp" if rng.randf()<.4 else "bite",1.6)
 			_close(dir,gap,.3)
 		"brachiosaurus":
@@ -237,11 +240,12 @@ func _attack(dir:Vector2,gap:float,off:float,ready:bool) -> void:
 func _look_about(dt:float) -> void:
 	sated=maxf(0.,sated-dt)
 	feeding=maxf(0.,feeding-dt)
+	winded=maxf(0.,winded-.4*dt)
 	if foe!=giant:
 		chasing+=dt
 		if not is_instance_valid(foe): foe=giant
 		elif not foe.alive(): _won(foe)
-		elif chasing>14. or foe.hp<=(foe.kept+.03)*foe.max_hp:
+		elif chasing>(22. if me.has_meta("passing") else 14.) or foe.hp<=(foe.kept+.03)*foe.max_hp:
 			# Too fast, or nothing more to be had from it.
 			foe=giant
 			sated=20.
@@ -301,10 +305,12 @@ func _feed(dt:float) -> void:
 		pause=.9
 		stage.bite_off(me,meal)
 
-func _escape(_dt:float) -> void:
+func _escape(dt:float) -> void:
+	winded=minf(9.,winded+dt)
 	var away:Vector2=(me.at()-feared.at()).normalized()
 	if haven!=null and haven.distance_to(me.at())>2.*me.h: away=(away*.5+(haven-me.at()).normalized()).normalized()
-	me.intent.move=away.rotated(.25*sin(me.age*2.1)*circle)
+	# Quick off the mark, but it does not last.
+	me.intent.move=away.rotated(.25*sin(me.age*2.1)*circle)*lerpf(1.,.55,smoothstep(3.,7.,winded))
 
 # Two raptors: one dances in front of the giant, the other slips behind its back and
 # leaps from there. Turning round makes them change places.

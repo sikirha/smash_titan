@@ -90,7 +90,7 @@ func _buck(by,dt:float) -> void:
 	_over()
 	lost+=1
 	prey.pin_escape+=.55
-	if prey.pin_escape>=1.: throw_off(dir)
+	if prey.pin_escape>=.9: throw_off(dir)
 	else:
 		by.say("흔들린다!","bad")
 		prey.arena.note("teeter",by)
@@ -119,7 +119,7 @@ func _bite(by) -> void:
 	by.hurt_by(prey,6.*clampf(prey.arena.strength(prey,by,"upper"),.5,1.4),Vector2.ZERO)
 	if not by.alive(): return
 	by.say("물렸다!","bad")
-	if prey.pin_escape>=1.: throw_off(prey.facing.orthogonal())
+	if prey.pin_escape>=.9: throw_off(prey.facing.orthogonal())
 
 func _over() -> void:
 	what=""

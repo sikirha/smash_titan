@@ -368,7 +368,7 @@ func _butt() -> void:
 	for thing in arena.world.near(nose,2.6):
 		if thing.down or thing.fall>=0. or thing.soft or h>thing.tough*1.9 or h>7.: continue
 		var off:Vector2=arena.world.offset(thing,nose)
-		if off.length()>thing.r+.06*h or facing.dot(-off)<0.: continue
+		if off.length()>thing.r+.11*h or facing.dot(-off)<0.: continue
 		var broke:bool=arena.world.hurt(thing,1.1*pow(h/thing.tough,2.),facing,self)
 		crashed(thing,broke)
 		return

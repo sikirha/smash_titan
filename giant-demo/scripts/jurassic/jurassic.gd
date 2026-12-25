@@ -351,7 +351,7 @@ func _animal(a:Dictionary,index:int):
 	f.setup(a.mass,hero.ref_height)
 	f.title=a.title
 	f.team=1 if not feuds else 1+Beast.KINDS.keys().find(a.kind)
-	f.kept=.35 if feuds and a.role!="" else 0.
+	if feuds and a.role!="" and "kept" in f: f.kept=.35
 	f.set_meta("role",a.role)
 	f.position=Vector3(a.at.x,0,a.at.y)
 	f.facing=Vector2.from_angle(index*1.7)

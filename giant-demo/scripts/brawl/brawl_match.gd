@@ -478,6 +478,8 @@ func sweep(who,d:Dictionary) -> void:
 				who.struck[p.get_instance_id()]=true
 				if p.hit_by(who,d): continue
 				p.kick(who.facing*d.knock*2.*who.h*who.tempo*clampf(sqrt(who.mass/p.mass)*.4,.1,2.),.6*who.h*who.tempo)
+	# A charging skull meets the world by itself (Beast._butt).
+	if who.state=="charge" and who.has_method("rams") and who.rams(): return
 	if world!=null and not who.struck.has("wall"):
 		var at:Vector3=who.position+Vector3(who.facing.x,0,who.facing.y)*(who.radius()+d.reach*.7*who.h)
 		if d.get("behind",false) and who.rig!=null and who.rig.has_method("limb"): at=who.rig.limb("tail")[1]

@@ -15,6 +15,7 @@ const NAMES := ["앞다리","뒷다리","목",""]
 var part := FORE
 var neck_wear := 0.
 var told := -99.
+var giving := false             # the part that carries it has just let go
 var swept := 0.                 # -1..1, where along its arc the neck is
 var laid := 0.                  # 0 head up, 1 head on the ground
 
@@ -40,7 +41,7 @@ func weak_here(who) -> bool:
 
 # How much a blow at a leg wears it down.
 func leg_share(who) -> float:
-	if weak_here(who): return .62
+	if weak_here(who): return .50
 	if place_of(who) in [FORE,HIND]: _hint(who)
 	return .12
 
@@ -52,7 +53,7 @@ func _hint(who) -> void:
 # A blow at the neck or the head.
 func neck_struck(who,heft:float) -> void:
 	if part!=NECK: return
-	neck_wear+=.066*clampf(heft,.8,1.6)
+	neck_wear+=.055*clampf(heft,.8,1.6)
 	if neck_wear<1.: return
 	neck_wear=0.
 	give_way(who)
@@ -60,7 +61,21 @@ func neck_struck(who,heft:float) -> void:
 func give_way(who) -> void:
 	say("%s가 꺾였다!" % NAMES[part] if part!=NECK else "목이 꺾였다!","hit")
 	arena.note("heavy",self,1.5,who.position)
+	giving=true
 	start_fall((facing*(1. if part!=HIND else -.5)+facing.orthogonal()*(.8 if tail_side>0. else -.8)).normalized())
+
+# It sways under a shove but stays up: only the part that carries it brings it down.
+func unbalance(kick:Vector2) -> void:
+	if part==DONE:
+		super.unbalance(kick)
+		return
+	super.unbalance(kick*.4)
+	tilt_vel=tilt_vel.limit_length(1.6)
+
+func start_fall(dir:Vector2,kind:="lost") -> void:
+	if part<DONE and not giving and not climbers.any(func(who): return weak_here(who)): return
+	giving=false
+	super.start_fall(dir,kind)
 
 # Its own stride trips it only over the part that is already giving.
 func tangle(amount:float) -> void:
